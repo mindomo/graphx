@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import StashRenameModal from '../StashRenameModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
 const baseProps = {
   index: 2,
@@ -9,10 +8,6 @@ const baseProps = {
   onClose: vi.fn(),
   onRename: vi.fn(),
 };
-
-beforeEach(() => {
-  i18n.setLocale('en');
-});
 
 describe('StashRenameModal', () => {
   it('prepopulates the input with initialMessage', () => {

@@ -270,10 +270,10 @@ describe('StatusBarManager', () => {
     const mgr = new StatusBarManager();
     expect(createFn).toHaveBeenCalledWith('gitGraphPlus.open', 2 /* Right */, 0);
     const item = createFn.mock.results.at(-1)!.value;
-    expect(item.name).toBe('Git Graph+');
+    expect(item.name).toBe('Git Graph Next');
     expect(item.text).toBe('$(git-merge)');
     expect(item.command).toBe('gitGraphPlus.open');
-    expect(item.tooltip).toContain('Git Graph+');
+    expect(item.tooltip).toContain('Git Graph Next');
     expect(item.show).toHaveBeenCalled();
     mgr.dispose();
     expect(item.dispose).toHaveBeenCalled();

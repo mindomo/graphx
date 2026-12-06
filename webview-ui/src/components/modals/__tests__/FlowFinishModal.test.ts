@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import FlowFinishModal from '../FlowFinishModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import type { FlowConfig } from '../../../lib/types';
 
 const config: FlowConfig = {
@@ -21,7 +20,6 @@ const baseProps = {
   onFinish: vi.fn(),
 };
 
-beforeEach(() => { i18n.setLocale('en'); });
 
 describe('FlowFinishModal', () => {
   it('feature flow renders 3 steps', () => {

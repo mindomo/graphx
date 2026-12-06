@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/svelte';
 import Toolbar from '../Toolbar.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import { branchStore } from '../../../lib/stores/branches.svelte';
 import { uiStore } from '../../../lib/stores/ui.svelte';
 import { modalStore } from '../../../lib/stores/modals.svelte';
@@ -37,7 +36,6 @@ function resetStores() {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   resetStores();
   globalThis.__postedMessages = [];
 });

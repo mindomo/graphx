@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import ResetModal from '../ResetModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
 
@@ -12,9 +11,6 @@ const baseProps = {
   onClose: vi.fn(),
 };
 
-beforeEach(() => {
-  i18n.setLocale('en');
-});
 afterEach(() => { defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS); });
 
 describe('ResetModal', () => {

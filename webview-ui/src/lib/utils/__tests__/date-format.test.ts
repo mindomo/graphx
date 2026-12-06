@@ -4,6 +4,7 @@ import {
   formatLongDate,
   formatPatternDate,
   formatRelativeDate,
+  formatShortAge,
   resolveLocale,
   dateWidthSamples,
 } from '../date-format';
@@ -122,5 +123,29 @@ describe('dateWidthSamples', () => {
     const longest = (xs: string[]) => Math.max(...xs.map(x => x.length));
     expect(longest(dateWidthSamples('relative', 'default', '', 'en')))
       .toBeLessThan(longest(dateWidthSamples('absolute', 'custom', 'dddd, MMMM D, YYYY h:mm A', 'en')));
+  });
+});
+
+describe('formatShortAge', () => {
+  const now = Date.UTC(2026, 11, 6, 12, 0, 0);
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+  const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+
+  it('steps from minutes to years with compact units', () => {
+    expect(formatShortAge(ago(20_000), now)).toBe('now');
+    expect(formatShortAge(ago(5 * MIN), now)).toBe('5m');
+    expect(formatShortAge(ago(HOUR), now)).toBe('1h');
+    expect(formatShortAge(ago(23 * HOUR), now)).toBe('23h');
+    expect(formatShortAge(ago(2 * DAY), now)).toBe('2d');
+    expect(formatShortAge(ago(3 * DAY), now)).toBe('3d');
+    expect(formatShortAge(ago(21 * DAY), now)).toBe('3w');
+    expect(formatShortAge(ago(70 * DAY), now)).toBe('2mo');
+    expect(formatShortAge(ago(400 * DAY), now)).toBe('1y');
+    expect(formatShortAge(ago(3 * 366 * DAY), now)).toBe('3y');
+  });
+
+  it('reads future dates as now and bad input as empty', () => {
+    expect(formatShortAge(new Date(now + HOUR).toISOString(), now)).toBe('now');
+    expect(formatShortAge('not a date', now)).toBe('');
   });
 });

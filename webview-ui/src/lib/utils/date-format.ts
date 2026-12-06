@@ -73,6 +73,22 @@ export function formatRelativeDate(
   return rtf.format(value(YEAR), 'year');
 }
 
+/** Compact age for narrow columns: `now`, `5m`, `3h`, `2d`, `3w`, `4mo`, `1y`.
+ *  Future dates (clock skew) read as `now`. */
+export function formatShortAge(dateStr: string, now: number = Date.now()): string {
+  const d = parse(dateStr);
+  if (!d) return '';
+  const age = now - d.getTime();
+  const whole = (unit: number) => Math.floor(age / unit);
+  if (age < MINUTE) return 'now';
+  if (age < HOUR) return `${whole(MINUTE)}m`;
+  if (age < DAY) return `${whole(HOUR)}h`;
+  if (age < WEEK) return `${whole(DAY)}d`;
+  if (age < MONTH) return `${whole(WEEK)}w`;
+  if (age < YEAR) return `${whole(MONTH)}mo`;
+  return `${whole(YEAR)}y`;
+}
+
 // Longest tokens first so `MMMM` wins over `MM`; `[...]` is literal text.
 const TOKEN_RE = /\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|m|ss|s|A|a|ZZ|Z/g;
 

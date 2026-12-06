@@ -1,10 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import RebaseTargetModal from '../RebaseTargetModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
-beforeEach(() => { i18n.setLocale('en'); });
 afterEach(() => cleanup());
 
 describe('RebaseTargetModal', () => {

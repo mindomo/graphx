@@ -1,9 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import AddRemoteModal from '../AddRemoteModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
-beforeEach(() => { i18n.setLocale('en'); });
 
 const baseProps = { onClose: vi.fn(), onAdd: vi.fn() };
 

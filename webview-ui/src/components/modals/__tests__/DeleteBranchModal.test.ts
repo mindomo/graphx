@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import DeleteBranchModal from '../DeleteBranchModal.svelte';
-import { i18n, t } from '../../../lib/i18n/index.svelte';
+import { t } from '../../../lib/i18n/index.svelte';
 import { branchStore } from '../../../lib/stores/branches.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
@@ -21,7 +21,6 @@ const baseProps = {
 };
 
 beforeEach(() => {
-  i18n.setLocale('en');
   resetStore();
 });
 afterEach(() => { defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS); });

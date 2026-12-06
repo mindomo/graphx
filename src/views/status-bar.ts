@@ -13,10 +13,10 @@ export class StatusBarManager implements vscode.Disposable {
       vscode.StatusBarAlignment.Right,
       0
     );
-    this.statusItem.name = 'Git Graph+';
+    this.statusItem.name = 'Git Graph Next';
     this.statusItem.text = '$(git-merge)';
     this.statusItem.command = 'gitGraphPlus.open';
-    this.statusItem.tooltip = 'Git Graph+ - ' + t('clickToOpen');
+    this.statusItem.tooltip = 'Git Graph Next - ' + t('clickToOpen');
     this.disposables.push(this.statusItem);
 
     this.statusItem.show();

@@ -18,6 +18,12 @@ import { readTimeoutMs } from './utils/config';
 import { openRemoteInBrowser } from './utils/open-remote';
 import { splitUpstreamRef } from './git/git-parser';
 import { initL10n, t } from './utils/l10n';
+import { registerSidebarFeatures } from './views/sidebar-features';
+import { changeNavigator } from './services/change-navigator';
+import { isInsidePath } from './utils/path';
+
+/** Fallback for `context.extension.id` (publisher.name in package.json). */
+const EXTENSION_ID = 'mindomo.git-graph-next';
 
 /** `origin/feat/x` → remote `origin`, branch `feat/x`. Uses the remote the
  *  branch list resolved (remote names may contain '/'), else the first segment. */
@@ -79,10 +85,10 @@ export function activate(context: vscode.ExtensionContext) {
   if (!workspaceFolder) {
     context.subscriptions.push(
       vscode.commands.registerCommand('git-graph-plus.open', () => {
-        vscode.window.showWarningMessage('Git Graph+: No workspace folder open.');
+        vscode.window.showWarningMessage('Git Graph Next: No workspace folder open.');
       }),
       vscode.commands.registerCommand('gitGraphPlus.open', () => {
-        vscode.window.showWarningMessage('Git Graph+: No workspace folder open.');
+        vscode.window.showWarningMessage('Git Graph Next: No workspace folder open.');
       }),
     );
     // A graph tab restored from a previous session has nothing to show.
@@ -100,7 +106,7 @@ export function activate(context: vscode.ExtensionContext) {
       vscode.workspace.onDidChangeWorkspaceFolders(async (e) => {
         if (e.added.length === 0) return;
         const reload = await vscode.window.showInformationMessage(
-          t('Git Graph+: Reload window to activate the extension for the newly opened folder?'),
+          t('Git Graph Next: Reload window to activate the extension for the newly opened folder?'),
           t('Reload'),
         );
         if (reload) {
@@ -209,7 +215,7 @@ export function activate(context: vscode.ExtensionContext) {
     tagsProvider.prefetch(),
     stashesProvider.prefetch(),
     worktreesProvider.prefetch(),
-  ]).catch((err) => { console.warn('Git Graph+: sidebar prefetch failed:', err instanceof Error ? err.message : err); });
+  ]).catch((err) => { console.warn('Git Graph Next: sidebar prefetch failed:', err instanceof Error ? err.message : err); });
 
   // --- File Watcher ---
   // This watcher owns the sidebar; the graph panel runs its own FileWatcher
@@ -265,6 +271,9 @@ export function activate(context: vscode.ExtensionContext) {
       stashesView.description = repoName;
       worktreesView.description = repoName;
 
+      MainPanel.sidebarView?.switchRepo(activeRepoPath);
+      sidebarFeatures.onRepoChanged(activeRepoPath);
+
       // Update file watcher (sidebar-only; see the watcher above for why).
       fileWatcher.dispose();
       fileWatcher = new FileWatcher(activeRepoPath, () => {
@@ -272,7 +281,58 @@ export function activate(context: vscode.ExtensionContext) {
       });
       fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
     }
-  }).catch((err) => { console.warn('Git Graph+: repo discovery failed:', err instanceof Error ? err.message : err); });
+  }).catch((err) => { console.warn('Git Graph Next: repo discovery failed:', err instanceof Error ? err.message : err); });
+
+  // --- Source Control panel views: graph webview view (with its in-place changed files) + Compare tree ---
+  const sidebarFeatures = registerSidebarFeatures({
+    context,
+    getRepoPath: () => activeRepoPath,
+    getGitService: () => activeGitService,
+  });
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('gitGraphPlus.graphView', {
+      async resolveWebviewView(view: vscode.WebviewView) {
+        // Same gate as the restored tab: show the repo discovery settles on.
+        await repoDiscovered;
+        await gitPathResolved;
+        if (!(await isGitAvailable())) {
+          view.webview.html = `<!DOCTYPE html><html><body><p>${t('gitNotFound')}</p></body></html>`;
+          return;
+        }
+        MainPanel.resolveSidebarView(view, context.extensionUri, activeRepoPath);
+      },
+    }, { webviewOptions: { retainContextWhenHidden: true } }),
+  );
+
+  // The Source Control "…" > Git Graph Next submenu: show any of our views
+  // (re-showing one the user hid) and open this extension's settings.
+  const viewCommands: Record<string, string> = {
+    'gitGraphPlus.showGraphView': 'gitGraphPlus.graphView',
+    'gitGraphPlus.showCompareView': 'gitGraphPlus.compare',
+    'gitGraphPlus.showBranchesView': 'gitGraphPlus.branches',
+    'gitGraphPlus.showRemotesView': 'gitGraphPlus.remotes',
+    'gitGraphPlus.showTagsView': 'gitGraphPlus.tags',
+    'gitGraphPlus.showStashesView': 'gitGraphPlus.stashes',
+    'gitGraphPlus.showWorktreesView': 'gitGraphPlus.worktrees',
+  };
+  for (const [command, viewId] of Object.entries(viewCommands)) {
+    context.subscriptions.push(
+      vscode.commands.registerCommand(command, () => vscode.commands.executeCommand(`${viewId}.focus`)),
+    );
+  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand('gitGraphPlus.openSettings', () =>
+      vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension?.id ?? EXTENSION_ID}`)),
+  );
+
+  // Next/Previous Change that continue into the neighbouring file of the
+  // current change list (they take over Alt+F5 / Shift+Alt+F5 in diff editors).
+  changeNavigator.setRepoResolver(fsPath =>
+    isInsidePath(activeRepoPath, fsPath) ? { repoPath: activeRepoPath, git: activeGitService } : null);
+  context.subscriptions.push(
+    vscode.commands.registerCommand('gitGraphPlus.nextChange', () => changeNavigator.next()),
+    vscode.commands.registerCommand('gitGraphPlus.previousChange', () => changeNavigator.previous()),
+  );
 
   // Restore the graph tab VS Code kept open across a window reload, once repo
   // discovery has settled which repo it should show.
@@ -304,6 +364,8 @@ export function activate(context: vscode.ExtensionContext) {
     { view: tagsView as vscode.TreeView<unknown>, provider: tagsProvider, stale: false },
     { view: stashesView as vscode.TreeView<unknown>, provider: stashesProvider, stale: false },
     { view: worktreesView as vscode.TreeView<unknown>, provider: worktreesProvider, stale: false },
+    // Refs moved: an open comparison is recomputed (when visible).
+    { view: sidebarFeatures.compareView, provider: sidebarFeatures.compareRefresher, stale: false },
   ];
   for (const entry of sidebarViews) {
     context.subscriptions.push(entry.view.onDidChangeVisibility(e => {
@@ -404,6 +466,8 @@ export function activate(context: vscode.ExtensionContext) {
     // MainPanel.switchRepo() will call onRepoChange → switchToRepo again,
     // but the path.resolve guard above prevents an infinite loop.
     MainPanel.currentPanel?.switchRepo(newPath);
+    MainPanel.sidebarView?.switchRepo(newPath);
+    sidebarFeatures.onRepoChanged(newPath);
 
     refreshAll();
   }
@@ -483,6 +547,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('gitGraphPlus.refresh', () => {
       refreshAll();
       MainPanel.currentPanel?.postRefresh();
+      MainPanel.sidebarView?.postRefresh();
     }),
     vscode.commands.registerCommand('gitGraphPlus.fetch', () => {
       MainPanel.showModalWithPanel(context.extensionUri, { modal: 'fetch' });

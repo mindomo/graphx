@@ -190,6 +190,8 @@ export const en: Record<string, string> = {
   'graph.commitAmendFixup': 'Create Amend Commit',
   'graph.savePatch': 'Save as Patch',
   'graph.compareToLocal': 'Compare to Local Changes',
+  'graph.compareWithCurrent': 'Compare with {branch}',
+  'graph.openInEditorGraph': 'Open in Git Graph Next Editor',
   'graph.viewChanges': 'View Changes',
   'graph.hideChanges': 'Hide Changes',
   'graph.copyShortSHA': 'Copy Short SHA',
@@ -311,6 +313,13 @@ export const en: Record<string, string> = {
   'details.sortByPath': 'Path',
   'details.sortByName': 'Name',
   'details.sortByStatus': 'Status',
+
+  // Sidebar graph: a commit's changed files (double-click a commit)
+  'sidebar.backToGraph': 'Back to graph (Esc)',
+  'sidebar.noFiles': 'This commit changed no files.',
+  'sidebar.openFile': 'Open File',
+  'sidebar.showCommitInfo': 'Show Commit Message and Details',
+  'sidebar.hideCommitInfo': 'Hide Commit Message and Details',
 
   // Search bar
   'search.placeholder': 'Search commits (message, author, hash, branch, tag)',

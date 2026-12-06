@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+- **English Only** - The Korean and Chinese translations and the `gitGraphPlus.locale` setting were removed; the interface is in English.
+- **Renamed to Git Graph Next** - The title shown everywhere ("Git Graph+" before) is now "Git Graph Next", and the extension is published as `mindomo.git-graph-next` from https://github.com/zoltanlorincz/git-graph-next. Command and setting IDs (`gitGraphPlus.*`) are unchanged.
+
+### New Features
+- **Graph in Source Control** - A new "Git Graph Next" view in the Source Control panel shows the graph in the left sidebar: a narrow layout with the graph, message, author avatar and short age (`2d`, `3w`, `1y`), with no column header and no uncommitted-changes row (Source Control lists those right above), loaded from its own small bundle without the syntax highlighter so it opens quickly. Double-click a commit to see the files it changed in place of the graph (tree or list, with your file icon theme; click a file for VS Code's diff editor, and the list keeps the file of the active diff selected, also when Next/Previous Change or a tab switch moves to another file), under the commit's message, author, date, SHA, parents and refs (toggle with the info button), then Back or Escape to return to the same spot. Its commit menu opens the full editor graph for details.
+- **Git Graph Next Menu in Source Control** - The Source Control "…" menu has a Git Graph Next submenu with the graph, compare, fetch/pull/push, create, manage and refresh actions, a Views submenu that shows (or re-shows) any of the extension's views, and Settings.
+- **Custom Avatars** - Save a picture as `~/.config/git/avatars/<email>.png` (or `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`) and it is shown for that email instead of the Gravatar/GitHub or generated avatar, with nothing fetched over the network. New or replaced pictures appear on the next refresh.
+- **Next/Previous Change Across Files** - In a diff editor, Next Change (`Alt+F5`) at a file's last change opens the next file of the list the diff came from (a commit's files, a comparison, or the uncommitted changes, staged first) at its first change, and Previous Change (`Shift+Alt+F5`) at the first change opens the previous file at its last change. At either end of the list the cursor stays put and the status bar says so. Within a file VS Code's own diff navigation is used. Turn it off with `gitGraphPlus.navigateChangesAcrossFiles`.
+- **Compare Branches** - Pick two branches, tags or commits (Compare Branches..., "Compare with Current Branch" in the Branches/Remotes/Tags views, or "Compare with <branch>" in the graph menu). The Compare view lists the commits only on each side and the changed files; toggle between what the branch added since the split (`base...compare`) and a plain diff of the two tips (`base..compare`), or swap sides.
+
 ## 0.8.0 (2026-12-06)
 
 ### New Features

@@ -59,6 +59,15 @@ class AvatarStore {
     return hit || TRANSPARENT_PIXEL;
   }
 
+  /** Asks again for every avatar already shown (a picture in the avatar
+   *  folder changed). The old images stay up until the new ones arrive. */
+  refreshAll(): void {
+    if (!this.enabled) return;
+    for (const key of this.cache.keys()) {
+      getVsCodeApi().postMessage({ type: 'getAvatar', payload: { email: key } });
+    }
+  }
+
   /** `mode` is the one the extension resolved the avatar in. A reply that
    *  doesn't match is stale (resolved before a mode switch) and is dropped;
    *  the switch already cleared the key, so it gets requested again. */

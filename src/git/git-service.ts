@@ -32,7 +32,7 @@ export const LFS_LOCKS_RETRY_MS = 30 * 60 * 1000;
 import { parseLog, parseStatusPorcelainZ, parseBranches, parseTags, parseRemotes, parseStashList, parseDiff, parseWorktreeList, parseLfsFiles, parseLfsLocks, mapSignatureStatus, parseBisectCulprit } from './git-parser';
 import { buildReversePatch } from './patch-builder';
 import { markUnreachable } from './reachability';
-import type { Commit, BranchInfo, TagInfo, RemoteInfo, StashEntry, LogOptions, DiffData, WorktreeInfo, CommitSignature, HeadInfo, SignatureStatus, UserDetails, UserIdentity, UserConfigScope } from './types';
+import type { Commit, BranchInfo, TagInfo, RemoteInfo, StashEntry, LogOptions, DiffData, WorktreeInfo, CommitSignature, HeadInfo, SignatureStatus, UserDetails, UserIdentity, UserConfigScope, CompareMode, CompareResult } from './types';
 
 type GitFlowConfig = {
   productionBranch: string;
@@ -221,7 +221,7 @@ export class GitService {
   }
 
   private warn(message: string): void {
-    console.warn(`Git Graph+: ${message}`);
+    console.warn(`Git Graph Next: ${message}`);
     try { this.warningHandler?.(message); } catch { /* never let a handler break a git call */ }
   }
 
@@ -607,7 +607,7 @@ export class GitService {
       } catch (err) {
         // Console only, not warn(): that surfaces an error toast, and a missing
         // status just means no icon. The webview retries on the next refresh.
-        console.warn('Git Graph+: failed to get signature statuses:', err instanceof Error ? err.message : err);
+        console.warn('Git Graph Next: failed to get signature statuses:', err instanceof Error ? err.message : err);
       }
     }
     return result;
@@ -967,7 +967,7 @@ export class GitService {
       });
       return 'written';
     } catch (err) {
-      console.warn('Git Graph+: commit-graph write skipped:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: commit-graph write skipped:', err instanceof Error ? err.message : err);
       return 'failed';
     }
   }
@@ -1176,7 +1176,7 @@ export class GitService {
         ]);
         return parseStashList(raw);
       } catch (err) {
-        console.warn('Git Graph+: failed to list stashes:', err instanceof Error ? err.message : err);
+        console.warn('Git Graph Next: failed to list stashes:', err instanceof Error ? err.message : err);
         return [];
       }
     });
@@ -1631,6 +1631,77 @@ export class GitService {
     if (ref2) args.push(ref2);
     const raw = await this.exec(args);
     return this.parseNameStatus(raw);
+  }
+
+  /** The best common ancestor of two refs, or null when they share no history. */
+  async mergeBase(ref1: string, ref2: string): Promise<string | null> {
+    this.assertSafeRef(ref1, 'merge-base');
+    this.assertSafeRef(ref2, 'merge-base');
+    try {
+      return (await this.exec(['merge-base', ref1, ref2], { silent: true })).trim() || null;
+    } catch {
+      // Exit 1 with no output: unrelated histories.
+      return null;
+    }
+  }
+
+  /**
+   * How far `compare` has moved relative to `base`: `ahead` counts commits on
+   * `compare` that `base` lacks, `behind` the reverse
+   * (`git rev-list --left-right --count base...compare`).
+   */
+  async aheadBehind(base: string, compare: string): Promise<{ ahead: number; behind: number }> {
+    this.assertSafeRef(base, 'rev-list');
+    this.assertSafeRef(compare, 'rev-list');
+    const raw = await this.exec(['rev-list', '--left-right', '--count', `${base}...${compare}`]);
+    const [left, right] = raw.trim().split(/\s+/).map(n => Number.parseInt(n, 10));
+    return { behind: Number.isFinite(left) ? left : 0, ahead: Number.isFinite(right) ? right : 0 };
+  }
+
+  /** Commits reachable from `include` but not from `exclude` (`git log exclude..include`), newest first. */
+  async logRange(exclude: string, include: string, limit = 200): Promise<Commit[]> {
+    this.assertSafeRef(exclude, 'log');
+    this.assertSafeRef(include, 'log');
+    const args = [
+      'log',
+      '--format=%x01%x02%x03%H%x00%h%x00%aN%x00%aE%x00%aI%x00%cN%x00%cE%x00%cI%x00%s%x00%P%x00%D%x00%b',
+      '--decorate=full',
+      '--topo-order',
+      `--max-count=${limit}`,
+      `${exclude}..${include}`,
+      '--',
+    ];
+    const [raw, remoteNames] = await Promise.all([this.exec(args), this.getRemoteNames()]);
+    return parseLog(raw, remoteNames);
+  }
+
+  /**
+   * Everything the Compare view shows for two refs. `mode` picks the file diff:
+   * 'three-dot' is what `compare` added since it split from `base`
+   * (`git diff base...compare`, i.e. merge-base → compare); 'two-dot' diffs the
+   * two tips directly (`git diff base compare`). The ahead/behind commit lists
+   * don't depend on the mode. `leftRef`/`rightRef` are the revisions the file
+   * list was diffed between, so a file opens against the same sides.
+   */
+  async compareRefs(base: string, compare: string, mode: CompareMode, limit = 200): Promise<CompareResult> {
+    const [mergeBase, counts, aheadCommits, behindCommits] = await Promise.all([
+      this.mergeBase(base, compare),
+      this.aheadBehind(base, compare),
+      this.logRange(base, compare, limit),
+      this.logRange(compare, base, limit),
+    ]);
+    let leftRef = base;
+    if (mode === 'three-dot') {
+      if (!mergeBase) {
+        throw new GitError(`${base} and ${compare} have no common ancestor; compare the tips instead.`, null, ['merge-base', base, compare]);
+      }
+      leftRef = mergeBase;
+    }
+    const files = await this.diffFiles(leftRef, compare);
+    return {
+      base, compare, mode, mergeBase, leftRef, rightRef: compare, files,
+      ahead: counts.ahead, behind: counts.behind, aheadCommits, behindCommits,
+    };
   }
 
   private async commitParents(hash: string): Promise<string[]> {
@@ -2539,7 +2610,7 @@ export class GitService {
       const raw = await this.exec(['diff', '--name-only', '-z', '--diff-filter=U']);
       return [...new Set(raw.split('\0').filter(Boolean))];
     } catch (err) {
-      console.warn('Git Graph+: failed to get conflict files:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: failed to get conflict files:', err instanceof Error ? err.message : err);
       return [];
     }
   }
@@ -2831,7 +2902,7 @@ export class GitService {
       const commits = parseLog(raw, remoteNames);
       return commits[0] ?? null;
     } catch (err) {
-      console.warn('Git Graph+: failed to get commit by hash:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: failed to get commit by hash:', err instanceof Error ? err.message : err);
       return null;
     }
   }
@@ -2948,7 +3019,7 @@ export class GitService {
       if (err instanceof GitError && err.exitCode !== null && !this.isExpectedLfsFailure(err.stderr)) {
         this.warn(`LFS ls-files failed: ${err.stderr || err.message}`);
       }
-      console.warn('Git Graph+: LFS ls-files failed:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: LFS ls-files failed:', err instanceof Error ? err.message : err);
       return [];
     }
   }
@@ -2994,7 +3065,7 @@ export class GitService {
       return parseLfsLocks(raw);
     } catch (err) {
       this.lfsLocksRetryAt = Date.now() + LFS_LOCKS_RETRY_MS;
-      console.warn('Git Graph+: LFS locks unavailable, retrying later:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: LFS locks unavailable, retrying later:', err instanceof Error ? err.message : err);
       return [];
     }
   }
@@ -3273,7 +3344,7 @@ export class GitService {
       };
     } catch (err) {
       if (err instanceof GitError && err.exitCode === 1) return null;
-      console.warn('Git Graph+: failed to get flow config:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: failed to get flow config:', err instanceof Error ? err.message : err);
       return null;
     }
   }
@@ -3454,7 +3525,7 @@ export class GitService {
     try {
       await this.exec(['flow', 'version']);
       return true;
-    } catch (err) { console.warn('Git Graph+: flow version check failed:', err instanceof Error ? err.message : err); return false; }
+    } catch (err) { console.warn('Git Graph Next: flow version check failed:', err instanceof Error ? err.message : err); return false; }
   }
 
   async isFlowInitialized(): Promise<boolean> {
@@ -3468,7 +3539,7 @@ export class GitService {
       return productionExists && developExists;
     } catch (err) {
       if (err instanceof GitError && err.exitCode === 1) return false;
-      console.warn('Git Graph+: flow init check failed:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: flow init check failed:', err instanceof Error ? err.message : err);
       return false;
     }
   }

@@ -17,3 +17,19 @@ export function samePath(a: string, b: string): boolean {
   if (!a || !b) { return false; }
   return canonical(a) === canonical(b);
 }
+
+/**
+ * `child` relative to `parent` with forward slashes, compared the same tolerant
+ * way as {@link samePath} (so the result is lowercased); null when `child` is
+ * not inside `parent`.
+ */
+export function relativeInside(parent: string, child: string): string | null {
+  if (!parent || !child) { return null; }
+  const p = canonical(parent);
+  const c = canonical(child);
+  return c.startsWith(`${p}/`) ? c.slice(p.length + 1) : null;
+}
+
+export function isInsidePath(parent: string, child: string): boolean {
+  return relativeInside(parent, child) !== null;
+}

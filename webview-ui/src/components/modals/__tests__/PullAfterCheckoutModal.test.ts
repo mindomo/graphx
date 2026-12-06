@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import PullAfterCheckoutModal from '../PullAfterCheckoutModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
 const baseProps = {
   branchName: 'main',
@@ -11,7 +10,6 @@ const baseProps = {
   onCheckoutAndPull: vi.fn(),
 };
 
-beforeEach(() => { i18n.setLocale('en'); });
 
 describe('PullAfterCheckoutModal', () => {
   it('primary button fires onCheckoutAndPull', async () => {

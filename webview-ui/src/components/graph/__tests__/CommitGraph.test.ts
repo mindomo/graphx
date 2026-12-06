@@ -70,7 +70,6 @@ function renderedPathDs(container: HTMLElement): string[] {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   // Reset shared singletons between tests.
   commitStore.commits = [];
   commitStore.graphNodes = [];
@@ -1389,5 +1388,95 @@ describe('CommitGraph keyboard focus', () => {
     expect(document.activeElement).toBe(outside);
     outside.remove();
     uiStore.selectedCommitHash = null;
+  });
+});
+
+describe('CommitGraph compact layout (sidebar)', () => {
+  function setupTwo() {
+    const h2 = makeCommit('h2', 'second', ['h1']);
+    h2.refs = [{ type: 'head', name: 'main' }];
+    const h1 = makeCommit('h1', 'first');
+    h1.refs = [{ type: 'branch', name: 'feature' }];
+    commitStore.setData(makeGraphData([h2, h1]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 0, behind: 0, hash: 'h2' },
+      { name: 'feature', current: false, ahead: 0, behind: 0, hash: 'h1' },
+    ];
+  }
+  async function openMenu(container: HTMLElement, row: number) {
+    await fireEvent.contextMenu(container.querySelectorAll<HTMLElement>('.commit-row')[row], { clientX: 10, clientY: 10 });
+    await tick();
+    return Array.from(container.querySelectorAll<HTMLElement>('*')).filter(el => el.children.length === 0);
+  }
+  const posted = () => globalThis.__postedMessages.map(m => m.data as { type: string; payload?: Record<string, unknown> });
+
+  it('has no column header, and an avatar plus short age per row', async () => {
+    setupTwo();
+    const { container } = render(CommitGraph, { compact: true });
+    await tick();
+    expect(container.querySelector('.graph-header')).toBeNull();
+    // No author name / SHA / long date columns in the narrow layout.
+    expect(container.querySelector('.col-author')).toBeNull();
+    expect(container.querySelector('.col-hash')).toBeNull();
+    expect(container.querySelector('.col-date')).toBeNull();
+    const rows = container.querySelectorAll('.commit-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector('.col-avatar img.avatar-sm')).not.toBeNull();
+    expect(rows[0].querySelector('.col-age')?.textContent).toMatch(/^(now|\d+(m|h|d|w|mo|y))$/);
+    expect(container.textContent).toContain('second');
+  });
+
+  it('drops the avatar column when avatars are turned off', async () => {
+    setupTwo();
+    avatarStore.setMode('off');
+    try {
+      const { container } = render(CommitGraph, { compact: true });
+      await tick();
+      expect(container.querySelector('.col-avatar')).toBeNull();
+      expect(container.querySelector('.commit-row .col-age')).not.toBeNull();
+    } finally {
+      avatarStore.setMode('online');
+    }
+  });
+
+  it('the full layout still has the header and meta columns', async () => {
+    setupTwo();
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelector('.graph-header')).not.toBeNull();
+    expect(container.querySelector('.col-author')).not.toBeNull();
+  });
+
+  it('offers the editor graph and drops panel-only Compare to Local', async () => {
+    setupTwo();
+    globalThis.__postedMessages = [];
+    const { container } = render(CommitGraph, { compact: true });
+    await tick();
+    const leaves = await openMenu(container, 1);
+    const labels = leaves.map(el => (el.textContent ?? '').trim());
+    expect(labels).not.toContain('Compare to Local Changes');
+    const open = leaves.find(el => el.textContent?.trim() === 'Open in Git Graph Next Editor')!;
+    await fireEvent.click(open);
+    expect(posted().at(-1)).toEqual({ type: 'openInEditorGraph', payload: { hash: 'h1' } });
+  });
+
+  it('"Compare with <current>" on another branch opens the Compare view', async () => {
+    setupTwo();
+    globalThis.__postedMessages = [];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const leaves = await openMenu(container, 1);
+    const item = leaves.find(el => el.textContent?.trim() === 'Compare with main')!;
+    expect(item).toBeTruthy();
+    await fireEvent.click(item);
+    expect(posted().at(-1)).toEqual({ type: 'compareRefs', payload: { compare: 'feature' } });
+  });
+
+  it('does not offer comparing the current branch with itself', async () => {
+    setupTwo();
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const labels = (await openMenu(container, 0)).map(el => (el.textContent ?? '').trim());
+    expect(labels).not.toContain('Compare with main');
   });
 });

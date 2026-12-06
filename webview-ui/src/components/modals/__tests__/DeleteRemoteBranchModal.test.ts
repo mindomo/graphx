@@ -1,11 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import DeleteRemoteBranchModal from '../DeleteRemoteBranchModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
 const baseProps = { remote: 'origin', branchName: 'feat', onClose: vi.fn(), onDelete: vi.fn() };
 
-beforeEach(() => { i18n.setLocale('en'); });
 
 describe('DeleteRemoteBranchModal', () => {
   it('renders remote/branch combination in the description', () => {

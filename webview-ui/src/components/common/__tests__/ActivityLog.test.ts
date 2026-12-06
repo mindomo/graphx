@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import ActivityLog from '../ActivityLog.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
 interface LogEntry {
   command: string;
@@ -27,7 +26,6 @@ function deliverLog(entries: LogEntry[]) {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   globalThis.__postedMessages = [];
   vi.useFakeTimers();
 });

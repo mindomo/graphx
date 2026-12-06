@@ -1,12 +1,12 @@
 {
-  "name": "git-graph-plus",
-  "displayName": "Git Graph Plus",
+  "name": "git-graph-next",
+  "displayName": "Git Graph Next",
   "description": "A modern, full-featured Git GUI for VS Code",
   "version": "0.8.0",
-  "publisher": "the0807",
+  "publisher": "mindomo",
   "repository": {
     "type": "git",
-    "url": "https://github.com/the0807/git-graph-plus"
+    "url": "https://github.com/zoltanlorincz/git-graph-next"
   },
   "license": "Apache-2.0",
   "icon": "resources/icon-marketplace.png",
@@ -38,11 +38,11 @@
   "capabilities": {
     "virtualWorkspaces": {
       "supported": false,
-      "description": "Git Graph Plus runs the git CLI against a local working tree, which virtual workspaces do not have."
+      "description": "Git Graph Next runs the git CLI against a local working tree, which virtual workspaces do not have."
     },
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Git Graph Plus runs git in the workspace, and git can execute hooks and commands from the repository configuration."
+      "description": "Git Graph Next runs git in the workspace, and git can execute hooks and commands from the repository configuration."
     }
   },
   "contributes": {
@@ -50,181 +50,312 @@
       {
         "command": "gitGraphPlus.open",
         "title": "%command.open%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(git-merge)"
       },
       {
         "command": "gitGraphPlus.refresh",
         "title": "%command.refresh%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(refresh)"
       },
       {
         "command": "gitGraphPlus.fetch",
         "title": "%command.fetch%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(cloud-download)"
       },
       {
         "command": "gitGraphPlus.pull",
         "title": "%command.pull%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(arrow-down)"
       },
       {
         "command": "gitGraphPlus.push",
         "title": "%command.push%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(arrow-up)"
       },
       {
         "command": "gitGraphPlus.publishBranch",
         "title": "%command.publishBranch%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "gitGraphPlus.checkoutBranch",
         "title": "Checkout Branch",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(arrow-right)"
       },
       {
         "command": "gitGraphPlus.createBranch",
         "title": "%command.createBranch%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(add)"
       },
       {
         "command": "gitGraphPlus.stashSave",
         "title": "%command.stashSave%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(archive)"
       },
       {
         "command": "gitGraphPlus.createTag",
         "title": "%command.createTag%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(tag)"
       },
       {
         "command": "gitGraphPlus.pushTag",
         "title": "%command.pushTag%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "gitGraphPlus.pushAllTags",
         "title": "%command.pushAllTags%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "gitGraphPlus.deleteRemoteTag",
         "title": "%command.deleteRemoteTag%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(trash)"
       },
       {
         "command": "gitGraphPlus.deleteBranch",
         "title": "%command.deleteBranch%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(trash)"
       },
       {
         "command": "gitGraphPlus.renameBranch",
         "title": "%command.renameBranch%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(edit)"
       },
       {
         "command": "gitGraphPlus.deleteTag",
         "title": "%command.deleteTag%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(trash)"
       },
       {
         "command": "gitGraphPlus.mergeBranch",
         "title": "%command.mergeBranch%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(git-merge)"
       },
       {
         "command": "gitGraphPlus.checkoutRemoteBranch",
         "title": "Checkout Remote Branch",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(arrow-right)"
       },
       {
         "command": "gitGraphPlus.deleteRemoteBranch",
         "title": "Delete Remote Branch",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(trash)"
       },
       {
         "command": "gitGraphPlus.stashApply",
         "title": "%command.stashApply%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(check)"
       },
       {
         "command": "gitGraphPlus.stashPop",
         "title": "%command.stashPop%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(check-all)"
       },
       {
         "command": "gitGraphPlus.stashDrop",
         "title": "%command.stashDrop%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(trash)"
       },
       {
         "command": "gitGraphPlus.openWorktree",
         "title": "%command.openWorktree%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(go-to-file)"
       },
       {
         "command": "gitGraphPlus.openWorktreeInFileExplorer",
         "title": "%command.openWorktreeInFileExplorer%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(folder-opened)"
       },
       {
         "command": "gitGraphPlus.removeWorktree",
         "title": "%command.removeWorktree%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(trash)"
       },
       {
         "command": "gitGraphPlus.addWorktree",
         "title": "%command.addWorktree%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(add)"
       },
       {
         "command": "gitGraphPlus.pruneWorktrees",
         "title": "%command.pruneWorktrees%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(clear-all)"
       },
       {
         "command": "gitGraphPlus.manageRemotes",
         "title": "%command.manageRemotes%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(gear)"
       },
       {
         "command": "gitGraphPlus.openRemoteInBrowser",
         "title": "%command.openRemoteInBrowser%",
-        "category": "Git Graph+",
+        "category": "Git Graph Next",
         "icon": "$(link-external)"
       },
       {
         "command": "gitGraphPlus.removeRemote",
         "title": "%command.removeRemote%",
-        "category": "Git Graph+"
+        "category": "Git Graph Next"
+      },
+      {
+        "command": "gitGraphPlus.compareRefs",
+        "title": "%command.compareRefs%",
+        "category": "Git Graph Next",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "gitGraphPlus.compareWithCurrent",
+        "title": "%command.compareWithCurrent%",
+        "category": "Git Graph Next",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "gitGraphPlus.compareSwap",
+        "title": "%command.compareSwap%",
+        "category": "Git Graph Next",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "gitGraphPlus.compareShowTipDiff",
+        "title": "%command.compareShowTipDiff%",
+        "category": "Git Graph Next",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "gitGraphPlus.compareShowBranchChanges",
+        "title": "%command.compareShowBranchChanges%",
+        "category": "Git Graph Next",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "gitGraphPlus.compareRefresh",
+        "title": "%command.compareRefresh%",
+        "category": "Git Graph Next",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gitGraphPlus.compareClear",
+        "title": "%command.compareClear%",
+        "category": "Git Graph Next",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "gitGraphPlus.openChange",
+        "title": "%command.openChange%",
+        "category": "Git Graph Next",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "gitGraphPlus.openChangedFile",
+        "title": "%command.openChangedFile%",
+        "category": "Git Graph Next",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "gitGraphPlus.showChangedCommit",
+        "title": "%command.showChangedCommit%",
+        "category": "Git Graph Next"
+      },
+      {
+        "command": "gitGraphPlus.changesViewAsList",
+        "title": "%command.changesViewAsList%",
+        "category": "Git Graph Next",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "gitGraphPlus.changesViewAsTree",
+        "title": "%command.changesViewAsTree%",
+        "category": "Git Graph Next",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "gitGraphPlus.showGraphView",
+        "title": "%command.showGraphView%",
+        "category": "Git Graph Next",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "gitGraphPlus.showCompareView",
+        "title": "%command.showCompareView%",
+        "category": "Git Graph Next",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "gitGraphPlus.showBranchesView",
+        "title": "%command.showBranchesView%",
+        "category": "Git Graph Next",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "gitGraphPlus.showRemotesView",
+        "title": "%command.showRemotesView%",
+        "category": "Git Graph Next",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "gitGraphPlus.showTagsView",
+        "title": "%command.showTagsView%",
+        "category": "Git Graph Next",
+        "icon": "$(tag)"
+      },
+      {
+        "command": "gitGraphPlus.showStashesView",
+        "title": "%command.showStashesView%",
+        "category": "Git Graph Next",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "gitGraphPlus.showWorktreesView",
+        "title": "%command.showWorktreesView%",
+        "category": "Git Graph Next",
+        "icon": "$(worktree)"
+      },
+      {
+        "command": "gitGraphPlus.openSettings",
+        "title": "%command.openSettings%",
+        "category": "Git Graph Next",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "gitGraphPlus.nextChange",
+        "title": "%command.nextChange%",
+        "category": "Git Graph Next",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "gitGraphPlus.previousChange",
+        "title": "%command.previousChange%",
+        "category": "Git Graph Next",
+        "icon": "$(arrow-up)"
       }
     ],
     "views": {
@@ -254,6 +385,19 @@
           "id": "gitGraphPlus.worktrees",
           "name": "Worktrees",
           "icon": "$(worktree)"
+        },
+        {
+          "type": "webview",
+          "id": "gitGraphPlus.graphView",
+          "name": "%view.graph%",
+          "icon": "$(git-commit)",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "id": "gitGraphPlus.compare",
+          "name": "%view.compare%",
+          "icon": "$(git-compare)",
+          "when": "workspaceFolderCount > 0"
         }
       ]
     },
@@ -261,6 +405,11 @@
       {
         "view": "gitGraphPlus.branches",
         "contents": "%viewsWelcome.noRepo%"
+      },
+      {
+        "view": "gitGraphPlus.compare",
+        "contents": "%viewsWelcome.compare%",
+        "when": "!gitGraphPlus.compareActive"
       }
     ],
     "menus": {
@@ -332,6 +481,58 @@
         {
           "command": "gitGraphPlus.removeRemote",
           "when": "false"
+        },
+        {
+          "command": "gitGraphPlus.openChange",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphPlus.openChangedFile",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphPlus.showChangedCommit",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphPlus.compareWithCurrent",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphPlus.changesViewAsList",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphPlus.changesViewAsTree",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphPlus.compareSwap",
+          "when": "gitGraphPlus.compareActive"
+        },
+        {
+          "command": "gitGraphPlus.compareRefresh",
+          "when": "gitGraphPlus.compareActive"
+        },
+        {
+          "command": "gitGraphPlus.compareClear",
+          "when": "gitGraphPlus.compareActive"
+        },
+        {
+          "command": "gitGraphPlus.compareShowTipDiff",
+          "when": "gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'three-dot'"
+        },
+        {
+          "command": "gitGraphPlus.compareShowBranchChanges",
+          "when": "gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'two-dot'"
+        },
+        {
+          "command": "gitGraphPlus.nextChange",
+          "when": "textCompareEditorVisible"
+        },
+        {
+          "command": "gitGraphPlus.previousChange",
+          "when": "textCompareEditorVisible"
         }
       ],
       "editor/title": [
@@ -345,6 +546,11 @@
           "command": "gitGraphPlus.open",
           "group": "navigation",
           "when": "scmProvider == git"
+        },
+        {
+          "submenu": "gitGraphPlus.scmMenu",
+          "group": "9_gitGraphNext",
+          "when": "scmProvider == git"
         }
       ],
       "view/title": [
@@ -355,7 +561,7 @@
         },
         {
           "command": "gitGraphPlus.refresh",
-          "when": "view =~ /^gitGraphPlus/",
+          "when": "view =~ /^gitGraphPlus/ && view != gitGraphPlus.compare",
           "group": "navigation@2"
         },
         {
@@ -412,6 +618,56 @@
           "command": "gitGraphPlus.manageRemotes",
           "when": "view == gitGraphPlus.remotes",
           "group": "navigation@4"
+        },
+        {
+          "command": "gitGraphPlus.fetch",
+          "when": "view == gitGraphPlus.graphView",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gitGraphPlus.compareRefs",
+          "when": "view == gitGraphPlus.graphView",
+          "group": "navigation@4"
+        },
+        {
+          "command": "gitGraphPlus.changesViewAsList",
+          "when": "view == gitGraphPlus.compare && gitGraphPlus.changesViewMode != 'list'",
+          "group": "navigation@8"
+        },
+        {
+          "command": "gitGraphPlus.changesViewAsTree",
+          "when": "view == gitGraphPlus.compare && gitGraphPlus.changesViewMode == 'list'",
+          "group": "navigation@8"
+        },
+        {
+          "command": "gitGraphPlus.compareRefs",
+          "when": "view == gitGraphPlus.compare",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gitGraphPlus.compareSwap",
+          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive",
+          "group": "navigation@4"
+        },
+        {
+          "command": "gitGraphPlus.compareShowTipDiff",
+          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'three-dot'",
+          "group": "navigation@5"
+        },
+        {
+          "command": "gitGraphPlus.compareShowBranchChanges",
+          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'two-dot'",
+          "group": "navigation@5"
+        },
+        {
+          "command": "gitGraphPlus.compareClear",
+          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive",
+          "group": "navigation@6"
+        },
+        {
+          "command": "gitGraphPlus.compareRefresh",
+          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive",
+          "group": "navigation@7"
         }
       ],
       "view/item/context": [
@@ -514,6 +770,139 @@
           "command": "gitGraphPlus.removeWorktree",
           "when": "view == gitGraphPlus.worktrees && viewItem == worktree",
           "group": "2_danger@1"
+        },
+        {
+          "command": "gitGraphPlus.openChangedFile",
+          "when": "view == gitGraphPlus.compare && viewItem == changedFile",
+          "group": "inline"
+        },
+        {
+          "command": "gitGraphPlus.openChange",
+          "when": "view == gitGraphPlus.compare && viewItem == changedFile",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gitGraphPlus.openChangedFile",
+          "when": "view == gitGraphPlus.compare && viewItem == changedFile",
+          "group": "1_open@2"
+        },
+        {
+          "command": "gitGraphPlus.showChangedCommit",
+          "when": "view == gitGraphPlus.compare && viewItem == changedCommit",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gitGraphPlus.compareWithCurrent",
+          "when": "view == gitGraphPlus.branches && viewItem == branch",
+          "group": "3_compare@1"
+        },
+        {
+          "command": "gitGraphPlus.compareWithCurrent",
+          "when": "view == gitGraphPlus.remotes && viewItem == remote-branch",
+          "group": "3_compare@1"
+        },
+        {
+          "command": "gitGraphPlus.compareWithCurrent",
+          "when": "view == gitGraphPlus.tags && viewItem == tag",
+          "group": "3_compare@1"
+        }
+      ],
+      "gitGraphPlus.scmMenu": [
+        {
+          "command": "gitGraphPlus.open",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gitGraphPlus.compareRefs",
+          "group": "1_open@2"
+        },
+        {
+          "command": "gitGraphPlus.fetch",
+          "group": "2_sync@1"
+        },
+        {
+          "command": "gitGraphPlus.pull",
+          "group": "2_sync@2"
+        },
+        {
+          "command": "gitGraphPlus.push",
+          "group": "2_sync@3",
+          "when": "gitGraphPlus.currentBranchHasUpstream != false"
+        },
+        {
+          "command": "gitGraphPlus.publishBranch",
+          "group": "2_sync@3",
+          "when": "gitGraphPlus.currentBranchHasUpstream == false"
+        },
+        {
+          "command": "gitGraphPlus.createBranch",
+          "group": "3_create@1"
+        },
+        {
+          "command": "gitGraphPlus.createTag",
+          "group": "3_create@2"
+        },
+        {
+          "command": "gitGraphPlus.stashSave",
+          "group": "3_create@3"
+        },
+        {
+          "command": "gitGraphPlus.addWorktree",
+          "group": "3_create@4"
+        },
+        {
+          "command": "gitGraphPlus.manageRemotes",
+          "group": "4_manage@1"
+        },
+        {
+          "command": "gitGraphPlus.pushAllTags",
+          "group": "4_manage@2"
+        },
+        {
+          "command": "gitGraphPlus.pruneWorktrees",
+          "group": "4_manage@3"
+        },
+        {
+          "command": "gitGraphPlus.refresh",
+          "group": "4_manage@4"
+        },
+        {
+          "submenu": "gitGraphPlus.viewsMenu",
+          "group": "5_views@1"
+        },
+        {
+          "command": "gitGraphPlus.openSettings",
+          "group": "6_settings@1"
+        }
+      ],
+      "gitGraphPlus.viewsMenu": [
+        {
+          "command": "gitGraphPlus.showGraphView",
+          "group": "1_views@0"
+        },
+        {
+          "command": "gitGraphPlus.showCompareView",
+          "group": "1_views@2"
+        },
+        {
+          "command": "gitGraphPlus.showBranchesView",
+          "group": "2_views@3"
+        },
+        {
+          "command": "gitGraphPlus.showRemotesView",
+          "group": "2_views@4"
+        },
+        {
+          "command": "gitGraphPlus.showTagsView",
+          "group": "2_views@5"
+        },
+        {
+          "command": "gitGraphPlus.showStashesView",
+          "group": "2_views@6"
+        },
+        {
+          "command": "gitGraphPlus.showWorktreesView",
+          "group": "2_views@7"
         }
       ]
     },
@@ -523,18 +912,6 @@
         "title": "%config.category.general%",
         "order": 1,
         "properties": {
-          "gitGraphPlus.locale": {
-            "type": "string",
-            "enum": [
-              "auto",
-              "en",
-              "ko",
-              "zh-cn"
-            ],
-            "default": "auto",
-            "description": "UI language (auto = follow VS Code language setting)",
-            "order": 1
-          },
           "gitGraphPlus.autoRefresh": {
             "type": "boolean",
             "default": true,
@@ -562,6 +939,12 @@
             ],
             "markdownDescription": "Encoding used to show file content in diffs when it is not valid UTF-8 (e.g. `euc-kr` for legacy Korean sources). Valid UTF-8 is always shown as UTF-8. `auto` follows the `#files.encoding#` setting.",
             "order": 4
+          },
+          "gitGraphPlus.navigateChangesAcrossFiles": {
+            "type": "boolean",
+            "default": true,
+            "order": 5,
+            "markdownDescription": "In a diff editor, **Next Change** (`Alt+F5`) past the last change opens the next file of the current change list (a commit's files, a comparison, or the uncommitted changes) at its first change, and **Previous Change** (`Shift+Alt+F5`) before the first change opens the previous file at its last change. Off: VS Code's own commands, which wrap around within the file."
           }
         }
       },
@@ -713,7 +1096,7 @@
               "Show names only, without avatars"
             ],
             "default": "online",
-            "markdownDescription": "Author/committer avatars in the graph, hover cards, commit details, and stats view.",
+            "markdownDescription": "Author/committer avatars in the graph, hover cards, commit details, and stats view. In `online` and `local`, a picture saved as `~/.config/git/avatars/<email>.png` (or `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`) is used first; `$XDG_CONFIG_HOME/git/avatars` when that variable is set.",
             "order": 5
           },
           "gitGraphPlus.showAvatars": {
@@ -1066,6 +1449,29 @@
           }
         }
       }
+    ],
+    "submenus": [
+      {
+        "id": "gitGraphPlus.scmMenu",
+        "label": "%submenu.scm%",
+        "icon": "$(git-merge)"
+      },
+      {
+        "id": "gitGraphPlus.viewsMenu",
+        "label": "%submenu.views%"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "gitGraphPlus.nextChange",
+        "key": "alt+f5",
+        "when": "textCompareEditorVisible && config.gitGraphPlus.navigateChangesAcrossFiles"
+      },
+      {
+        "command": "gitGraphPlus.previousChange",
+        "key": "shift+alt+f5",
+        "when": "textCompareEditorVisible && config.gitGraphPlus.navigateChangesAcrossFiles"
+      }
     ]
   },
   "scripts": {
@@ -1074,10 +1480,12 @@
     "build": "npm run build:extension && npm run build:webview",
     "watch:extension": "node esbuild.config.mjs --watch",
     "watch:webview": "cd webview-ui && npm run dev",
+    "watch:sidebar": "cd webview-ui && npm run dev:sidebar",
     "dev": "concurrently \"npm:watch:*\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "package": "vsce package",
+    "reinstall": "npm run build && vsce package -o git-graph-next.vsix && code --install-extension git-graph-next.vsix --force",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },

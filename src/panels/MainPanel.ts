@@ -15,6 +15,7 @@ import { resolveGraphColors } from '../git/graph-colors';
 import { triggerVSCodeGitAuth } from '../git/vscode-git-bridge';
 import { FileWatcher } from '../services/file-watcher';
 import { AvatarCache, AVATAR_SIZE } from '../services/avatar-cache';
+import { AvatarFolder } from '../services/avatar-folder';
 import { localAvatar } from '../services/local-avatar';
 import { resolveGitDirs, shouldRefreshGraph } from '../services/file-watcher-helpers';
 import { RepoDiscoveryService, RepoInfo } from '../services/repo-discovery';
@@ -33,9 +34,64 @@ import { collectGrammars, loadGrammarBundle, type GrammarContribution } from '..
 import { resolveDefaultWorktreePath } from '../utils/worktree-path';
 import { t } from '../utils/l10n';
 import { webviewCsp } from '../utils/webview-csp';
+import { toGitDiffUri as toGitDiffUriShared, workingTreeDiffUri as workingTreeDiffUriShared, openFileAtRef } from '../services/diff-opener';
+import { changeNavigator, commitChangeList, diffSide, refsChangeList, uncommittedChangeList } from '../services/change-navigator';
+import { relativeInside } from '../utils/path';
+
+/**
+ * Where a graph webview lives: an editor tab (WebviewPanel) or the graph view
+ * in the Source Control panel (WebviewView). MainPanel talks to either through this, so the same
+ * controller drives both; `kind` picks the bundle and the few behaviours that
+ * differ (the sidebar loads a slim bundle without the diff viewer and skips
+ * work only the details panel needs).
+ */
+export interface GraphHost {
+  readonly kind: 'panel' | 'sidebar';
+  readonly webview: vscode.Webview;
+  readonly visible: boolean;
+  reveal(preserveFocus?: boolean): void;
+  onDidDispose(listener: () => void, thisArgs?: unknown, disposables?: vscode.Disposable[]): vscode.Disposable;
+  onDidChangeVisibility(listener: () => void, thisArgs?: unknown, disposables?: vscode.Disposable[]): vscode.Disposable;
+  dispose(): void;
+}
+
+function panelHost(panel: vscode.WebviewPanel): GraphHost {
+  return {
+    kind: 'panel',
+    webview: panel.webview,
+    get visible() { return panel.visible ?? true; },
+    reveal: (preserveFocus?: boolean) => preserveFocus === undefined ? panel.reveal() : panel.reveal(panel.viewColumn, preserveFocus),
+    onDidDispose: (l, t, d) => panel.onDidDispose(l, t, d),
+    onDidChangeVisibility: (l, t, d) => panel.onDidChangeViewState?.(() => l(), t, d) ?? { dispose() {} },
+    dispose: () => panel.dispose(),
+  };
+}
+
+function viewHost(view: vscode.WebviewView): GraphHost {
+  return {
+    kind: 'sidebar',
+    webview: view.webview,
+    get visible() { return view.visible; },
+    reveal: (preserveFocus?: boolean) => view.show(preserveFocus ?? true),
+    onDidDispose: (l, t, d) => view.onDidDispose(l, t, d),
+    onDidChangeVisibility: (l, t, d) => view.onDidChangeVisibility(l, t, d),
+    // A view can't be closed from code; dropping the controller is enough.
+    dispose: () => {},
+  };
+}
+
+/** "Compare with current branch" from a graph; base undefined = the current branch. */
+export interface CompareRequest {
+  repoPath: string;
+  git: GitService;
+  base?: string;
+  compare: string;
+}
 
 export class MainPanel {
   public static currentPanel: MainPanel | undefined;
+  /** The graph view in the Source Control panel, while its view is resolved. */
+  public static sidebarView: MainPanel | undefined;
   private static readonly viewType = 'gitGraphPlus';
   private static savedRemoteFilter: string[] | undefined = undefined;
   private static savedBranchFilter: string[] | undefined = undefined;
@@ -50,7 +106,7 @@ export class MainPanel {
   private static avatarCacheDir: string | undefined = undefined;
   private static avatarCache: AvatarCache | undefined = undefined;
 
-  private readonly panel: vscode.WebviewPanel;
+  private readonly panel: GraphHost;
   private readonly extensionUri: vscode.Uri;
   private repoPath: string;
   private gitService: GitService;
@@ -86,6 +142,10 @@ export class MainPanel {
   private disposed = false;
   public static onSidebarRefresh: (() => void) | null = null;
   public static onRepoChange: ((repoPath: string) => void) | null = null;
+  /** A graph asked to compare two refs. */
+  public static onCompareRequested: ((req: CompareRequest) => void | Promise<void>) | null = null;
+  /** Set while the sidebar view is hidden and a refresh was skipped. */
+  private staleWhileHidden = false;
 
   /** Safe postMessage: drops messages after disposal and swallows the throw
    *  that VS Code raises if the underlying webview has gone away. Use this
@@ -113,9 +173,8 @@ export class MainPanel {
 
   public static setExtraEnv(env: Record<string, string>): void {
     this.extraEnv = env;
-    if (this.currentPanel) {
-      this.currentPanel.gitService.setExtraEnv(env);
-    }
+    this.currentPanel?.gitService.setExtraEnv(env);
+    this.sidebarView?.gitService.setExtraEnv(env);
   }
 
   /** Directory for the persistent avatar cache (typically under globalStorage). */
@@ -140,6 +199,28 @@ export class MainPanel {
     return this.avatarCache;
   }
 
+  // Profile pictures in ~/.config/git/avatars (one file per email), shared by
+  // every graph host.
+  private static avatarFolder: AvatarFolder | undefined = undefined;
+  private static getAvatarFolder(): AvatarFolder {
+    if (!this.avatarFolder) this.avatarFolder = new AvatarFolder();
+    return this.avatarFolder;
+  }
+
+  /** This webview's last view of the avatar folder; null until first checked. */
+  private avatarFolderSignature: string | null = null;
+
+  /** Tells the webview to re-request its avatars when a picture in the folder
+   *  was added, removed or replaced since the last check. */
+  private async checkAvatarFolder(): Promise<void> {
+    if (readAvatarMode() === 'off') return;
+    const signature = await MainPanel.getAvatarFolder().signature().catch(() => null);
+    if (signature === null) return;
+    const previous = this.avatarFolderSignature;
+    this.avatarFolderSignature = signature;
+    if (previous !== null && previous !== signature) this.post({ type: 'avatarsChanged' });
+  }
+
   private resolveRepoRelativePath(rel: unknown, op: string): string {
     return resolveRepoRelativePathUtil(this.repoPath, rel, op);
   }
@@ -154,7 +235,7 @@ export class MainPanel {
     svc.setWarningHandler(msg => {
       // Surface non-fatal git failures (e.g., stash log / uncommitted status / remote list
       // failures) to the webview so the user knows the displayed graph may be incomplete.
-      this.post({ type: 'error', payload: { message: `Git Graph+: ${msg}` } });
+      this.post({ type: 'error', payload: { message: `Git Graph Next: ${msg}` } });
     });
     // On auth failure (missing/invalid HTTPS credentials), route through the
     // built-in `vscode.git` extension so the user sees the same credential
@@ -260,7 +341,7 @@ export class MainPanel {
   }
 
   private constructor(
-    panel: vscode.WebviewPanel,
+    panel: GraphHost,
     extensionUri: vscode.Uri,
     repoPath: string
   ) {
@@ -282,9 +363,6 @@ export class MainPanel {
         }
         if (e.affectsConfiguration('gitGraphPlus.graphSortOrder')) {
           this.refreshAll();
-        }
-        if (e.affectsConfiguration('gitGraphPlus.locale')) {
-          this.post({ type: 'setLocale', payload: { locale: MainPanel.resolveLocale() } });
         }
         if (e.affectsConfiguration('gitGraphPlus.interactiveRebase.mode')) {
           this.post({ type: 'setInteractiveRebaseMode', payload: { mode: readInteractiveRebaseMode() } });
@@ -357,9 +435,18 @@ export class MainPanel {
     // Light/high-contrast themes pick different icon variants; resend the kind.
     const colorThemeSub = vscode.window.onDidChangeActiveColorTheme?.(() => {
       this.post({ type: 'setFileIconTheme', payload: { theme: this.fileIconTheme, kind: MainPanel.colorThemeKind() } });
+      if (this.panel.kind === 'sidebar') return;
       void this.postSyntaxTheme().catch(() => {});
     });
     if (colorThemeSub) this.disposables.push(colorThemeSub);
+
+    // The sidebar's changed-files list selects the file of the active diff
+    // (opened from the list, by Next/Previous Change, or by switching tabs).
+    if (this.panel.kind === 'sidebar') {
+      const onTabs = vscode.window.tabGroups?.onDidChangeTabs?.(() => this.postActiveDiff());
+      const onEditor = vscode.window.onDidChangeActiveTextEditor?.(() => this.postActiveDiff());
+      for (const sub of [onTabs, onEditor]) if (sub) this.disposables.push(sub);
+    }
 
     this.panel.webview.html = this.getHtmlForWebview(this.panel.webview);
 
@@ -376,9 +463,45 @@ export class MainPanel {
 
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
 
+    // A hidden sidebar view skips refreshes (see refreshAll) and catches up
+    // when it is shown again.
+    this.panel.onDidChangeVisibility(() => {
+      if (this.panel.visible && this.staleWhileHidden) {
+        this.staleWhileHidden = false;
+        void this.refreshAll();
+      }
+    }, null, this.disposables);
+
     // Discover repos (including submodules) once on init
     this.sendRepoList();
-    this.maybeWriteCommitGraph();
+    // One writer is enough: the sidebar graph only writes the commit-graph
+    // file when no editor graph is open to do it.
+    if (this.panel.kind === 'panel' || !MainPanel.currentPanel) this.maybeWriteCommitGraph();
+  }
+
+  /**
+   * Host the graph in the sidebar's webview view. Called from the view
+   * provider each time VS Code (re)creates the view.
+   */
+  public static resolveSidebarView(view: vscode.WebviewView, extensionUri: vscode.Uri, repoPath: string): void {
+    view.webview.options = {
+      enableScripts: true,
+      localResourceRoots: MainPanel.baseResourceRoots(extensionUri),
+    };
+    MainPanel.sidebarView?.dispose();
+    MainPanel.sidebarView = new MainPanel(viewHost(view), extensionUri, repoPath);
+  }
+
+  public getRepoPath(): string { return this.repoPath; }
+
+  public isVisible(): boolean { return !this.disposed && this.panel.visible; }
+
+  /** Select and scroll to `hash` in this graph. */
+  /** Select and scroll to a commit; `showFiles` also lists its changed files
+   *  (the sidebar swaps its graph for the list, the editor graph opens its Changes tab). */
+  public revealCommit(hash: string, showFiles = false): void {
+    this.panel.reveal(true);
+    this.post({ type: 'revealCommit', payload: showFiles ? { hash, detailsTab: 'changes' } : { hash } });
   }
 
   public static createOrShow(extensionUri: vscode.Uri, repoPathHint?: string): void {
@@ -401,7 +524,7 @@ export class MainPanel {
     }
 
     if (!repoPath) {
-      vscode.window.showWarningMessage('Git Graph+: No workspace folder open.');
+      vscode.window.showWarningMessage('Git Graph Next: No workspace folder open.');
       return;
     }
 
@@ -419,7 +542,7 @@ export class MainPanel {
     // Open in the active editor group, like any other editor.
     const panel = vscode.window.createWebviewPanel(
       MainPanel.viewType,
-      'Git Graph+',
+      'Git Graph Next',
       vscode.ViewColumn.Active,
       {
         enableScripts: true,
@@ -459,7 +582,7 @@ export class MainPanel {
       light: vscode.Uri.joinPath(extensionUri, 'resources', 'icon-light.svg'),
       dark: vscode.Uri.joinPath(extensionUri, 'resources', 'icon-dark.svg'),
     };
-    MainPanel.currentPanel = new MainPanel(panel, extensionUri, repoPath);
+    MainPanel.currentPanel = new MainPanel(panelHost(panel), extensionUri, repoPath);
   }
 
   public async postRefresh(): Promise<void> {
@@ -679,11 +802,26 @@ export class MainPanel {
   }
 
   /** Every setting the webview mirrors; sent on creation and when it reports ready. */
+  private lastActiveDiff = '';
+
+  /** Tell the webview which file of this repo the active diff editor shows (see the sidebar's file list). */
+  private postActiveDiff(force = false): void {
+    const input = vscode.window.tabGroups?.activeTabGroup?.activeTab?.input;
+    const DiffInput = vscode.TabInputTextDiff;
+    if (!input || !DiffInput || !(input instanceof DiffInput)) return;
+    const side = diffSide(input.modified);
+    const rel = side && relativeInside(this.repoPath, side.fsPath);
+    if (!side || !rel) return;
+    const key = `${rel}|${side.ref}`;
+    if (!force && key === this.lastActiveDiff) return;
+    this.lastActiveDiff = key;
+    this.post({ type: 'activeDiff', payload: { path: rel, ref: side.ref } });
+  }
+
   private postInitialSettings(): void {
-    // The html already carries the locale for the first paint; this also delivers homeDir.
-    const locale = MainPanel.resolveLocale();
     const homeDir = process.env.HOME || process.env.USERPROFILE || '';
-    this.post({ type: 'setLocale', payload: { locale, homeDir } });
+    this.post({ type: 'setHomeDir', payload: { homeDir } });
+    if (this.panel.kind === 'sidebar') this.postActiveDiff(true);
     this.post({ type: 'setDefaults', payload: this.readModalDefaults() });
     this.post({ type: 'setBadgeBarThickness', payload: { width: this.readBadgeBarWidth() } });
     this.post({ type: 'setGraphColors', payload: { colors: this.readGraphColors() } });
@@ -694,13 +832,18 @@ export class MainPanel {
     this.post({ type: 'setShowReflogCommits', payload: { enabled: readShowReflogCommits() } });
     this.post({ type: 'setShowSignatureStatus', payload: { enabled: readShowSignatureStatus() } });
     this.post({ type: 'setAvatarMode', payload: { mode: readAvatarMode() } });
+    void this.checkAvatarFolder(); // baseline, so later changes are noticed
     this.post({ type: 'setDateFormat', payload: readDateFormat() });
     this.post({ type: 'setInteractiveRebaseMode', payload: { mode: readInteractiveRebaseMode() } });
     this.post({ type: 'setUiPrefs', payload: MainPanel.readUiPrefs() });
-    this.postTreeSettings();
-    void this.postFileIconTheme().catch(err => console.warn('Git Graph+: file icon theme load failed:', err));
-    void this.postSyntaxTheme().catch(err => console.warn('Git Graph+: syntax theme load failed:', err));
     void this.postCommitLinkRules();
+    // File icons and tree settings serve the file lists (details panel, and the
+    // sidebar's changed-files list); the syntax theme only the details panel's
+    // diff viewer, which the sidebar bundle doesn't have.
+    this.postTreeSettings();
+    void this.postFileIconTheme().catch(err => console.warn('Git Graph Next: file icon theme load failed:', err));
+    if (this.panel.kind === 'sidebar') return;
+    void this.postSyntaxTheme().catch(err => console.warn('Git Graph Next: syntax theme load failed:', err));
   }
 
   private async handleMessage(message: WebviewMessage): Promise<void> {
@@ -831,8 +974,11 @@ export class MainPanel {
           // Follow the repository's own bisect state so a bisect started or
           // reset in a terminal shows/clears the banner like a UI-driven one.
           this.post({ type: 'bisectState', payload: { message: await this.gitService.bisectStatus().catch(() => null) } });
-          this.processPendingModal();
-          this.processPendingReveal();
+          // Queued modals/reveals wait for the editor graph, not the sidebar's.
+          if (this.panel.kind === 'panel') {
+            this.processPendingModal();
+            this.processPendingReveal();
+          }
           break;
         }
         case 'getRepoList': {
@@ -849,6 +995,14 @@ export class MainPanel {
             type: 'commitDiffData',
             payload: { hash: message.payload.hash, files: commitFiles },
           });
+          break;
+        }
+        case 'compareRefs': {
+          await MainPanel.onCompareRequested?.({ repoPath: this.repoPath, git: this.gitService, base: message.payload.base, compare: message.payload.compare });
+          break;
+        }
+        case 'openInEditorGraph': {
+          MainPanel.revealInGraph(this.extensionUri, this.repoPath, message.payload.hash);
           break;
         }
         case 'getGrammar': {
@@ -1120,6 +1274,15 @@ export class MainPanel {
           break;
         }
         case 'openDiff': {
+          // Next/Previous Change step through the list this diff came from.
+          const { ref1, ref2, commitHash } = message.payload;
+          if (ref1 && ref2) {
+            if (ref1 !== 'working' && ref2 !== 'working') changeNavigator.remember(refsChangeList(this.repoPath, this.gitService, ref1, ref2));
+          } else {
+            changeNavigator.remember(commitHash
+              ? commitChangeList(this.repoPath, this.gitService, commitHash)
+              : uncommittedChangeList(this.repoPath, this.gitService));
+          }
           if (message.payload.ref1 && message.payload.ref2) {
             await this.openCompareDiffInEditor(message.payload.file, message.payload.ref1, message.payload.ref2);
           } else {
@@ -1127,6 +1290,7 @@ export class MainPanel {
               message.payload.file,
               message.payload.staged ?? false,
               message.payload.commitHash,
+              message.payload.oldPath,
             );
           }
           break;
@@ -1171,7 +1335,7 @@ export class MainPanel {
           // so the modal stays keyboard-interactive (Escape to close, typing in
           // the message). Without this, focus stays in the SCM view.
           if (message.payload?.returnFocus) {
-            this.panel.reveal(this.panel.viewColumn, false);
+            this.panel.reveal(false);
           }
           break;
         }
@@ -1203,7 +1367,7 @@ export class MainPanel {
         }
         case 'openExtensionSettings': {
           // Opens VS Code Settings pre-filtered to this extension's settings.
-          await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:the0807.git-graph-plus');
+          await vscode.commands.executeCommand('gitGraphPlus.openSettings');
           break;
         }
         case 'getUserDetails': {
@@ -1449,7 +1613,7 @@ export class MainPanel {
         case 'runClassicRebase': {
           const command = buildClassicRebaseCommand(message.payload.base);
           if (!command) { break; }
-          const name = 'Git Graph+ Rebase';
+          const name = 'Git Graph Next Rebase';
           const terminal =
             vscode.window.terminals.find(t => t.name === name && t.exitStatus === undefined)
             ?? vscode.window.createTerminal({ name, cwd: this.repoPath });
@@ -1944,9 +2108,11 @@ export class MainPanel {
           // drop a slow Gravatar fetch that lands after a switch to local/off.
           const { email } = message.payload;
           const mode = readAvatarMode();
-          const dataUri = mode === 'online'
-            ? await MainPanel.getAvatarCache().get(email)
-            : mode === 'local' ? localAvatar(email, AVATAR_SIZE) : null;
+          // A picture in ~/.config/git/avatars wins in both modes (no network).
+          const fromFolder = mode === 'off' ? null : await MainPanel.getAvatarFolder().get(email);
+          const dataUri = fromFolder
+            ?? (mode === 'online' ? await MainPanel.getAvatarCache().get(email)
+              : mode === 'local' ? localAvatar(email, AVATAR_SIZE) : null);
           this.post({ type: 'avatarData', payload: { email, mode, dataUri } });
           break;
         }
@@ -2181,88 +2347,29 @@ export class MainPanel {
     }
   }
 
-  /**
-   * Builds a `git:`-scheme URI in the exact format VS Code's built-in Git
-   * extension understands (mirrors its internal `toGitUri`). Using the standard
-   * scheme — rather than our own provider — lets the built-in content provider
-   * serve the blob and, crucially, lets markdown-diff tooling recognise the
-   * comparison: "Reopen editor with…" and extensions like `mddiff` only handle
-   * the `git:` scheme. (#51)
-   *
-   * ref conventions match the built-in extension: '' → index (stage 0),
-   * 'HEAD'/<sha>/<sha>~1 → that revision (`git show <ref>:<path>`). The query
-   * `path` is the absolute fsPath; the URI path keeps the file extension so the
-   * editor still infers the language.
-   */
-  private toGitUri(fullPath: string, ref: string): vscode.Uri {
-    const fileUri = vscode.Uri.file(fullPath);
-    return fileUri.with({
-      scheme: 'git',
-      query: JSON.stringify({ path: fileUri.fsPath, ref }),
-    });
-  }
-
-  /**
-   * Build a `git:` diff URI for `file` at `ref`, falling back to the empty tree
-   * when the file doesn't exist there. A file added or deleted across a diff is
-   * absent on one side; the built-in git content provider renders a missing
-   * file as empty content *only* for the empty-tree ref and throws
-   * `FileNotFound` (surfaced as "cannot open editor, file not found") for any
-   * other ref. `ref === ''` is the index.
-   */
+  /** See diff-opener's toGitDiffUri: falls back to the empty tree when `file` is absent at `ref`. */
   private async toGitDiffUri(fullPath: string, file: string, ref: string): Promise<vscode.Uri> {
-    const usableRef = (await this.gitService.fileExistsAtRef(ref, file))
-      ? ref
-      : await this.gitService.getEmptyTreeRef();
-    return this.toGitUri(fullPath, usableRef);
+    return toGitDiffUriShared(this.gitService, fullPath, file, ref);
   }
 
-  /** The working-tree file URI, or an empty `git:` URI when the file is gone
-   *  from disk (e.g. an unstaged deletion) so the diff renders it as removed. */
+  /** See diff-opener's workingTreeDiffUri. */
   private async workingTreeDiffUri(fullPath: string): Promise<vscode.Uri> {
-    try {
-      await access(fullPath);
-      return vscode.Uri.file(fullPath);
-    } catch {
-      return this.toGitUri(fullPath, await this.gitService.getEmptyTreeRef());
-    }
+    return workingTreeDiffUriShared(this.gitService, fullPath);
   }
 
-  /**
-   * Open a repo file in the editor (#122). The working-tree copy is preferred;
-   * when it is gone (deleted or renamed since `ref`, or `ref` is on another
-   * branch) fall back to a read-only `git:` view of the file at `ref`, or at
-   * its parent when `ref` itself deleted the file.
-   */
+  /** Open a repo file in the editor (#122); see diff-opener's openFileAtRef. */
   private async openFileInEditor(file: string, ref?: string): Promise<void> {
-    const fullPath = this.resolveRepoRelativePath(file, 'openFile');
-    let uri: vscode.Uri | undefined;
-    try {
-      await access(fullPath);
-      uri = vscode.Uri.file(fullPath);
-    } catch {
-      if (ref) {
-        if (await this.gitService.fileExistsAtRef(ref, file)) {
-          uri = this.toGitUri(fullPath, ref);
-        } else {
-          const parentRef = await this.gitService.resolveDiffBaseRef(ref);
-          if (await this.gitService.fileExistsAtRef(parentRef, file)) {
-            uri = this.toGitUri(fullPath, parentRef);
-          }
-        }
-      }
-    }
-    if (!uri) {
+    if (!(await openFileAtRef(this.gitService, this.repoPath, file, ref))) {
       vscode.window.showWarningMessage(t('fileNotFoundToOpen', file));
-      return;
     }
-    await vscode.window.showTextDocument(uri, { preview: false });
   }
 
   private async openDiffInEditor(
     file: string,
     staged?: boolean,
     commitHash?: string,
+    /** A renamed file's path before the commit: the left side is read from it. */
+    oldPath?: string,
   ): Promise<void> {
     // Validate that the webview-supplied path stays inside the repo before
     // we feed it to vscode.diff / build URIs. resolveRepoRelativePath throws
@@ -2273,7 +2380,9 @@ export class MainPanel {
       // Commit diff: parent vs commit. Resolve the parent to a full SHA — the
       // `<sha>~1` shorthand isn't understood by markdown-diff tooling (#51).
       const parentRef = await this.gitService.resolveDiffBaseRef(commitHash);
-      const leftUri = await this.toGitDiffUri(fullPath, file, parentRef);
+      const leftFile = oldPath && oldPath !== file ? oldPath : file;
+      const leftFull = leftFile === file ? fullPath : this.resolveRepoRelativePath(leftFile, 'openDiff');
+      const leftUri = await this.toGitDiffUri(leftFull, leftFile, parentRef);
       const rightUri = await this.toGitDiffUri(fullPath, file, commitHash);
       const title = `${file} (${await this.abbrev(commitHash)})`;
       await vscode.commands.executeCommand('vscode.diff', leftUri, rightUri, title);
@@ -2337,6 +2446,9 @@ export class MainPanel {
     limit: number,
     viewOnly = false,
   ): CommitGraphData {
+    // The sidebar graph has no "Uncommitted changes" row: Source Control,
+    // right above it, already lists those changes.
+    if (this.panel.kind === 'sidebar' && commits[0]?.hash === 'UNCOMMITTED') commits = commits.slice(1);
     this.rawLog = { commits, branches, hasMore, remoteFilter, branchFilter, limit };
     const filtered = applyGraphFilters(commits, { collapsed: this.collapsedMerges, simplify: this.simplifyGraph });
     let layout: FullGraphData;
@@ -2418,6 +2530,12 @@ export class MainPanel {
    *   sidebar refresh — and sends a logData message that leaves branchData as-is.
    */
   private async refreshAll(scope: 'full' | 'status' = 'full'): Promise<void> {
+    // A hidden sidebar graph is retained but nobody sees it: catch up on show.
+    if (this.panel.kind === 'sidebar' && !this.panel.visible) {
+      this.staleWhileHidden = true;
+      return;
+    }
+    void this.checkAvatarFolder();
     if (this.refreshing) {
       this.refreshQueued = true;
       if (scope === 'full') this.queuedScope = 'full';
@@ -2455,7 +2573,10 @@ export class MainPanel {
       const raw = this.rawLog;
       const sameFilter = (a: string[] | undefined, b: string[] | undefined) =>
         JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
-      if (
+      if (scope === 'status' && this.panel.kind === 'sidebar' && raw && !this.isFirstGetLog) {
+        // A working-tree/index edit only changes the uncommitted row, which the
+        // sidebar graph doesn't show.
+      } else if (
         scope === 'status' && raw && !this.isFirstGetLog
         && raw.limit === this.currentLimit
         && sameFilter(raw.remoteFilter, remoteFilter) && sameFilter(raw.branchFilter, branchFilter)
@@ -2507,7 +2628,7 @@ export class MainPanel {
         MainPanel.onSidebarRefresh?.();
       }
     } catch (err) {
-      console.warn('Git Graph+: refresh failed:', err instanceof Error ? err.message : err);
+      console.warn('Git Graph Next: refresh failed:', err instanceof Error ? err.message : err);
       if (repoGeneration === this.repoGeneration && err instanceof GitError && /not a git repository/.test(err.stderr)) {
         try { this.post({ type: 'notGitRepo' }); } catch { /* panel disposed */ }
       }
@@ -2670,34 +2791,27 @@ export class MainPanel {
     }
   }
 
-  /** gitGraphPlus.locale, with 'auto' following VS Code's display language. */
-  private static resolveLocale(): string {
-    const localeSetting = vscode.workspace.getConfiguration('gitGraphPlus').get<string>('locale', 'auto');
-    return localeSetting === 'auto' ? (vscode.env.language || 'en') : localeSetting;
-  }
-
   private getHtmlForWebview(webview: vscode.Webview): string {
     const distUri = vscode.Uri.joinPath(this.extensionUri, 'webview-ui', 'dist');
-    const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, 'main.js'));
-    const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, 'main.css'));
+    // The sidebar gets its own slim bundle: graph only, no Shiki diff viewer.
+    const bundle = this.panel.kind === 'sidebar' ? 'sidebar' : 'main';
+    const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, `${bundle}.js`));
+    const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, `${bundle}.css`));
     const codiconUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.css')
     );
 
     const nonce = getNonce();
-    // Carry the locale in the html so the webview renders its first frame in
-    // the right language instead of flashing English until setLocale arrives.
-    const htmlLang = MainPanel.resolveLocale().replace(/[^A-Za-z0-9_-]/g, '') || 'en';
 
     return `<!DOCTYPE html>
-<html lang="${htmlLang}">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="${webviewCsp(webview.cspSource, nonce)}">
   <link rel="stylesheet" href="${codiconUri}">
   <link rel="stylesheet" href="${styleUri}">
-  <title>Git Graph+</title>
+  <title>Git Graph Next</title>
 </head>
 <body>
   <div id="app"></div>
@@ -2707,7 +2821,13 @@ export class MainPanel {
   }
 
   private dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
+    if (this.panel.kind === 'sidebar') {
+      if (MainPanel.sidebarView === this) MainPanel.sidebarView = undefined;
+      while (this.disposables.length) this.disposables.pop()?.dispose();
+      return;
+    }
     MainPanel.savedRemoteFilter = this.currentRemoteFilter;
     MainPanel.savedBranchFilter = this.currentBranchFilter;
     MainPanel.savedSimplifyGraph = this.simplifyGraph;

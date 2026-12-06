@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import FlowStartModal from '../FlowStartModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
 const baseProps = {
   flowType: 'feature',
@@ -11,7 +10,6 @@ const baseProps = {
   onStart: vi.fn(),
 };
 
-beforeEach(() => { i18n.setLocale('en'); });
 
 describe('FlowStartModal', () => {
   it('primary button is disabled until name is non-empty', async () => {

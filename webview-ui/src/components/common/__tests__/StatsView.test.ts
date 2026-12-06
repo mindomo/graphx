@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import StatsView from '../StatsView.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
 function deliverStats(byAuthor: Array<{ author: string; email: string; count: number }>, byWeekdayHour: Array<{ weekday: number; hour: number; count: number }> = []) {
   window.dispatchEvent(new MessageEvent('message', {
@@ -10,7 +9,6 @@ function deliverStats(byAuthor: Array<{ author: string; email: string; count: nu
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   globalThis.__postedMessages = [];
 });
 
@@ -84,24 +82,22 @@ describe('StatsView', () => {
 });
 
 describe('StatsView localization and layout', () => {
-  it('names weekdays in the UI language, Sunday first', async () => {
-    i18n.setLocale('ko');
+  it('names weekdays in English, Sunday first', async () => {
     const { container } = render(StatsView);
     deliverStats([{ author: 'A', email: 'a@x.com', count: 1 }], [{ weekday: 0, hour: 0, count: 1 }]);
     await waitFor(() => container.querySelector('.heatmap-row'));
     const labels = [...container.querySelectorAll('.heatmap-row .heatmap-label')].map(e => e.textContent);
-    expect(labels).toEqual(['일', '월', '화', '수', '목', '금', '토']);
+    expect(labels).toEqual(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
   });
 
-  it('uses translated, grouped totals and states what is counted', async () => {
-    i18n.setLocale('ko');
+  it('uses grouped totals and states what is counted', async () => {
     const { container } = render(StatsView);
     deliverStats([{ author: 'A', email: 'a@x.com', count: 1234 }]);
     await waitFor(() => container.querySelector('.stats-subtitle'));
     const subtitles = [...container.querySelectorAll('.stats-subtitle')].map(e => e.textContent);
-    expect(subtitles[0]).toBe('Commit 1,234개');
-    expect(subtitles[1]).toContain('merge 제외');
-    expect(container.textContent).toContain('요일·시간별 Commit (총 1,234개)');
+    expect(subtitles[0]).toBe('1,234 commits');
+    expect(subtitles[1]).toContain('merges excluded');
+    expect(container.textContent).toContain('Commits by Day & Hour (1,234 total)');
   });
 
   it('keeps every third hour label for narrow panels', async () => {

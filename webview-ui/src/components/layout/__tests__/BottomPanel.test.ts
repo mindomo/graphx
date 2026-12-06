@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render } from '@testing-library/svelte';
 import BottomPanel from '../BottomPanel.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import { uiStore } from '../../../lib/stores/ui.svelte';
 import { commitStore } from '../../../lib/stores/commits.svelte';
 import type { Commit } from '../../../lib/types';
@@ -21,7 +20,6 @@ function commit(over: Partial<Commit> = {}): Commit {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   uiStore.selectedCommitHash = null;
   uiStore.selectedCommitHashes = [];
   uiStore.comparing = false;

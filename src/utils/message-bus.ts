@@ -36,6 +36,10 @@ export type WebviewMessage =
   | { type: 'predictCherryPickConflicts'; payload: { commits: string[]; requestId?: string } }
   | { type: 'checkout'; payload: { ref: string; pullAfter?: boolean; force?: boolean; merge?: boolean; stash?: boolean; stashUntracked?: boolean; clean?: boolean } }
   | { type: 'getCommitDiff'; payload: { hash: string } }
+  // Open the Compare view for two refs; base omitted = the current branch.
+  | { type: 'compareRefs'; payload: { base?: string; compare: string } }
+  // From the sidebar graph: show this commit in the editor graph (full details).
+  | { type: 'openInEditorGraph'; payload: { hash: string } }
   // prefetch: warm the diff ahead of a likely click (file-row hover). It
   // bypasses the sequence guard so it can never displace a real selection.
   | { type: 'getFileDiff'; payload: { hash: string; file: string; prefetch?: boolean } }
@@ -74,7 +78,8 @@ export type WebviewMessage =
   | { type: 'addRemote'; payload: { name: string; url: string } }
   | { type: 'removeRemote'; payload: { name: string } }
   | { type: 'setRemoteUrl'; payload: { name: string; url: string } }
-  | { type: 'openDiff'; payload: { file: string; commitHash?: string; ref1?: string; ref2?: string; staged?: boolean } }
+  // oldPath: a renamed file's previous path (commit diffs), read for the left side.
+  | { type: 'openDiff'; payload: { file: string; commitHash?: string; oldPath?: string; ref1?: string; ref2?: string; staged?: boolean } }
   | { type: 'openExternalDiff'; payload: { hash: string; file: string } }
   | { type: 'openFile'; payload: { file: string; ref?: string } }
   | { type: 'revealInExplorer'; payload: { file: string } }
@@ -180,7 +185,11 @@ export type ExtensionMessage =
   | { type: 'submoduleData'; payload: Array<{ hash: string; path: string; status: string }> }
   | { type: 'lfsData'; payload: { files: Array<{ oid: string; path: string }>; locks: Array<{ path: string; owner: string; id: string }> } }
   | { type: 'tagDetailsData'; payload: { name: string; hash: string; message?: string; isAnnotated: boolean } }
-  | { type: 'setLocale'; payload: { locale: string; homeDir?: string } }
+  | { type: 'setHomeDir'; payload: { homeDir: string } }
+  // The active diff editor's right side: repo-relative path (lowercased) and its revision (null = working tree).
+  | { type: 'activeDiff'; payload: { path: string; ref: string | null } }
+  /** A picture in the avatar folder changed: re-request the avatars shown. */
+  | { type: 'avatarsChanged' }
   | { type: 'setInteractiveRebaseMode'; payload: { mode: 'ui' | 'classic' } }
   | { type: 'setDefaults'; payload: ModalDefaults }
   | { type: 'setLoadMoreCount'; payload: { count: number } }

@@ -13,6 +13,8 @@ const H = vi.hoisted(() => ({
   worktreeList: [] as Array<{ path: string; isMain: boolean }>,
   gitAvailable: true,
   serializer: null as null | { deserializeWebviewPanel(panel: unknown, state: unknown): Promise<void> },
+  webviewViewProviders: [] as string[],
+  sidebarFeatures: { onRepoChanged: vi.fn(), compareView: { visible: true, onDidChangeVisibility: () => ({ dispose() {} }) }, compareRefresher: { refresh: vi.fn(async () => {}) } },
 }));
 
 vi.mock('vscode', () => ({
@@ -38,6 +40,7 @@ vi.mock('vscode', () => ({
     onDidChangeActiveTextEditor: () => ({ dispose() {} }),
     activeTextEditor: undefined,
     registerWebviewPanelSerializer: (_type: string, s: NonNullable<typeof H.serializer>) => { H.serializer = s; return { dispose() {} }; },
+    registerWebviewViewProvider: (id: string) => { H.webviewViewProviders.push(id); return { dispose() {} }; },
   },
   commands: {
     registerCommand: (id: string, cb: (...args: unknown[]) => unknown) => { H.registeredCommands.push(id); H.commandHandlers[id] = cb; return { dispose() {} }; },
@@ -76,6 +79,7 @@ vi.mock('../views/tags-view', () => ({ TagsViewProvider: class { refresh() {} di
 vi.mock('../views/stashes-view', () => ({ StashesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/worktrees-view', () => ({ WorktreesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/status-bar', () => ({ StatusBarManager: class { dispose() {} } }));
+vi.mock('../views/sidebar-features', () => ({ registerSidebarFeatures: vi.fn(() => H.sidebarFeatures) }));
 vi.mock('../services/repo-discovery', () => ({ RepoDiscoveryService: { discoverRepos: vi.fn(async () => []), clearCache: vi.fn() } }));
 void viewStub;
 
@@ -97,6 +101,7 @@ beforeEach(() => {
   H.worktreeList = [];
   H.gitAvailable = true;
   H.serializer = null;
+  H.webviewViewProviders = [];
   vi.mocked(existsSync).mockReturnValue(true);
   vi.mocked(vscode.window.showWarningMessage).mockReset();
 });
@@ -137,6 +142,17 @@ describe('activate', () => {
     expect(ctx.subscriptions.length).toBeGreaterThan(0);
   });
 
+  it('Source Control submenu commands show a view and open the extension settings', async () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    activate(makeContext());
+    await H.commandHandlers['gitGraphPlus.showCompareView']();
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.compare.focus');
+    await H.commandHandlers['gitGraphPlus.showGraphView']();
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
+    await H.commandHandlers['gitGraphPlus.openSettings']();
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('workbench.action.openSettings', '@ext:mindomo.git-graph-next');
+  });
+
   it('with a workspace folder, registers the full command set and all five tree views', () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     const ctx = makeContext();
@@ -146,6 +162,9 @@ describe('activate', () => {
       expect(H.registeredCommands).toContain(id);
     }
     expect(H.registeredCommands.length).toBeGreaterThan(15);
+    for (const id of ['gitGraphPlus.showGraphView', 'gitGraphPlus.showCompareView', 'gitGraphPlus.openSettings', 'gitGraphPlus.nextChange', 'gitGraphPlus.previousChange']) {
+      expect(H.registeredCommands).toContain(id);
+    }
     expect(H.treeViewsCreated).toEqual([
       'gitGraphPlus.branches',
       'gitGraphPlus.remotes',
@@ -153,6 +172,25 @@ describe('activate', () => {
       'gitGraphPlus.stashes',
       'gitGraphPlus.worktrees',
     ]);
+    // The Source Control panel views: graph webview view + the Compare tree.
+    expect(H.webviewViewProviders).toEqual(['gitGraphPlus.graphView']);
+  });
+
+  it('wires the sidebar features with getters that follow the active repo', async () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    const ctx = makeContext();
+    activate(ctx);
+    const { registerSidebarFeatures } = await import('../views/sidebar-features');
+    const deps = vi.mocked(registerSidebarFeatures).mock.calls.at(-1)![0];
+    expect(deps.context).toBe(ctx);
+    expect(deps.getRepoPath()).toBe('/repo');
+    expect(deps.getGitService()).toBeDefined();
+  });
+
+  it('with no workspace folder, does not register the sidebar graph', () => {
+    H.workspaceFolders = undefined;
+    activate(makeContext());
+    expect(H.webviewViewProviders).toEqual([]);
   });
 
   it('addWorktree defaults beside the main worktree even when active repo is linked worktree', async () => {

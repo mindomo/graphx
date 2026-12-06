@@ -1,38 +1,22 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { i18n, t, initLocaleFromDocument } from '../index.svelte';
+import { describe, it, expect } from 'vitest';
+import { i18n, t } from '../index.svelte';
+import { en } from '../en';
 
 describe('I18n', () => {
-  beforeEach(() => {
-    i18n.setLocale('en');
-  });
-
-  it('returns the key itself when not found in any dictionary', () => {
+  it('returns the key itself when not found', () => {
     expect(t('does.not.exist.anywhere')).toBe('does.not.exist.anywhere');
   });
 
-  it('falls back to en when key missing in selected locale', () => {
-    // 'toolbar.history' exists in en; switch to a locale where (hypothetically)
-    // the key were absent — fallback should surface the english string instead
-    // of returning the raw key. We pick a real key and rely on parity tests
-    // to ensure ko/zh have it.
-    i18n.setLocale('ko');
-    expect(t('toolbar.history')).not.toBe('toolbar.history');
-  });
-
-  it('normalises locale strings (ko-KR → ko)', () => {
-    i18n.setLocale('ko-KR');
-    expect(i18n.locale).toBe('ko');
-  });
-
-  it('normalises underscore locale strings (zh_CN → zh)', () => {
-    i18n.setLocale('zh_CN');
-    expect(i18n.locale).toBe('zh');
-  });
-
-  it('falls back to en for unknown locales', () => {
-    i18n.setLocale('xx-XX');
-    // Locale name is recorded, but dictionary defaults to en
+  it('serves the English strings', () => {
     expect(t('toolbar.history')).toBe('Graph');
+    expect(i18n.locale).toBe('en');
+  });
+
+  it('every string is non-empty', () => {
+    for (const [key, value] of Object.entries(en)) {
+      expect(typeof value, `${key} should be a string`).toBe('string');
+      expect(value.trim().length, `${key} should not be blank`).toBeGreaterThan(0);
+    }
   });
 
   it('substitutes named placeholders', () => {
@@ -52,22 +36,5 @@ describe('I18n', () => {
     // would otherwise be substituted by the regex replacer.
     const result = t('createBranch.branchExists', { name: '$&-test' });
     expect(result).toContain('$&amp;-test');
-  });
-});
-
-describe('initLocaleFromDocument', () => {
-  beforeEach(() => { i18n.setLocale('en'); });
-
-  it('applies the locale from <html lang> before any message arrives', () => {
-    const doc = document.implementation.createHTMLDocument('');
-    doc.documentElement.lang = 'ko';
-    initLocaleFromDocument(doc);
-    expect(i18n.locale).toBe('ko');
-  });
-
-  it('leaves the default locale when <html lang> is empty', () => {
-    const doc = document.implementation.createHTMLDocument('');
-    initLocaleFromDocument(doc);
-    expect(i18n.locale).toBe('en');
   });
 });

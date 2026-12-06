@@ -1,17 +1,12 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import StashDropModal from '../StashDropModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 
 const baseProps = {
   message: 'WIP debugging',
   onClose: vi.fn(),
   onDrop: vi.fn(),
 };
-
-beforeEach(() => {
-  i18n.setLocale('en');
-});
 
 describe('StashDropModal', () => {
   it('renders the stash message in the confirmation', () => {

@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/svelte';
 import CommitDetails, { statusColor } from '../CommitDetails.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import { commitStore } from '../../../lib/stores/commits.svelte';
 import { uiStore } from '../../../lib/stores/ui.svelte';
 import { modalStore } from '../../../lib/stores/modals.svelte';
@@ -63,7 +62,6 @@ async function openCommitTab(container: HTMLElement): Promise<HTMLButtonElement>
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   globalThis.__postedMessages = [];
   commitStore.commits = [];
   uiStore.selectedCommitHash = null;
@@ -1614,10 +1612,6 @@ describe('CommitDetails — large diff render cap', () => {
 });
 
 describe('CommitDetails — markdown toggle', () => {
-  beforeEach(() => {
-    i18n.setLocale('en');
-  });
-
   it('renders markdown by default when the message has markdown (bold subject becomes <strong>)', async () => {
     const { container } = render(CommitDetails, {
       commit: commit({ subject: '**bold** subject', body: '- one\n- two', parents: [] }),

@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import PullModal from '../PullModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
 
@@ -11,10 +10,6 @@ const baseProps = {
   onClose: vi.fn(),
   onPull: vi.fn(),
 };
-
-beforeEach(() => {
-  i18n.setLocale('en');
-});
 
 function findFlagBox(container: HTMLElement, flag: string): HTMLInputElement {
   const labels = container.querySelectorAll('label.modal-checkbox');

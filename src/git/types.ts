@@ -227,3 +227,37 @@ export interface LogOptions {
    *  (e.g. pre-rebase copies) appear in the graph, flagged `unreachable`. */
   includeReflog?: boolean;
 }
+
+/** One file in a changed-files list (`git diff --name-status`). */
+export interface ChangedFile {
+  path: string;
+  status: string;
+  oldPath?: string;
+}
+
+/**
+ * Which diff a branch comparison shows: 'three-dot' = what `compare` added
+ * since it split from `base` (`base...compare`); 'two-dot' = the two tips
+ * diffed directly (`base..compare`).
+ */
+export type CompareMode = 'three-dot' | 'two-dot';
+
+export interface CompareResult {
+  base: string;
+  compare: string;
+  mode: CompareMode;
+  /** Best common ancestor, or null for unrelated histories. */
+  mergeBase: string | null;
+  /** The revisions `files` was diffed between. */
+  leftRef: string;
+  rightRef: string;
+  files: ChangedFile[];
+  /** Commits on `compare` that `base` lacks. */
+  ahead: number;
+  /** Commits on `base` that `compare` lacks. */
+  behind: number;
+  /** `git log base..compare`, newest first (capped). */
+  aheadCommits: Commit[];
+  /** `git log compare..base`, newest first (capped). */
+  behindCommits: Commit[];
+}

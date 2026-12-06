@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import Reflog from '../Reflog.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import { branchStore } from '../../../lib/stores/branches.svelte';
 import { modalStore } from '../../../lib/stores/modals.svelte';
 
@@ -33,7 +32,6 @@ function deliverReflog(entries: ReflogEntry[], hasMore = false) {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   branchStore.branches = [];
   branchStore.remotes = [];
   branchStore.tags = [];

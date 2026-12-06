@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import UserDetailsModal from '../UserDetailsModal.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import type { UserDetails } from '../../../lib/types';
 
 const none = { name: null, email: null };
@@ -30,7 +29,6 @@ function setup() {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   globalThis.__postedMessages = [];
 });
 

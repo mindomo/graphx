@@ -3,7 +3,6 @@ import { render, fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import AddWorktreeModal from '../AddWorktreeModal.svelte';
 import { branchStore } from '../../../lib/stores/branches.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import type { BranchInfo, WorktreeInfo } from '../../../lib/types';
 
 function setBranches(branches: BranchInfo[], worktrees: WorktreeInfo[] = []) {
@@ -11,7 +10,6 @@ function setBranches(branches: BranchInfo[], worktrees: WorktreeInfo[] = []) {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   setBranches([
     { name: 'main', current: true, hash: 'abc', ahead: 0, behind: 0 },
     { name: 'develop', current: false, hash: 'def', ahead: 0, behind: 0 },

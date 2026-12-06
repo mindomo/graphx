@@ -9,6 +9,7 @@ webview-ui/node_modules/**
 webview-ui/package-lock.json
 webview-ui/tsconfig.json
 webview-ui/vite.config.ts
+webview-ui/vite.sidebar.config.ts
 webview-ui/svelte.config.js
 webview-ui/index.html
 node_modules/**
@@ -35,5 +36,4 @@ resources/*.png
 !resources/icon-marketplace.png
 resources/icon.svg
 resources/icon-marketplace.svg
-README.ko.md
 webview-ui/package.json

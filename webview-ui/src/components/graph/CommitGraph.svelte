@@ -108,9 +108,15 @@
     remoteFilter?: string[];
     headJumpNonce?: number;
     onHeadOffscreenChange?: (offscreen: boolean) => void;
+    /** Narrow layout (the sidebar): graph / message / avatar / short-age
+     *  columns with no header row, no SHA or full date; no details panel below it. */
+    compact?: boolean;
+    /** Double-click (or Enter) on a commit row calls this instead of checking
+     *  out: the sidebar uses it to show the commit's changed files. */
+    onCommitOpen?: (hash: string) => void;
   }
 
-  let { searchMatchedHashes = null, searchNavigateHash = null, revealRequest = null, bisectActive = false, bisectCulpritHash = null, remoteFilter = [], headJumpNonce = 0, onHeadOffscreenChange = () => {} }: Props = $props();
+  let { searchMatchedHashes = null, searchNavigateHash = null, revealRequest = null, bisectActive = false, bisectCulpritHash = null, remoteFilter = [], headJumpNonce = 0, onHeadOffscreenChange = () => {}, compact = false, onCommitOpen }: Props = $props();
 
   const vscode = getVsCodeApi();
 
@@ -441,8 +447,13 @@
 
   // Right-side columns (author + sha + date) and the minimum width we always
   // reserve for the commit message. Author/sha mirror the fixed CSS widths.
-  let RIGHT_COLS_WIDTH = $derived(120 + 75 + dateColWidth);
-  const MIN_MESSAGE_WIDTH = 120;
+  // The compact (sidebar) layout has just an avatar and a short age (`2d`).
+  const COMPACT_AVATAR_COL = 26;
+  const COMPACT_AGE_COL = 48;
+  let RIGHT_COLS_WIDTH = $derived(compact
+    ? (avatarStore.enabled ? COMPACT_AVATAR_COL : 0) + COMPACT_AGE_COL
+    : 120 + 75 + dateColWidth);
+  let MIN_MESSAGE_WIDTH = $derived(compact ? 80 : 120);
 
   // In huge repos (e.g. nixpkgs) hundreds of concurrent branches make the graph
   // grow wider than the whole viewport, which would push the commit message off
@@ -916,6 +927,10 @@
     // never a checkout.
     if (uiStore.multiSelectArmed || uiStore.comparing) return;
     if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+    if (onCommitOpen) {
+      openCommit(commit.hash);
+      return;
+    }
     const localRefs = commit.refs.filter(r => r.type === 'head' || r.type === 'branch');
     if (localRefs.length === 1) {
       doCheckout(localRefs[0].name, false, {}, true);
@@ -934,6 +949,13 @@
   function selectCommit(hash: string) {
     navPath = [];
     uiStore.selectSingle(hash);
+  }
+
+  // Select without the click toggle (opening an already-selected commit keeps it).
+  function openCommit(hash: string) {
+    navPath = [];
+    uiStore.selectCommit(hash);
+    onCommitOpen?.(hash);
   }
 
   function onBranchDrop(e: DragEvent, targetBranch: string) {
@@ -1305,6 +1327,11 @@
     // Each non-empty group gets a separator before it (after the refs block).
     const groups: MenuItem[][] = [];
 
+    // The sidebar has no details panel: offer the full editor graph instead.
+    if (compact) {
+      groups.push([{ label: t('graph.openInEditorGraph'), action: () => vscode.postMessage({ type: 'openInEditorGraph', payload: { hash: commit.hash } }) }]);
+    }
+
     if (!isStashCommit) {
       // ── Create ──
       const createGroup: MenuItem[] = [
@@ -1330,6 +1357,8 @@
         const mergeRef  = localRef?.name ?? (remoteRef ? `${remoteRef.remote}/${remoteRef.name}` : undefined) ?? tagRef?.name ?? commit.hash;
         if (mergeRef !== currentBranch) {
           branchOps.push({ label: t('graph.mergeInto', { branch: currentBranch }), action: () => { modalStore.openMerge(mergeRef, branchStore.currentBranch?.name ?? 'current branch'); } });
+          // Opens the native Compare view (base = current branch).
+          branchOps.push({ label: t('graph.compareWithCurrent', { branch: currentBranch }), action: () => vscode.postMessage({ type: 'compareRefs', payload: { compare: mergeRef } }) });
         }
       }
       const isOnCurrentBranch = currentBranchCommits.has(commit.hash);
@@ -1413,7 +1442,8 @@
       ]);
 
       // ── Compare / Multi-select ──
-      const compareGroup: MenuItem[] = [{
+      // Compare to local renders in the details panel, which compact lacks.
+      const compareGroup: MenuItem[] = compact ? [] : [{
         label: t('graph.compareToLocal'),
         action: () => {
           uiStore.multiSelectArmed = false;
@@ -1447,8 +1477,8 @@
       } else if (!commit.unreachable) {
         compareGroup.push({ label: t('bisect.selectBad'), action: () => { bisectBadCommit = commit.hash; uiStore.selectedCommitHash = null; uiStore.showBottomPanel = false; } });
       }
-      groups.push(compareGroup);
-    } else {
+      if (compareGroup.length > 0) groups.push(compareGroup);
+    } else if (!compact) {
       // ── Stash: compare to working ──
       groups.push([{
         label: t('graph.compareToLocal'),
@@ -1694,7 +1724,21 @@
       <div class="col-date" use:tooltip={commit.hash !== 'UNCOMMITTED' ? dateFormatStore.tooltip(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.short(commit.author.date) : ''}</div>
     {/snippet}
 
-    <!-- Column headers -->
+    {#snippet compactMetaCells(commit: typeof displayCommits[0])}
+      {#if avatarStore.enabled}
+        <div class="col-avatar">
+          {#if commit.hash !== 'UNCOMMITTED'}
+            <span class="avatar-wrap" use:tooltip={commit.author.email ? `${displayName(commit.author.name, commit.author.email)} <${commit.author.email}>` : commit.author.name}>
+              <img class="avatar-sm" src={avatarStore.url(commit.author.email)} alt="" />
+            </span>
+          {/if}
+        </div>
+      {/if}
+      <div class="col-age" use:tooltip={commit.hash !== 'UNCOMMITTED' ? dateFormatStore.long(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.age(commit.author.date) : ''}</div>
+    {/snippet}
+
+    <!-- Column headers (the narrow sidebar layout has none) -->
+    {#if !compact}
     <div class="graph-header" style={contentWidth ? `width: ${contentWidth}px;` : ''}>
       <div class="col-message">{t('graph.description')}</div>
       <div class="col-meta">
@@ -1703,6 +1747,7 @@
         <div class="col-date">{t('graph.date')}</div>
       </div>
     </div>
+    {/if}
 
     <!-- Virtual scroll container -->
     <div
@@ -1857,7 +1902,8 @@
                 uiStore.selectedCommitHash = null;
                 vscode.postMessage({ type: 'openScmView' });
               } else {
-                selectCommit(commit.hash);
+                if (onCommitOpen) openCommit(commit.hash);
+                else selectCommit(commit.hash);
               }
             }}
           >
@@ -2018,6 +2064,8 @@
               {#if horizontalScroll}
                 <!-- Space is reserved here; the visible meta is the pinned overlay below. -->
                 <div class="col-meta-spacer" style="width: {RIGHT_COLS_WIDTH}px;"></div>
+              {:else if compact}
+                <div class="col-meta">{@render compactMetaCells(commit)}</div>
               {:else}
                 <div class="col-meta">{@render metaCells(commit)}</div>
               {/if}
@@ -2060,7 +2108,7 @@
               oncontextmenu={(e) => { if (commit.hash === 'UNCOMMITTED') onUncommittedContextMenu(e); else onCommitContextMenu(e, commit); }}
               onkeydown={(e) => { if (e.key === 'Enter') handleRowClick(commit); }}
             >
-              {@render metaCells(commit)}
+              {#if compact}{@render compactMetaCells(commit)}{:else}{@render metaCells(commit)}{/if}
             </div>
           {/each}
         </div>
@@ -2684,6 +2732,35 @@
   .commit-row.selected .col-author,
   .commit-row.selected .col-date,
   .commit-row.selected .col-hash {
+    color: var(--text-selected);
+    opacity: 0.8;
+  }
+
+  /* Compact (sidebar) layout: graph | message | avatar | age. */
+  .col-avatar {
+    width: 26px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .avatar-wrap {
+    display: flex;
+  }
+
+  .col-age {
+    width: 48px;
+    flex-shrink: 0;
+    padding: 0 8px 0 4px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+  }
+
+  .commit-row.selected .col-age {
     color: var(--text-selected);
     opacity: 0.8;
   }

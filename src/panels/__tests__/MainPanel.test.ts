@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 
 // MainPanel hosts the webview and routes ~80 message types to GitService. We
 // can't run a real WebviewPanel, but with a vscode mock (panel + webview) and a
@@ -73,6 +73,9 @@ const H = vi.hoisted(() => {
     configScopes: {} as Record<string, { workspaceValue?: unknown; workspaceFolderValue?: unknown }>,
     configUpdate: vi.fn(async (_k: string, _v: unknown, _t: unknown) => {}),
     gitApiRepos: [] as string[],
+    // The active editor tab's input, and tab-change listeners (sidebar file selection).
+    activeTabInput: undefined as unknown,
+    tabListeners: [] as Array<() => void>,
   };
 });
 
@@ -96,8 +99,14 @@ vi.mock('vscode', () => {
     H.panel = panel;
     return panel;
   };
+  class TabInputTextDiff { constructor(public original: unknown, public modified: unknown) {} }
   return {
+    TabInputTextDiff,
     window: {
+      tabGroups: {
+        get activeTabGroup() { return { activeTab: H.activeTabInput ? { input: H.activeTabInput } : undefined }; },
+        onDidChangeTabs: (cb: () => void) => { H.tabListeners.push(cb); return { dispose() {} }; },
+      },
       createWebviewPanel: vi.fn(makePanel),
       activeTextEditor: undefined,
       showInformationMessage: vi.fn(),
@@ -140,7 +149,7 @@ vi.mock('vscode', () => {
     l10n: { t: (k: string) => k },
     env: { language: 'en', clipboard: { writeText: vi.fn() }, openExternal: vi.fn(async () => true) },
     Uri: {
-      joinPath: () => ({}),
+      joinPath: (_base: unknown, ...parts: string[]) => ({ toString: () => parts.join('/') }),
       file: (p: string) => ({ fsPath: p, with(o: object) { return { ...this, ...o }; } }),
       parse: (s: string) => ({ toString: () => s, with: () => ({}) }),
     },
@@ -164,6 +173,8 @@ import { MainPanel } from '../MainPanel';
 import { GitError } from '../../git/git-service';
 import { RepoDiscoveryService } from '../../services/repo-discovery';
 import { AvatarCache } from '../../services/avatar-cache';
+import { AvatarFolder } from '../../services/avatar-folder';
+import { changeNavigator } from '../../services/change-navigator';
 
 const extUri = { fsPath: '/ext' } as unknown as import('vscode').Uri;
 
@@ -231,16 +242,11 @@ const commit = (hash: string) => ({
 });
 
 describe('MainPanel construction', () => {
-  it('creates a webview panel, sets its html, and posts the locale', () => {
+  it('creates a webview panel, sets its html, and posts the home directory', () => {
     expect(H.panel).not.toBeNull();
     expect(H.panel!.webview).toBeDefined();
-    expect(postedOfType('setLocale').length).toBeGreaterThan(0);
-  });
-
-  it('bakes the posted locale into <html lang> so the first paint is localized', () => {
-    const locale = postedOfType('setLocale')[0]?.payload?.locale as string;
-    const html = (H.panel!.webview as unknown as { html: string }).html;
-    expect(html).toContain(`<html lang="${locale.replace(/[^A-Za-z0-9_-]/g, '') || 'en'}">`);
+    expect(postedOfType('setHomeDir').length).toBeGreaterThan(0);
+    expect((H.panel!.webview as unknown as { html: string }).html).toContain('<html lang="en">');
   });
 
   it('posts the auto-load-history setting on init (default on)', () => {
@@ -258,7 +264,7 @@ describe('MainPanel construction', () => {
     H.panel!.webview.postMessage.mockClear();
     await dispatch({ type: 'webviewReady' });
     const types = posted().map(m => m.type);
-    for (const type of ['setLocale', 'setDefaults', 'setDateFormat', 'setAvatarMode', 'setGraphStyle', 'setShowSignatureStatus', 'setInteractiveRebaseMode', 'setUiPrefs']) {
+    for (const type of ['setHomeDir', 'setDefaults', 'setDateFormat', 'setAvatarMode', 'setGraphStyle', 'setShowSignatureStatus', 'setInteractiveRebaseMode', 'setUiPrefs']) {
       expect(types).toContain(type);
     }
   });
@@ -355,6 +361,45 @@ it('getLog fetches log + branches and posts logData', async () => {
     const leftRef = JSON.parse(leftUri.query).ref;
     expect(leftRef).toBe('1111111111111111111111111111111111111111');
     expect(leftRef).not.toContain('~1');
+  });
+
+  it('openDiff for a renamed file reads the left side from its old path', async () => {
+    const vscode = await import('vscode');
+    H.git.resolveDiffBaseRef.mockResolvedValue('1111111111111111111111111111111111111111');
+    await dispatch({ type: 'openDiff', payload: { file: 'new/name.ts', oldPath: 'old/name.ts', commitHash: '2222222' } });
+
+    const diffCall = (vscode.commands.executeCommand as ReturnType<typeof vi.fn>).mock.calls
+      .find(c => c[0] === 'vscode.diff')!;
+    expect(diffCall).toBeDefined();
+    const left = JSON.parse((diffCall[1] as { query: string }).query);
+    const right = JSON.parse((diffCall[2] as { query: string }).query);
+    expect(left.path.replace(/\\/g, '/')).toMatch(/old\/name\.ts$/);
+    expect(right.path.replace(/\\/g, '/')).toMatch(/new\/name\.ts$/);
+  });
+
+  it('openDiff records the list the diff came from, for Next/Previous Change', async () => {
+    const remember = vi.spyOn(changeNavigator, 'remember');
+    try {
+      H.git.resolveDiffBaseRef.mockResolvedValue('1111111111111111111111111111111111111111');
+      await dispatch({ type: 'openDiff', payload: { file: 'a.ts', commitHash: '2222222222222222222222222222222222222222' } });
+      expect(remember.mock.calls.at(-1)![0].ownsRef('2222222222222222222222222222222222222222')).toBe(true);
+      await dispatch({ type: 'openDiff', payload: { file: 'a.ts', staged: false } });
+      expect(remember.mock.calls.at(-1)![0].ownsRef(null)).toBe(true);
+      await dispatch({ type: 'openDiff', payload: { file: 'a.ts', ref1: 'main', ref2: 'feature' } });
+      expect(remember.mock.calls.at(-1)![0].ownsRef('feature')).toBe(true);
+      const count = remember.mock.calls.length;
+      await dispatch({ type: 'openDiff', payload: { file: 'a.ts', ref1: 'working', ref2: 'feature' } });
+      expect(remember).toHaveBeenCalledTimes(count);
+    } finally {
+      remember.mockRestore();
+    }
+  });
+
+  it('openDiff refuses an old path outside the repo', async () => {
+    const vscode = await import('vscode');
+    (vscode.commands.executeCommand as ReturnType<typeof vi.fn>).mockClear();
+    await dispatch({ type: 'openDiff', payload: { file: 'a.ts', oldPath: '../../etc/passwd', commitHash: '2222222' } }).catch(() => {});
+    expect((vscode.commands.executeCommand as ReturnType<typeof vi.fn>).mock.calls.find(c => c[0] === 'vscode.diff')).toBeUndefined();
   });
 
   it('openDiff for a new staged file diffs the empty tree against the index (HEAD has no such file)', async () => {
@@ -1031,6 +1076,42 @@ describe('MainPanel show reflog commits (#64)', () => {
 });
 
 describe('MainPanel avatars setting', () => {
+  // Keep the user's real ~/.config/git/avatars out of these tests.
+  let folderGet: MockInstance<(email: string) => Promise<string | null>>;
+  beforeEach(() => { folderGet = vi.spyOn(AvatarFolder.prototype, 'get').mockResolvedValue(null); });
+  afterEach(() => { folderGet.mockRestore(); });
+
+  it('a picture in the avatar folder wins over Gravatar and the generated avatar', async () => {
+    const get = vi.spyOn(AvatarCache.prototype, 'get');
+    folderGet.mockResolvedValue('data:image/png;base64,FOLDER');
+    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
+    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ email: 'a@x.com', mode: 'online', dataUri: 'data:image/png;base64,FOLDER' });
+    H.config.avatars = 'local';
+    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
+    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ email: 'a@x.com', mode: 'local', dataUri: 'data:image/png;base64,FOLDER' });
+    expect(get).not.toHaveBeenCalled();
+    get.mockRestore();
+  });
+
+  it('does not consult the avatar folder when avatars are off', async () => {
+    H.config.avatars = 'off';
+    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
+    expect(folderGet).not.toHaveBeenCalled();
+  });
+
+  it('tells the webview to re-request avatars when the folder changed since the last refresh', async () => {
+    const sig = vi.spyOn(AvatarFolder.prototype, 'signature').mockResolvedValue('one');
+    const panel = MainPanel.currentPanel as unknown as { refreshAll(): Promise<void>; checkAvatarFolder(): Promise<void> };
+    await panel.checkAvatarFolder(); // baseline
+    await panel.refreshAll();
+    await Promise.resolve();
+    expect(postedOfType('avatarsChanged')).toHaveLength(0);
+    sig.mockResolvedValue('two');
+    await panel.refreshAll();
+    await vi.waitFor(() => expect(postedOfType('avatarsChanged')).toHaveLength(1));
+    sig.mockRestore();
+  });
+
   it('resolves online avatars through the shared AvatarCache', async () => {
     const get = vi.spyOn(AvatarCache.prototype, 'get').mockResolvedValue('data:image/png;base64,AAAA');
     await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
@@ -1310,5 +1391,138 @@ describe('MainPanel commit-graph upkeep', () => {
     H.git.ensureCommitGraph.mockClear();
     reopen();
     expect(H.git.ensureCommitGraph).not.toHaveBeenCalled();
+  });
+});
+
+describe('MainPanel graph hooks (Compare)', () => {
+  afterEach(() => {
+    MainPanel.onCompareRequested = null;
+  });
+
+  it('compareRefs forwards the refs to the Compare view', async () => {
+    const hook = vi.fn();
+    MainPanel.onCompareRequested = hook;
+    await dispatch({ type: 'compareRefs', payload: { compare: 'origin/main' } });
+    expect(hook).toHaveBeenCalledWith({ repoPath: '/repo', git: H.git, base: undefined, compare: 'origin/main' });
+  });
+
+  it('openInEditorGraph reveals the commit in the editor graph', async () => {
+    const spy = vi.spyOn(MainPanel, 'revealInGraph').mockImplementation(() => {});
+    await dispatch({ type: 'openInEditorGraph', payload: { hash: 'abc' } });
+    expect(spy).toHaveBeenCalledWith(extUri, '/repo', 'abc');
+    spy.mockRestore();
+  });
+});
+
+describe('MainPanel in the sidebar (webview view)', () => {
+  function makeView(visible = true) {
+    let visibilityListener: (() => void) | null = null;
+    const webview = {
+      html: '',
+      options: {} as Record<string, unknown>,
+      cspSource: 'vscode-webview:',
+      asWebviewUri: (u: unknown) => u,
+      postMessage: vi.fn(),
+      onDidReceiveMessage: (cb: (m: unknown) => unknown) => { H.messageHandler = cb; return { dispose() {} }; },
+    };
+    const view = {
+      webview,
+      visible,
+      show: vi.fn(),
+      onDidDispose: () => ({ dispose() {} }),
+      onDidChangeVisibility: (cb: () => void) => { visibilityListener = cb; return { dispose() {} }; },
+      setVisible(v: boolean) { view.visible = v; visibilityListener?.(); },
+    };
+    return view;
+  }
+  const sidebarPosts = (view: ReturnType<typeof makeView>) =>
+    view.webview.postMessage.mock.calls.map(c => c[0] as { type: string; payload?: Record<string, unknown> });
+
+  afterEach(() => {
+    (MainPanel as unknown as { sidebarView: unknown }).sidebarView = undefined;
+  });
+
+  it('leaves the uncommitted row out of the sidebar graph', async () => {
+    const uncommitted = { ...commit('UNCOMMITTED'), hash: 'UNCOMMITTED', abbreviatedHash: 'UNCOMMITTED' };
+    H.git.log.mockResolvedValue([uncommitted, commit('a1')]);
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    await dispatch({ type: 'getLog', payload: {} });
+    const data = sidebarPosts(view).filter(m => m.type === 'logData').at(-1)!;
+    expect((data.payload!.commits as Array<{ hash: string }>).map(c => c.hash)).toEqual(['a1']);
+  });
+
+  it('tells the sidebar which file the active diff shows, once per change', async () => {
+    const vscode = await import('vscode') as unknown as { TabInputTextDiff: new (a: unknown, b: unknown) => unknown };
+    const gitSide = (rel: string, ref: string) => ({ scheme: 'git', fsPath: `/repo/${rel}`, query: JSON.stringify({ path: `/repo/${rel}`, ref }) });
+    H.activeTabInput = new vscode.TabInputTextDiff({}, gitSide('src/A.ts', 'abc1234'));
+    H.tabListeners = [];
+    try {
+      const view = makeView();
+      MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+      await dispatch({ type: 'webviewReady' });
+      const diffs = () => sidebarPosts(view).filter(m => m.type === 'activeDiff').map(m => m.payload);
+      expect(diffs()).toContainEqual({ path: 'src/a.ts', ref: 'abc1234' });
+
+      const before = diffs().length;
+      H.tabListeners.forEach(l => l()); // same diff: nothing new
+      expect(diffs()).toHaveLength(before);
+      H.activeTabInput = new vscode.TabInputTextDiff({}, { scheme: 'file', fsPath: '/repo/b.ts' });
+      H.tabListeners.forEach(l => l());
+      expect(diffs().at(-1)).toEqual({ path: 'b.ts', ref: null });
+      H.activeTabInput = new vscode.TabInputTextDiff({}, { scheme: 'file', fsPath: '/elsewhere/c.ts' });
+      H.tabListeners.forEach(l => l());
+      expect(diffs().at(-1)).toEqual({ path: 'b.ts', ref: null }); // outside the repo: ignored
+    } finally {
+      H.activeTabInput = undefined;
+    }
+  });
+
+  it('loads the slim sidebar bundle and registers as the sidebar graph', () => {
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    expect(view.webview.html).toContain('sidebar.js');
+    expect(view.webview.html).toContain('sidebar.css');
+    expect(view.webview.html).not.toContain('main.js');
+    expect(MainPanel.sidebarView).toBeDefined();
+    expect(MainPanel.sidebarView).not.toBe(MainPanel.currentPanel);
+    expect(MainPanel.sidebarView!.getRepoPath()).toBe('/repo');
+  });
+
+  it("sends the file-list settings but skips the diff viewer's syntax theme", () => {
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    const types = sidebarPosts(view).map(m => m.type);
+    expect(types).toContain('setHomeDir');
+    expect(types).toContain('setTreeSettings');
+    expect(types).not.toContain('setSyntaxTheme');
+  });
+
+  it('does not consume a modal queued for the editor graph', async () => {
+    (MainPanel as unknown as { pendingModal: unknown }).pendingModal = { modal: 'createBranch' };
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    await dispatch({ type: 'getBranches' });
+    expect(sidebarPosts(view).some(m => m.type === 'showModal')).toBe(false);
+    expect((MainPanel as unknown as { pendingModal: unknown }).pendingModal).toEqual({ modal: 'createBranch' });
+    (MainPanel as unknown as { pendingModal: unknown }).pendingModal = null;
+  });
+
+  it('skips refreshes while hidden and catches up when shown', async () => {
+    const view = makeView(false);
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    H.git.log.mockClear();
+    await MainPanel.sidebarView!.postRefresh();
+    expect(H.git.log).not.toHaveBeenCalled();
+    view.setVisible(true);
+    await vi.waitFor(() => expect(H.git.log).toHaveBeenCalled());
+  });
+
+  it('revealCommit shows the view and posts the reveal', () => {
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    MainPanel.sidebarView!.revealCommit('abc');
+    expect(view.show).toHaveBeenCalledWith(true);
+    expect(sidebarPosts(view).at(-1)).toEqual({ type: 'revealCommit', payload: { hash: 'abc' } });
   });
 });

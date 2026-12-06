@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/svelte';
 import App from '../App.svelte';
-import { i18n } from '../lib/i18n/index.svelte';
 import { commitStore } from '../lib/stores/commits.svelte';
 import { branchStore } from '../lib/stores/branches.svelte';
 import { uiStore, BOTTOM_PANEL_DEFAULT_RATIO } from '../lib/stores/ui.svelte';
@@ -45,7 +44,6 @@ function resetStores() {
 }
 
 beforeEach(() => {
-  i18n.setLocale('en');
   resetStores();
   globalThis.__postedMessages = [];
 });
@@ -138,11 +136,11 @@ describe('App — message handling', () => {
     });
   });
 
-  it('setLocale switches the i18n locale', async () => {
+  it('setHomeDir stores the home directory', async () => {
     render(App);
-    postMsg('setLocale', { locale: 'ko' });
+    postMsg('setHomeDir', { homeDir: '/home/u' });
     await waitFor(() => {
-      expect(i18n.locale).toBe('ko');
+      expect(uiStore.homeDir).toBe('/home/u');
     });
   });
 

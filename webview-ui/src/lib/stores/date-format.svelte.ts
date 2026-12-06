@@ -4,6 +4,7 @@ import {
   formatLongDate,
   formatPatternDate,
   formatRelativeDate,
+  formatShortAge,
   dateWidthSamples,
   resolveLocale,
   type DateFormat,
@@ -70,6 +71,11 @@ class DateFormatStore {
 
   long(dateStr: string): string {
     return formatLongDate(dateStr, this.locale);
+  }
+
+  /** Compact age (`2d`, `3w`, `1y`) for the sidebar graph; ticks like `relative()`. */
+  age(dateStr: string): string {
+    return formatShortAge(dateStr, Math.max(this.now, Date.now()));
   }
 
   relative(dateStr: string, style: Intl.RelativeTimeFormatStyle = 'long'): string {

@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/svelte';
 import InteractiveRebase from '../InteractiveRebase.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import type { Commit } from '../../../lib/types';
 
 function commit(over: Partial<Commit>): Commit {
@@ -32,7 +31,6 @@ const baseProps = {
 };
 
 beforeEach(() => {
-  i18n.setLocale('en');
   globalThis.__postedMessages = [];
 });
 

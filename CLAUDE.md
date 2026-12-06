@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Git Graph Plus is a VS Code extension that provides a full-featured Git GUI — commit graph visualization, branch/tag/stash/worktree management, diff viewer, and more. It uses a **two-process architecture**: a Node.js extension host (backend) and a Svelte 5 webview (frontend).
+Git Graph Next is a VS Code extension that provides a full-featured Git GUI — commit graph visualization, branch/tag/stash/worktree management, diff viewer, and more. It uses a **two-process architecture**: a Node.js extension host (backend) and a Svelte 5 webview (frontend).
 
 ## Build & Development Commands
 
@@ -54,16 +54,21 @@ npm run package            # vsce package → .vsix file
 - **`git/git-binary.ts`** — Holds the resolved path to the `git` executable (module-level, defaults to `'git'` on PATH). `extension.ts` resolves VS Code's `git.path` setting at activation and calls `setGitBinaryPath` so all spawn sites pick it up (matters on Windows portable/MSYS2 installs).
 - **`git/vscode-git-bridge.ts`** — Bridges to the built-in `vscode.git` extension API (only the bits we use) to delegate credential auth on fetch/push.
 - **`git/types.ts`** — Shared TypeScript types for git data structures.
-- **`panels/MainPanel.ts`** — VS Code WebviewPanel host. Routes messages between the webview and GitService.
+- **`panels/MainPanel.ts`** — Graph webview controller. Routes messages between the webview and GitService. Runs behind a `GraphHost` in either an editor tab (`MainPanel.currentPanel`) or the sidebar webview view (`MainPanel.sidebarView`, slim `sidebar.js` bundle, refreshes skipped while hidden).
 - **`utils/message-bus.ts`** — Typed message definitions for Extension ↔ Webview communication (discriminated union types).
 - **`services/file-watcher.ts`** — Watches `.git/` directory for changes and triggers auto-refresh (`file-watcher-helpers.ts` resolves git dirs / classifies paths).
 - **`services/repo-discovery.ts`** — Discovers git repos and submodules in the workspace.
-- **`services/avatar-cache.ts`** — Caches Gravatar avatars for commit authors.
+- **`services/avatar-cache.ts`** — Caches Gravatar avatars for commit authors. **`services/avatar-folder.ts`** — User pictures in `~/.config/git/avatars/<email>.<ext>`, checked first; matched against the folder listing, never a path built from the (untrusted) commit email.
 - **`views/`** — TreeDataProviders for the Source Control sidebar views (branches, remotes, tags, stashes, worktrees).
+- **`views/sidebar-features.ts`** — The native Compare tree the extension adds to the Source Control panel next to the sidebar graph (ref picker, ahead/behind, `base...compare` vs `base..compare`). It uses `views/changed-files-view.ts` (`ChangeSetTreeProvider` + a `FileDecorationProvider` for the change badges), which any future change list (e.g. PRs) can reuse. A commit's changed files are not a separate view: the sidebar graph shows them in place (see `SidebarApp.svelte`).
+- **`services/diff-opener.ts`** — Opens files in VS Code's diff editor via `git:` URIs; shared by MainPanel and the trees.
+- **`services/change-navigator.ts`** — Next/Previous Change across files (`gitGraphPlus.nextChange`/`previousChange`, bound to Alt+F5 / Shift+Alt+F5 in diff editors). Runs VS Code's own `compareEditor.next/previousChange` and, when the cursor wraps around (or doesn't move), opens the neighbouring file of the current `ChangeList`: the last one remembered by whatever opened a diff (MainPanel `openDiff`, the Compare tree), else the uncommitted changes when the diff is a working-tree/index one.
 
 ### Webview (Frontend) — `webview-ui/`
 - **Svelte 5** (runes) with Vite, outputs to `webview-ui/dist/`.
 - **`src/App.svelte`** — Root component; routes between Graph, Reflog, and Stats views.
+- **`src/SidebarApp.svelte`** / **`src/sidebar.ts`** — The sidebar graph: `CommitGraph` with `compact` (graph / message / avatar / short-age columns, no column header), no details panel and no uncommitted row (MainPanel drops it for the sidebar); double-clicking a commit swaps the graph for `components/sidebar/CommitFilesPanel.svelte` (its changed files, Back/Escape returns; the graph stays mounted, hidden). Built separately by `vite.sidebar.config.ts` into `dist/sidebar.js` so Shiki stays out of it; keep CommitDetails/highlighter imports out of anything it reaches.
+- **`src/components/layout/SharedModals.svelte`** — Modal dialogs shared by both graph hosts.
 - **`src/components/graph/`** — CommitGraph, CommitNode, BranchLine — canvas-based graph rendering.
 - **`src/components/commit/`** — CommitDetails panel with diff viewer (uses Shiki for syntax highlighting).
 - **`src/components/modals/`** — Modal dialogs for git operations (create branch, merge, rebase, etc.).
@@ -72,7 +77,7 @@ npm run package            # vsce package → .vsix file
 - **`src/components/rebase/`** — Interactive rebase UI with drag-to-reorder.
 - **`src/lib/stores/`** — Svelte stores for shared state management.
 - **`src/lib/actions/`** — Svelte `use:` actions (e.g. drag-to-rebase/merge interactions).
-- **`src/lib/i18n/`** — Frontend internationalization (`en.ts`, `ko.ts`, `zh.ts`).
+- **`src/lib/i18n/`** — Webview UI strings (`en.ts`) and the `t()` lookup.
 - **`src/lib/vscode-api.ts`** — Typed wrapper for `acquireVsCodeApi()` messaging.
 
 ### Extension ↔ Webview Communication
@@ -80,10 +85,10 @@ All communication is via `postMessage` / `onDidReceiveMessage`. Message types ar
 
 > ⚠️ Svelte 5 `$state` values are reactive proxies. Passing one directly to `postMessage` throws `DataCloneError` (silently failing). Spread/snapshot the value (`$state.snapshot(...)` or `{ ...value }`) before posting.
 
-### Internationalization
-- Extension strings: `l10n/bundle.l10n.json` (English), `l10n/bundle.l10n.ko.json` (Korean), `l10n/bundle.l10n.zh-cn.json` (Chinese Simplified), using VS Code's `vscode.l10n.t()`.
-- Webview strings: `webview-ui/src/lib/i18n/` — `en.ts`, `ko.ts`, `zh.ts`.
-- Git terms (commit, merge, rebase, push, pull, fetch) are intentionally left untranslated.
+### UI strings (English only)
+- The extension ships in English only; there is no UI language setting.
+- Extension strings: `l10n/bundle.l10n.json` via `utils/l10n.ts` / `vscode.l10n.t()`; manifest strings: `package.nls.json`.
+- Webview strings: `webview-ui/src/lib/i18n/en.ts`, looked up with `t()`. Keep user-facing text out of components.
 
 ## Key Conventions
 
@@ -97,4 +102,4 @@ All communication is via `postMessage` / `onDidReceiveMessage`. Message types ar
   - `backend` — extension-host code (`src/**/*.test.ts`), node env, runs against the **real `git` CLI**. Integration tests in `src/git/__tests__/integration/` spawn real git/git-flow/git-lfs and use a 30s timeout.
   - `webview` — Svelte components/stores (`webview-ui/src/**/*.test.ts`), happy-dom env.
   - `npm test` runs both. Coverage is uploaded to Codecov; vscode-bound modules (`extension.ts`, `panels/`, canvas/shiki webview code) are excluded from the % — see the comments in `vitest.config.mts`.
-- Staging, committing, and inline blame are intentionally delegated to VS Code's built-in Source Control; Git Graph+ focuses on everything else.
+- Staging, committing, and inline blame are intentionally delegated to VS Code's built-in Source Control; Git Graph Next focuses on everything else.
