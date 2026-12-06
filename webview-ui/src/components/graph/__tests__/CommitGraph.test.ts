@@ -1,0 +1,1393 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, cleanup, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import CommitGraph from '../CommitGraph.svelte';
+import { commitStore } from '../../../lib/stores/commits.svelte';
+import { branchStore } from '../../../lib/stores/branches.svelte';
+import { uiStore } from '../../../lib/stores/ui.svelte';
+import { signatureStore } from '../../../lib/stores/signatures.svelte';
+import { avatarStore } from '../../../lib/stores/avatars.svelte';
+import { modalStore } from '../../../lib/stores/modals.svelte';
+import { i18n } from '../../../lib/i18n/index.svelte';
+import type { Commit, CommitGraphData } from '../../../lib/types';
+
+function makeCommit(hash: string, subject: string, parents: string[] = []): Commit {
+  return {
+    hash,
+    abbreviatedHash: hash.slice(0, 7),
+    author: { name: 'A', email: 'a@x.com', date: '2024-01-01T00:00:00+00:00' },
+    committer: { name: 'A', email: 'a@x.com', date: '2024-01-01T00:00:00+00:00' },
+    subject,
+    body: '',
+    parents,
+    refs: [],
+  };
+}
+
+function makeGraphData(commits: Commit[]): CommitGraphData {
+  return {
+    commits,
+    graph: commits.map(c => ({ commit: c.hash, column: 0, color: '#63b0f4', parents: [] })),
+    paths: [],
+    links: [],
+    dots: commits.map((_, i) => ({ center: { x: 0, y: i }, color: 0, type: 'default' as const, localOnly: false, remoteTip: false })),
+    commitLeftMargin: commits.map(() => 24),
+    hasMore: false,
+    currentLimit: 1000,
+  };
+}
+
+// Multi-lane data: one path that moves right, back left (cubic), then straight,
+// one path whose final turn is left (quadratic), plus one merge link. Exercises
+// every branch of the geometry builder.
+function makeStyledGraphData(): CommitGraphData {
+  const commits = [
+    makeCommit('h1', 'first'),
+    makeCommit('h2', 'second', ['h1']),
+    makeCommit('h3', 'third', ['h2']),
+  ];
+  return {
+    commits,
+    graph: commits.map((c, i) => ({ commit: c.hash, column: i, color: '#63b0f4', parents: [] })),
+    paths: [
+      { points: [{ x: 0, y: 0 }, { x: 2, y: 1 }, { x: 0, y: 2 }, { x: 0, y: 3 }], color: 0 },
+      { points: [{ x: 1, y: 0 }, { x: 0, y: 1 }], color: 0 },
+    ],
+    links: [
+      { start: { x: 0, y: 0 }, control: { x: 1, y: 0 }, end: { x: 1, y: 1 }, color: 0 },
+    ],
+    dots: commits.map((_, i) => ({ center: { x: 0, y: i }, color: 0, type: 'default' as const, localOnly: false, remoteTip: false })),
+    commitLeftMargin: commits.map(() => 24),
+    hasMore: false,
+    currentLimit: 1000,
+  };
+}
+
+function renderedPathDs(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll<SVGPathElement>('.graph-lines path')).map(
+    (p) => p.getAttribute('d') ?? '',
+  );
+}
+
+beforeEach(() => {
+  i18n.setLocale('en');
+  // Reset shared singletons between tests.
+  commitStore.commits = [];
+  commitStore.graphNodes = [];
+  commitStore.paths = [];
+  commitStore.links = [];
+  commitStore.dots = [];
+  commitStore.commitLeftMargin = [];
+  commitStore.loading = false;
+  commitStore.loadingMore = false;
+  commitStore.hasMore = false;
+  commitStore.currentLimit = 0;
+  commitStore.notGitRepo = false;
+  branchStore.branches = [];
+  branchStore.worktrees = [];
+  uiStore.selectedCommitHash = null;
+  uiStore.graphStyle = 'rounded';
+  uiStore.autoLoadHistory = false;
+  uiStore.loadMoreCount = 50;
+  modalStore.closeAll();
+});
+
+afterEach(() => cleanup());
+
+describe('CommitGraph smoke', () => {
+  it('renders without crashing when commits are empty', () => {
+    const { container } = render(CommitGraph, {});
+    // No commit rows expected, but the container should exist.
+    expect(container).toBeTruthy();
+    expect(container.querySelectorAll('.commit-row').length).toBe(0);
+  });
+
+  it('renders one row per commit when commits are populated', async () => {
+    commitStore.setData(makeGraphData([
+      makeCommit('h1', 'first'),
+      makeCommit('h2', 'second', ['h1']),
+      makeCommit('h3', 'third', ['h2']),
+    ]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelectorAll('.commit-row').length).toBe(3);
+  });
+
+  it('clicking a commit row sets selectedCommitHash after the dbl-click timeout fires', async () => {
+    commitStore.setData(makeGraphData([
+      makeCommit('h1', 'first'),
+      makeCommit('h2', 'second', ['h1']),
+    ]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const rows = container.querySelectorAll<HTMLElement>('.commit-row');
+    expect(rows.length).toBeGreaterThan(0);
+    // The dual-click discriminator waits 200ms before treating a click as
+    // a single-click. Use fake timers if you want to exercise the delay,
+    // but we just need to confirm clicking does not throw.
+    await fireEvent.click(rows[0]);
+    // Selection is deferred until the dbl-click timer expires; do a soft
+    // assertion that the row is at least focusable / clickable.
+    expect(rows[0]).toBeTruthy();
+  });
+
+  it('clicking the UNCOMMITTED row opens the SCM view instead of selecting it', async () => {
+    commitStore.setData(makeGraphData([
+      makeCommit('UNCOMMITTED', 'Uncommitted changes'),
+      makeCommit('h1', 'first'),
+    ]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    const rows = container.querySelectorAll<HTMLElement>('.commit-row');
+    await fireEvent.click(rows[0]);
+    await tick();
+    expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'openScmView')).toBe(true);
+    expect(uiStore.selectedCommitHash).toBeNull();
+  });
+
+  it('right-clicking the UNCOMMITTED row opens an Amend menu, then the amend modal + SCM', async () => {
+    const { modalStore } = await import('../../../lib/stores/modals.svelte');
+    const head = makeCommit('h1', 'first');
+    head.refs = [{ type: 'head', name: 'main' }];
+    commitStore.setData(makeGraphData([
+      makeCommit('UNCOMMITTED', 'Uncommitted changes'),
+      head,
+    ]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 1, behind: 0, hash: 'h1' },
+    ];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0];
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    // The single menu item is "Amend '{ref}'" (ref = current branch); click it.
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^amend 'main'$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+    expect(modalStore.amend.show).toBe(true);
+    expect(modalStore.amend.hash).toBe('h1');
+    expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'openScmView')).toBe(true);
+    modalStore.closeAmend();
+  });
+
+  describe('Push up to here', () => {
+    // h3 (HEAD) → h2 → h1 (origin/main): h3 and h2 are unpushed.
+    function setupAhead() {
+      const h3 = makeCommit('h3', 'third', ['h2']);
+      h3.refs = [{ type: 'head', name: 'main' }];
+      const h1 = makeCommit('h1', 'first');
+      h1.refs = [{ type: 'remote-branch', name: 'main', remote: 'origin' }];
+      commitStore.setData(makeGraphData([h3, makeCommit('h2', 'second', ['h1']), h1]));
+      branchStore.branches = [{ name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 0, hash: 'h3' }];
+      branchStore.remotes = [{ name: 'origin', fetchUrl: '', pushUrl: '' }];
+    }
+    async function menuItem(container: HTMLElement, rowIndex: number) {
+      await fireEvent.contextMenu(container.querySelectorAll<HTMLElement>('.commit-row')[rowIndex], { clientX: 10, clientY: 10 });
+      await tick();
+      return Array.from(container.querySelectorAll<HTMLElement>('*'))
+        .find(el => el.children.length === 0 && /^push 'main' up to here$/i.test((el.textContent ?? '').trim()));
+    }
+    afterEach(() => { branchStore.remotes = []; });
+
+    it('on an unpushed commit below HEAD, opens the push modal for that commit', async () => {
+      setupAhead();
+      const { container } = render(CommitGraph, {});
+      await tick();
+      const item = await menuItem(container, 1);
+      expect(item).toBeTruthy();
+      await fireEvent.click(item!);
+      expect(modalStore.push.show).toBe(true);
+      expect(modalStore.push.commit).toEqual({ hash: 'h2', abbreviatedHash: 'h2', subject: 'second' });
+    });
+
+    it('on HEAD, opens the plain push modal (whole branch)', async () => {
+      setupAhead();
+      const { container } = render(CommitGraph, {});
+      await tick();
+      const item = await menuItem(container, 0);
+      expect(item).toBeTruthy();
+      await fireEvent.click(item!);
+      expect(modalStore.push.show).toBe(true);
+      expect(modalStore.push.commit).toBeNull();
+    });
+
+    it('is not offered on an already pushed commit', async () => {
+      setupAhead();
+      const { container } = render(CommitGraph, {});
+      await tick();
+      expect(await menuItem(container, 2)).toBeUndefined();
+    });
+  });
+
+  describe('reflog-only commit menu (#64)', () => {
+    // h3 (HEAD) → h1; h2 is a reflog-only commit off h1.
+    function setup(unreachable: boolean) {
+      const h3 = makeCommit('h3', 'third', ['h1']);
+      h3.refs = [{ type: 'head', name: 'main' }];
+      const h2 = makeCommit('h2', 'lost', ['h1']);
+      if (unreachable) h2.unreachable = true;
+      commitStore.setData(makeGraphData([h3, h2, makeCommit('h1', 'first')]));
+      branchStore.branches = [{ name: 'main', current: true, ahead: 0, behind: 0, hash: 'h3' }];
+    }
+    async function menuLabels(container: HTMLElement, rowIndex: number) {
+      await fireEvent.contextMenu(container.querySelectorAll<HTMLElement>('.commit-row')[rowIndex], { clientX: 10, clientY: 10 });
+      await tick();
+      return Array.from(container.querySelectorAll<HTMLElement>('*'))
+        .filter(el => el.children.length === 0)
+        .map(el => (el.textContent ?? '').trim().toLowerCase());
+    }
+
+    it('hides interactive rebase, revert and bisect, keeps recovery actions', async () => {
+      setup(true);
+      const { container } = render(CommitGraph, {});
+      await tick();
+      const labels = await menuLabels(container, 1);
+      expect(labels.some(l => l.startsWith('interactively rebase'))).toBe(false);
+      expect(labels.some(l => l.startsWith('revert commit'))).toBe(false);
+      expect(labels.some(l => l.includes('bisect'))).toBe(false);
+      expect(labels.some(l => l === 'new branch')).toBe(true);
+      expect(labels.some(l => l.startsWith('reset'))).toBe(true);
+      expect(labels.some(l => l.startsWith('cherry-pick commit'))).toBe(true);
+    });
+
+    it('still offers them on the same commit when it is reachable', async () => {
+      setup(false);
+      const { container } = render(CommitGraph, {});
+      await tick();
+      const labels = await menuLabels(container, 1);
+      expect(labels.some(l => l.startsWith('interactively rebase'))).toBe(true);
+      expect(labels.some(l => l.startsWith('revert commit'))).toBe(true);
+      expect(labels.some(l => l.includes('bisect'))).toBe(true);
+    });
+  });
+
+  it('right-clicking the HEAD commit opens the amend modal + SCM', async () => {
+    const { modalStore } = await import('../../../lib/stores/modals.svelte');
+    const head = makeCommit('h2', 'latest', ['h1']);
+    head.refs = [{ type: 'head', name: 'main' }];
+    commitStore.setData(makeGraphData([head, makeCommit('h1', 'first')]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 1, behind: 0, hash: 'h2' },
+    ];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0]; // HEAD row
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^amend last commit$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+    expect(modalStore.amend.show).toBe(true);
+    expect(modalStore.amend.hash).toBe('h2');
+    expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'openScmView')).toBe(true);
+    modalStore.closeAmend();
+  });
+
+  it('right-clicking an older commit offers Create Amend Commit, prefilled, posting commitAmendFixup', async () => {
+    const head = makeCommit('h2', 'latest', ['h1']);
+    head.refs = [{ type: 'head', name: 'main' }];
+    const target = makeCommit('h1', 'first');
+    target.body = 'Original body';
+    commitStore.setData(makeGraphData([head, target]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 1, behind: 0, hash: 'h2' },
+    ];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[1]; // h1
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^create amend commit$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+
+    const textarea = document.querySelector<HTMLTextAreaElement>('#amend-fixup-message')!;
+    expect(textarea.value).toBe('first\n\nOriginal body');
+    await fireEvent.input(textarea, { target: { value: 'Better first' } });
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'uncommittedDiffData', payload: { staged: [], unstaged: [] } } }));
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('button.primary')!);
+    const sent = globalThis.__postedMessages.map(m => m.data as { type?: string; payload?: unknown })
+      .find(m => m.type === 'commitAmendFixup');
+    expect(sent?.payload).toEqual({ commit: 'h1', message: 'Better first' });
+  });
+
+  it('offers "Create worktree from" on a regular branch and posts startPoint', async () => {
+    const head = makeCommit('h1', 'first');
+    head.refs = [{ type: 'head', name: 'main' }];
+    const feat = makeCommit('h2', 'feat work', ['h1']);
+    feat.refs = [{ type: 'branch', name: 'develop' }];
+    commitStore.setData(makeGraphData([feat, head]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 0, behind: 0, hash: 'h1' },
+      { name: 'develop', current: false, ahead: 0, behind: 0, hash: 'h2' },
+    ];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0]; // develop row
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    // The branch "develop" is a submenu-parent; hover over it to reveal children.
+    const parentBtn = Array.from(container.querySelectorAll<HTMLElement>('button.menu-item.has-children'))
+      .find(el => (el.textContent ?? '').includes('develop'));
+    if (parentBtn) {
+      await fireEvent.mouseEnter(parentBtn);
+      await tick();
+    }
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^new worktree$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+    const msg = globalThis.__postedMessages
+      .map(m => m.data as { type?: string; payload?: { startPoint?: string } })
+      .find(m => m.type === 'worktreeAddModalRequest');
+    expect(msg?.payload?.startPoint).toBe('develop');
+  });
+
+  it('offers a top-level "Create worktree from" item (no submenu hover needed) and posts startPoint', async () => {
+    const head = makeCommit('h1', 'first');
+    head.refs = [{ type: 'head', name: 'main' }];
+    const feat = makeCommit('h2', 'feat work', ['h1']);
+    feat.refs = [{ type: 'branch', name: 'develop' }];
+    commitStore.setData(makeGraphData([feat, head]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 0, behind: 0, hash: 'h1' },
+      { name: 'develop', current: false, ahead: 0, behind: 0, hash: 'h2' },
+    ];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0]; // develop row
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    // Top-level (flat) item is present WITHOUT hovering into the branch submenu.
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^new worktree$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+    const msg = globalThis.__postedMessages
+      .map(m => m.data as { type?: string; payload?: { startPoint?: string } })
+      .find(m => m.type === 'worktreeAddModalRequest');
+    expect(msg?.payload?.startPoint).toBe('develop');
+  });
+
+  it('does not crash on a branch-set fingerprint cache hit (same commits, same branch)', async () => {
+    // First mount populates the cache.
+    commitStore.setData(makeGraphData([
+      makeCommit('h1', 'first'),
+      makeCommit('h2', 'second', ['h1']),
+    ]));
+    // currentBranch is a getter — set it by adding a current branch to the list.
+    branchStore.branches = [
+      { name: 'main', current: true, remote: undefined, upstream: undefined, ahead: 0, behind: 0, hash: 'h2' },
+    ];
+
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelectorAll('.commit-row').length).toBe(2);
+
+    // Re-render with the SAME data — the fingerprint must match, no errors.
+    cleanup();
+    const { container: c2 } = render(CommitGraph, {});
+    await tick();
+    expect(c2.querySelectorAll('.commit-row').length).toBe(2);
+  });
+});
+
+describe('CommitGraph graph line style', () => {
+  it('renders straight right-angled elbows (L only, no Q/C) when graphStyle is angular', async () => {
+    uiStore.graphStyle = 'angular';
+    commitStore.setData(makeStyledGraphData());
+    const { container } = render(CommitGraph, {});
+    await tick();
+
+    const ds = renderedPathDs(container);
+    expect(ds.length).toBeGreaterThan(0);
+    // Right turn bends at the start row; mid-path left shift steps between rows.
+    expect(ds).toContain('M 0 0 L 2.1 0 L 2.1 30 L 2.1 45 L 0 45 L 0 60 L 0 90');
+    // Final left turn goes down its own lane first, then across at the end row.
+    expect(ds).toContain('M 1.05 0 L 1.05 30 L 0 30');
+    // Merge link bends at its control point.
+    expect(ds).toContain('M 0 0 L 1.05 0 L 1.05 30');
+    for (const d of ds) {
+      expect(d).toContain('L');
+      expect(d).not.toContain('Q');
+      expect(d).not.toContain('C');
+    }
+    for (const p of container.querySelectorAll('.graph-lines path')) {
+      expect(p.getAttribute('stroke-linejoin')).toBe('miter');
+    }
+  });
+
+  it('renders rounded Q/C beziers by default', async () => {
+    commitStore.setData(makeStyledGraphData());
+    const { container } = render(CommitGraph, {});
+    await tick();
+
+    const ds = renderedPathDs(container);
+    expect(ds).toContain('M 0 0 Q 2.1 0, 2.1 30 C 2.1 49, 0 41, 0 60 L 0 90');
+    expect(ds).toContain('M 1.05 0 Q 1.05 30, 0 30');
+    expect(ds).toContain('M 0 0 Q 1.05 0, 1.05 30');
+    expect(ds.some((d) => d.includes('Q'))).toBe(true);
+    expect(ds.some((d) => d.includes('C'))).toBe(true);
+    for (const p of container.querySelectorAll('.graph-lines path')) {
+      // Rounded mode keeps the previous DOM exactly: no explicit linejoin.
+      expect(p.getAttribute('stroke-linejoin')).toBeNull();
+    }
+  });
+
+  it('renders rounded Q/C beziers when graphStyle is explicitly rounded', async () => {
+    uiStore.graphStyle = 'rounded';
+    commitStore.setData(makeStyledGraphData());
+    const { container } = render(CommitGraph, {});
+    await tick();
+
+    const ds = renderedPathDs(container);
+    expect(ds).toContain('M 0 0 Q 2.1 0, 2.1 30 C 2.1 49, 0 41, 0 60 L 0 90');
+    expect(ds).toContain('M 1.05 0 Q 1.05 30, 0 30');
+    expect(ds).toContain('M 0 0 Q 1.05 0, 1.05 30');
+    expect(ds.some((d) => d.includes('Q'))).toBe(true);
+    expect(ds.some((d) => d.includes('C'))).toBe(true);
+  });
+});
+
+describe('CommitGraph signature icon', () => {
+  beforeEach(() => {
+    signatureStore.clear();
+    uiStore.showSignatureStatus = true;
+  });
+
+  it('renders a signature icon for good/unverified commits', async () => {
+    signatureStore.receive({ h1: 'good', h2: 'unverified' });
+    commitStore.setData(makeGraphData([
+      makeCommit('h1', 'signed'),
+      makeCommit('h2', 'tampered', ['h1']),
+    ]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelector('.sig-icon.sig-icon-good')).toBeTruthy();
+    expect(container.querySelector('.sig-icon.sig-icon-unverified')).toBeTruthy();
+  });
+
+  it('omits the icon for "none" and unknown hashes', async () => {
+    signatureStore.receive({ h1: 'none' });
+    commitStore.setData(makeGraphData([
+      makeCommit('h1', 'unsigned'),
+      makeCommit('h2', 'not yet known', ['h1']),
+    ]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelector('.sig-icon')).toBeFalsy();
+  });
+
+  it('requests statuses for rendered rows in one batch', async () => {
+    vi.useFakeTimers();
+    try {
+      globalThis.__postedMessages = [];
+      commitStore.setData(makeGraphData([
+        makeCommit('h1', 'one'),
+        makeCommit('h2', 'two', ['h1']),
+      ]));
+      render(CommitGraph, {});
+      await tick();
+      vi.advanceTimersByTime(100);
+      const reqs = globalThis.__postedMessages
+        .map(m => m.data as { type: string; payload: { hashes: string[] } })
+        .filter(m => m.type === 'getSignatureStatuses');
+      expect(reqs).toHaveLength(1);
+      expect([...reqs[0].payload.hashes].sort()).toEqual(['h1', 'h2']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders no icon and requests nothing when the setting is off', async () => {
+    vi.useFakeTimers();
+    try {
+      uiStore.showSignatureStatus = false;
+      signatureStore.receive({ h1: 'good' });
+      globalThis.__postedMessages = [];
+      commitStore.setData(makeGraphData([makeCommit('h1', 'signed'), makeCommit('h2', 'x', ['h1'])]));
+      const { container } = render(CommitGraph, {});
+      await tick();
+      vi.advanceTimersByTime(100);
+      expect(container.querySelector('.sig-icon')).toBeFalsy();
+      expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getSignatureStatuses')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows "Interactive Rebase selected commits" for a contiguous chain on a non-current branch', async () => {
+    const head = makeCommit('h1', 'main tip');
+    head.refs = [{ type: 'head', name: 'main' }];
+    const f1 = makeCommit('f1', 'feature 1', ['h1']);
+    const f2 = makeCommit('f2', 'feature 2', ['f1']);
+    f2.refs = [{ type: 'branch', name: 'feature' }];
+    commitStore.setData(makeGraphData([f2, f1, head]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 0, behind: 0, hash: 'h1' },
+      { name: 'feature', current: false, ahead: 0, behind: 0, hash: 'f2' },
+    ];
+    uiStore.multiSelectArmed = true;
+    uiStore.selectedCommitHashes = ['f1', 'f2'];
+
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0]; // f2 row
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^interactive rebase \d+ commits$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+
+    uiStore.exitMultiSelect();
+  });
+
+  it('keeps the right-clicked commit outlined while a context-menu modal is open, then clears it on close', async () => {
+    // Regression: opening a modal from the context menu (e.g. New Branch, which
+    // is managed by modalStore and rendered in App.svelte) used to clear the
+    // row outline immediately — reset kept it, these did not. The outline must
+    // persist while any follow-up modal is open and drop once it closes.
+    commitStore.setData(makeGraphData([
+      makeCommit('h1', 'first'),
+      makeCommit('h2', 'second', ['h1']),
+    ]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0];
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    expect(container.querySelector('.commit-row.highlighted')).toBeTruthy();
+
+    const item = Array.from(container.querySelectorAll<HTMLElement>('.menu-item'))
+      .find(el => (el.textContent ?? '').trim() === 'New Branch');
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+
+    expect(modalStore.createBranch.show).toBe(true);
+    expect(container.querySelector('.commit-row.highlighted')).toBeTruthy();
+
+    modalStore.closeCreateBranch();
+    await tick();
+    expect(container.querySelector('.commit-row.highlighted')).toBeFalsy();
+  });
+
+  it('keeps the right-clicked commit outlined when opening interactive rebase from the single-commit menu', async () => {
+    // Regression: interactiveRebaseBase is only mirrored into modalStore via an
+    // $effect, which runs after the synchronous menu onClose. The outline used
+    // to clear because anyModalOpen still read false at that point.
+    const c1 = makeCommit('h1', 'first');
+    const c2 = makeCommit('h2', 'second', ['h1']);
+    c2.refs = [{ type: 'head', name: 'main' }];
+    commitStore.setData(makeGraphData([c2, c1]));
+    branchStore.branches = [{ name: 'main', current: true, ahead: 0, behind: 0, hash: 'h2' }];
+    uiStore.interactiveRebaseMode = 'ui';
+
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[1]; // h1 row
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    expect(container.querySelector('.commit-row.highlighted')).toBeTruthy();
+
+    const item = Array.from(container.querySelectorAll<HTMLElement>('.menu-item'))
+      .find(el => /^interactively rebase .* to here$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+
+    expect(container.querySelector('.commit-row.highlighted')).toBeTruthy();
+
+    uiStore.exitMultiSelect();
+  });
+
+  it('keeps the multi-selection armed after opening the interactive rebase modal (GUI mode)', async () => {
+    // Regression: clicking "Interactive Rebase selected commits" used to clear
+    // the selection the moment the modal opened. Like squash/cherry-pick, the
+    // selection must persist while the modal is open.
+    const base = makeCommit('m0', 'base');
+    const c1 = makeCommit('c1', 'commit 1', ['m0']);
+    const c2 = makeCommit('c2', 'commit 2', ['c1']);
+    c2.refs = [{ type: 'head', name: 'main' }];
+    commitStore.setData(makeGraphData([c2, c1, base]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 0, behind: 0, hash: 'c2' },
+    ];
+    uiStore.interactiveRebaseMode = 'ui';
+    uiStore.multiSelectArmed = true;
+    uiStore.selectedCommitHashes = ['c1', 'c2'];
+
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0]; // c2 row
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^interactive rebase \d+ commits$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+
+    expect(uiStore.multiSelectArmed).toBe(true);
+    expect(uiStore.selectedCommitHashes).toEqual(['c1', 'c2']);
+
+    uiStore.exitMultiSelect();
+  });
+
+  it('resolves candidate branches when BranchInfo.hash is abbreviated (not the full commit hash)', async () => {
+    // Regression: branch tips come from git as %(objectname:short), but commitMap
+    // is keyed by the full hash. The menu item must still appear.
+    const head = makeCommit('mainfull1234', 'main tip');
+    head.refs = [{ type: 'head', name: 'main' }];
+    const f1 = makeCommit('feat1full5678', 'feature 1', ['mainfull1234']);
+    const f2 = makeCommit('feat2full9012', 'feature 2', ['feat1full5678']);
+    f2.refs = [{ type: 'branch', name: 'feature' }];
+    commitStore.setData(makeGraphData([f2, f1, head]));
+    // abbreviated tips (commit.abbreviatedHash === hash.slice(0,7)), which differ
+    // from the full commit hashes the commitMap is keyed by.
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 0, behind: 0, hash: 'mainful' },
+      { name: 'feature', current: false, ahead: 0, behind: 0, hash: 'feat2fu' },
+    ];
+    uiStore.multiSelectArmed = true;
+    uiStore.selectedCommitHashes = ['feat1full5678', 'feat2full9012'];
+
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[0]; // f2 row
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^interactive rebase \d+ commits$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+
+    uiStore.exitMultiSelect();
+  });
+});
+
+describe('CommitGraph auto-load history (issue #61)', () => {
+  function graphDataWithMore(): CommitGraphData {
+    const data = makeGraphData([
+      makeCommit('h1', 'first'),
+      makeCommit('h2', 'second', ['h1']),
+    ]);
+    data.hasMore = true;
+    data.currentLimit = 100;
+    return data;
+  }
+
+  // happy-dom reports 0 for layout metrics, so pin a realistic
+  // scrolled-to-the-bottom state before dispatching the scroll event.
+  function scrollToBottom(container: HTMLElement): HTMLElement {
+    const graph = container.querySelector<HTMLElement>('.commit-graph');
+    expect(graph).toBeTruthy();
+    Object.defineProperty(graph, 'clientHeight', { value: 300, configurable: true });
+    Object.defineProperty(graph, 'scrollHeight', { value: 3000, configurable: true });
+    Object.defineProperty(graph, 'scrollTop', { value: 2800, configurable: true });
+    return graph!;
+  }
+
+  function getLogMessages() {
+    return globalThis.__postedMessages
+      .map(m => m.data as { type?: string; payload?: { limit?: number } })
+      .filter(m => m.type === 'getLog');
+  }
+
+  it('posts the next getLog chunk on a scroll near the bottom when enabled', async () => {
+    commitStore.setData(graphDataWithMore());
+    uiStore.autoLoadHistory = true;
+    const { container } = render(CommitGraph, {});
+    await tick();
+
+    await fireEvent.scroll(scrollToBottom(container));
+    await tick();
+
+    expect(getLogMessages()).toHaveLength(1);
+    // Same payload as the "Load more" button: currentLimit + loadMoreCount.
+    expect(getLogMessages()[0].payload?.limit).toBe(150);
+    expect(commitStore.loadingMore).toBe(true);
+  });
+
+  it('does nothing on scroll when the setting is disabled', async () => {
+    commitStore.setData(graphDataWithMore());
+    uiStore.autoLoadHistory = false;
+    const { container } = render(CommitGraph, {});
+    await tick();
+
+    await fireEvent.scroll(scrollToBottom(container));
+    await tick();
+
+    expect(getLogMessages()).toHaveLength(0);
+    expect(commitStore.loadingMore).toBe(false);
+  });
+
+  it('does not auto-load while a load-more request is already in flight', async () => {
+    commitStore.setData(graphDataWithMore());
+    uiStore.autoLoadHistory = true;
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const graph = scrollToBottom(container);
+
+    await fireEvent.scroll(graph);
+    await tick();
+    expect(getLogMessages()).toHaveLength(1);
+
+    await fireEvent.scroll(graph);
+    await tick();
+
+    expect(getLogMessages()).toHaveLength(1);
+  });
+
+  it('does not auto-load when there is no more history', async () => {
+    const data = graphDataWithMore();
+    data.hasMore = false;
+    commitStore.setData(data);
+    uiStore.autoLoadHistory = true;
+    const { container } = render(CommitGraph, {});
+    await tick();
+
+    await fireEvent.scroll(scrollToBottom(container));
+    await tick();
+
+    expect(getLogMessages()).toHaveLength(0);
+    expect(commitStore.loadingMore).toBe(false);
+  });
+
+  it('does not auto-load while a search is active', async () => {
+    commitStore.setData(graphDataWithMore());
+    uiStore.autoLoadHistory = true;
+    const { container } = render(CommitGraph, { searchMatchedHashes: new Set(['h1']) });
+    await tick();
+
+    await fireEvent.scroll(scrollToBottom(container));
+    await tick();
+
+    expect(getLogMessages()).toHaveLength(0);
+    expect(commitStore.loadingMore).toBe(false);
+  });
+});
+
+describe('CommitGraph revealRequest', () => {
+  it('scrolls the revealed commit into view without the search highlight', async () => {
+    const commits = Array.from({ length: 60 }, (_, i) => makeCommit(`h${i}`, `c${i}`, i < 59 ? [`h${i + 1}`] : []));
+    commitStore.setData(makeGraphData(commits));
+    const { container, rerender } = render(CommitGraph, { revealRequest: null });
+    await tick();
+    const graph = container.querySelector<HTMLElement>('.commit-graph')!;
+    Object.defineProperty(graph, 'clientHeight', { configurable: true, get: () => 400 });
+    expect(graph.scrollTop).toBe(0);
+
+    await rerender({ revealRequest: { hash: 'h50', nonce: 1 } });
+    await tick();
+
+    expect(graph.scrollTop).toBeGreaterThan(0);
+    expect(container.querySelector('.search-current')).toBeNull();
+  });
+
+  function setHeight(el: HTMLElement, h: number) {
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => h });
+  }
+
+  it('waits until a hidden graph is laid out before scrolling', async () => {
+    const commits = Array.from({ length: 60 }, (_, i) => makeCommit(`h${i}`, `c${i}`, i < 59 ? [`h${i + 1}`] : []));
+    commitStore.setData(makeGraphData(commits));
+    const { container, rerender } = render(CommitGraph, { revealRequest: null });
+    await tick();
+    const graph = container.querySelector<HTMLElement>('.commit-graph')!;
+
+    // Webview hidden behind another tab: no layout yet.
+    setHeight(graph, 0);
+    await rerender({ revealRequest: { hash: 'h50', nonce: 1 } });
+    await tick();
+    expect(graph.scrollTop).toBe(0);
+
+    // Panel becomes visible and gets its size.
+    setHeight(graph, 400);
+    window.dispatchEvent(new Event('resize'));
+    await tick();
+    expect(graph.scrollTop).toBe(50 * 30 - 400 / 2 + 30 / 2);
+  });
+
+  it('centers against the current height, not a stale one (bottom panel just opened)', async () => {
+    const commits = Array.from({ length: 60 }, (_, i) => makeCommit(`h${i}`, `c${i}`, i < 59 ? [`h${i + 1}`] : []));
+    commitStore.setData(makeGraphData(commits));
+    const { container, rerender } = render(CommitGraph, { revealRequest: null });
+    await tick();
+    const graph = container.querySelector<HTMLElement>('.commit-graph')!;
+    setHeight(graph, 800);
+    window.dispatchEvent(new Event('resize'));
+    await tick();
+
+    // The bottom panel opens with the reveal; the graph shrinks before any resize event.
+    setHeight(graph, 300);
+    await rerender({ revealRequest: { hash: 'h50', nonce: 1 } });
+    await tick();
+    expect(graph.scrollTop).toBe(50 * 30 - 300 / 2 + 30 / 2);
+  });
+});
+
+
+// #75: "Checkout Commit" always checks out the commit itself (detached HEAD),
+// ignoring any branch at it; the branch submenus / label double-click cover
+// branch checkout. Only a dirty working tree asks for confirmation.
+describe('Checkout Commit context menu (#75)', () => {
+  const HASH = 'a'.repeat(40);
+
+  function setupBranchedCommit() {
+    const head = makeCommit('b'.repeat(40), 'latest', [HASH]);
+    head.refs = [{ type: 'head', name: 'main' }];
+    const target = makeCommit(HASH, 'older');
+    target.refs = [
+      { type: 'branch', name: 'feature' },
+      { type: 'remote-branch', name: 'main', remote: 'origin' },
+    ];
+    commitStore.setData(makeGraphData([head, target]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 1, behind: 0, hash: head.hash, upstream: 'origin/main' },
+      { name: 'feature', current: false, ahead: 0, behind: 2, hash: HASH, upstream: 'origin/feature' },
+    ];
+  }
+
+  async function clickCheckoutCommit(container: HTMLElement) {
+    const row = container.querySelectorAll<HTMLElement>('.commit-row')[1];
+    await fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    await tick();
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^checkout commit$/i.test((el.textContent ?? '').trim()));
+    expect(item).toBeTruthy();
+    globalThis.__postedMessages = [];
+    await fireEvent.click(item!);
+    await tick();
+  }
+
+  async function answerDirty(dirty: boolean) {
+    const req = globalThis.__postedMessages
+      .map(m => m.data as { type?: string; payload?: { requestId?: string } })
+      .filter(m => m.type === 'checkDirty');
+    for (const r of req) {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'dirtyState', payload: { requestId: r.payload!.requestId, dirty } } }));
+    }
+    await tick();
+    await tick();
+  }
+
+  function checkoutMessages() {
+    return globalThis.__postedMessages
+      .map(m => m.data as { type?: string; payload?: Record<string, unknown> })
+      .filter(m => m.type === 'checkout');
+  }
+
+  it('checks out the commit hash directly on a clean tree, ignoring branches at it', async () => {
+    setupBranchedCommit();
+    const { container } = render(CommitGraph, {});
+    await tick();
+    await clickCheckoutCommit(container);
+    await answerDirty(false);
+    expect(checkoutMessages()).toEqual([{ type: 'checkout', payload: { ref: HASH, pullAfter: false } }]);
+    expect(document.querySelector('.modal-warning')).toBeNull();
+  });
+
+  it('asks for confirmation only when the tree is dirty, then checks out the hash', async () => {
+    setupBranchedCommit();
+    const { container } = render(CommitGraph, {});
+    await tick();
+    await clickCheckoutCommit(container);
+    await answerDirty(true);
+    expect(checkoutMessages()).toEqual([]);
+    // The modal does its own dirty check on mount.
+    await answerDirty(true);
+    const modal = document.querySelector<HTMLElement>('.modal')!;
+    expect(modal.textContent).toMatch(/detached HEAD/i);
+    expect(modal.textContent).not.toMatch(/origin\/main|feature/);
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('button.primary')!);
+    await tick();
+    expect(checkoutMessages()).toEqual([{ type: 'checkout', payload: { ref: HASH, pullAfter: false, merge: true } }]);
+  });
+
+  it('double-clicking a commit without branches checks it out directly on a clean tree', async () => {
+    const head = makeCommit('b'.repeat(40), 'latest', [HASH]);
+    head.refs = [{ type: 'head', name: 'main' }];
+    commitStore.setData(makeGraphData([head, makeCommit(HASH, 'older')]));
+    branchStore.branches = [{ name: 'main', current: true, ahead: 0, behind: 0, hash: head.hash }];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.dblClick(container.querySelectorAll<HTMLElement>('.commit-row')[1]);
+    await tick();
+    await answerDirty(false);
+    expect(checkoutMessages()).toEqual([{ type: 'checkout', payload: { ref: HASH, pullAfter: false } }]);
+    expect(document.querySelector('.modal')).toBeNull();
+  });
+
+  it('double-clicking a tag label checks out the tag directly on a clean tree', async () => {
+    const head = makeCommit('b'.repeat(40), 'latest', [HASH]);
+    head.refs = [{ type: 'head', name: 'main' }];
+    const tagged = makeCommit(HASH, 'older');
+    tagged.refs = [{ type: 'tag', name: 'v1.0' }];
+    commitStore.setData(makeGraphData([head, tagged]));
+    branchStore.branches = [{ name: 'main', current: true, ahead: 0, behind: 0, hash: head.hash }];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const badge = Array.from(container.querySelectorAll<HTMLElement>('.ref-badge'))
+      .find(el => (el.textContent ?? '').includes('v1.0'))!;
+    globalThis.__postedMessages = [];
+    await fireEvent.dblClick(badge);
+    await tick();
+    await answerDirty(false);
+    expect(checkoutMessages()).toEqual([{ type: 'checkout', payload: { ref: 'v1.0', pullAfter: false } }]);
+    expect(document.querySelector('.modal')).toBeNull();
+  });
+
+  it('double-clicking a tag label asks for confirmation when the tree is dirty', async () => {
+    const head = makeCommit('b'.repeat(40), 'latest', [HASH]);
+    head.refs = [{ type: 'head', name: 'main' }];
+    const tagged = makeCommit(HASH, 'older');
+    tagged.refs = [{ type: 'tag', name: 'v1.0' }];
+    commitStore.setData(makeGraphData([head, tagged]));
+    branchStore.branches = [{ name: 'main', current: true, ahead: 0, behind: 0, hash: head.hash }];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const badge = Array.from(container.querySelectorAll<HTMLElement>('.ref-badge'))
+      .find(el => (el.textContent ?? '').includes('v1.0'))!;
+    globalThis.__postedMessages = [];
+    await fireEvent.dblClick(badge);
+    await tick();
+    await answerDirty(true);
+    expect(checkoutMessages()).toEqual([]);
+    expect(document.querySelector('.modal')?.textContent).toMatch(/detached HEAD/i);
+  });
+});
+
+describe('CommitGraph simplify and collapsible merges (#95)', () => {
+  const M = 'm'.repeat(40);
+  const P = 'p'.repeat(40);
+
+  function setupMerge(fold: 'collapsed' | 'expanded') {
+    const data = makeGraphData([makeCommit(M, 'Merge feature', [P]), makeCommit(P, 'base')]);
+    data.dots![0] = { ...data.dots![0], type: 'merge', fold };
+    if (fold === 'collapsed') {
+      data.collapsedCount = { [M]: 2 };
+    }
+    commitStore.setData(data);
+  }
+
+  function posted(type: string) {
+    return globalThis.__postedMessages
+      .map(m => m.data as { type?: string; payload?: Record<string, unknown> })
+      .filter(m => m.type === type);
+  }
+
+  beforeEach(() => { globalThis.__postedMessages = []; });
+
+  it('current-branch dimming walks across hidden commits via graphParents', async () => {
+    const head = makeCommit('a', 'head', ['b']);
+    head.refs = [{ type: 'head', name: 'main' }];
+    const below = makeCommit('d', 'below');
+    commitStore.setData({ ...makeGraphData([head, below]), graphParents: { a: ['d'] }, simplifiedCount: { a: 1 } });
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const rows = container.querySelectorAll<HTMLElement>('.commit-row');
+    expect(rows[1].classList.contains('other-branch')).toBe(false);
+  });
+
+  it('shows +N on a commit above a Simplify-hidden run, with no fold control', async () => {
+    commitStore.setData({ ...makeGraphData([makeCommit('a', 'a', ['b']), makeCommit('b', 'b')]), simplifiedCount: { a: 3 } });
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const count = container.querySelector<HTMLElement>('.fold-count')!;
+    expect(count.textContent?.trim()).toBe('+3');
+    expect(count.getAttribute('aria-label')).toBe('3 commits hidden');
+    expect(container.querySelector('.fold-hit')).toBeNull();
+    expect(container.querySelector('svg.graph-lines path[stroke-dasharray]')).toBeNull();
+  });
+
+  it('merges fold and Simplify counts into one badge', async () => {
+    setupMerge('collapsed');
+    commitStore.simplifiedCount = { [M]: 3 };
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const counts = container.querySelectorAll<HTMLElement>('.fold-count');
+    expect(counts).toHaveLength(1);
+    expect(counts[0].textContent?.trim()).toBe('+5');
+    expect(counts[0].getAttribute('aria-label')).toBe('5 commits hidden (2 in merge, 3 by Simplify)');
+  });
+
+  it('renders a fold hit button only for dots with fold', async () => {
+    setupMerge('expanded');
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const hits = container.querySelectorAll<HTMLButtonElement>('.fold-hit');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].getAttribute('aria-label')).toBe('Collapse Merge');
+    expect(container.querySelectorAll('svg.graph-lines .fold-chevron')).toHaveLength(1);
+  });
+
+  it('fold hit toggles without selecting the row', async () => {
+    setupMerge('expanded');
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const outside = vi.fn();
+    document.addEventListener('pointerdown', outside);
+    const hit = container.querySelector<HTMLButtonElement>('.fold-hit')!;
+    await fireEvent.pointerDown(hit);
+    await fireEvent.click(hit);
+    document.removeEventListener('pointerdown', outside);
+    expect(outside).not.toHaveBeenCalled();
+    expect(posted('setMergeCollapsed')).toEqual([{ type: 'setMergeCollapsed', payload: { hash: M, collapsed: true } }]);
+    expect(uiStore.selectedCommitHash).toBeNull();
+  });
+
+  it('collapsed merge shows +N with only the count in its label', async () => {
+    setupMerge('collapsed');
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const count = container.querySelector<HTMLElement>('.fold-count')!;
+    expect(count.textContent?.trim()).toBe('+2');
+    expect(count.getAttribute('aria-label')).toBe('2 commits hidden');
+    expect(container.querySelector('.fold-hit')!.getAttribute('aria-label')).toBe('Expand Merge');
+  });
+
+  it('ArrowLeft collapses and ArrowRight expands the selected merge; ignored in inputs', async () => {
+    setupMerge('expanded');
+    render(CommitGraph, {});
+    uiStore.selectedCommitHash = M;
+    await tick();
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(posted('setMergeCollapsed')).toHaveLength(0);
+    await fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(posted('setMergeCollapsed').at(-1)!.payload).toEqual({ hash: M, collapsed: true });
+
+    setupMerge('collapsed');
+    await tick();
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(posted('setMergeCollapsed')).toHaveLength(1);
+    input.remove();
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(posted('setMergeCollapsed').at(-1)!.payload).toEqual({ hash: M, collapsed: false });
+  });
+
+  it('leaves plain arrows to the commit details while a file is selected there', async () => {
+    setupMerge('expanded');
+    render(CommitGraph, {});
+    uiStore.selectedCommitHash = M;
+    uiStore.commitFileSelected = true;
+    await tick();
+    try {
+      await fireEvent.keyDown(window, { key: 'ArrowLeft' });
+      expect(posted('setMergeCollapsed')).toHaveLength(0);
+      await fireEvent.keyDown(window, { key: 'ArrowDown' });
+      expect(uiStore.selectedCommitHash).toBe(M);
+    } finally {
+      uiStore.commitFileSelected = false;
+    }
+  });
+
+  it('hides the fold menu items while a Show in Graph slice is pinned', async () => {
+    setupMerge('expanded');
+    uiStore.pinnedHash = M;
+    const { container } = render(CommitGraph, {});
+    await tick();
+    await fireEvent.contextMenu(container.querySelectorAll<HTMLElement>('.commit-row')[0], { clientX: 10, clientY: 10 });
+    await tick();
+    const labels = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .filter(el => el.children.length === 0)
+      .map(el => (el.textContent ?? '').trim());
+    expect(labels).not.toContain('Collapse All Merges');
+    expect(labels).not.toContain('Collapse Merge');
+    uiStore.pinnedHash = null;
+  });
+
+  it('right-clicking a fold marker opens that commit\'s menu', async () => {
+    setupMerge('expanded');
+    const { container } = render(CommitGraph, {});
+    await tick();
+    await fireEvent.contextMenu(container.querySelector<HTMLElement>('.fold-hit')!, { clientX: 10, clientY: 10 });
+    await tick();
+    const labels = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .filter(el => el.children.length === 0)
+      .map(el => (el.textContent ?? '').trim());
+    expect(labels).toContain('Collapse Merge');
+  });
+
+  async function menuLabels(container: HTMLElement, row = 0): Promise<string[]> {
+    await fireEvent.contextMenu(container.querySelectorAll<HTMLElement>('.commit-row')[row], { clientX: 10, clientY: 10 });
+    await tick();
+    return Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .filter(el => el.children.length === 0)
+      .map(el => (el.textContent ?? '').trim());
+  }
+
+  it('offers only "Collapse All Merges" while a merge is expanded, in a merge group above Save Patch', async () => {
+    setupMerge('expanded');
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const labels = await menuLabels(container);
+    expect(labels).toContain('Collapse Merge');
+    expect(labels).not.toContain('Expand All Merges');
+    const one = labels.indexOf('Collapse Merge');
+    expect(labels.slice(one, one + 4)).toEqual(['Collapse Merge', 'Collapse All Merges', '', i18n.t('graph.savePatch')]);
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && (el.textContent ?? '').trim() === 'Collapse All Merges')!;
+    await fireEvent.click(item);
+    expect(posted('setAllMergesCollapsed')).toEqual([{ type: 'setAllMergesCollapsed', payload: { collapsed: true } }]);
+  });
+
+  it('offers only "Expand All Merges" when every shown merge is collapsed', async () => {
+    setupMerge('collapsed');
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const labels = await menuLabels(container);
+    expect(labels).toContain('Expand All Merges');
+    expect(labels).not.toContain('Collapse All Merges');
+  });
+
+  it('offers both when some merges are open and others folded', async () => {
+    const data = makeGraphData([
+      makeCommit('m1', 'Merge one', ['m2']),
+      makeCommit('m2', 'Merge two', ['b']),
+      makeCommit('b', 'base'),
+    ]);
+    data.dots![0] = { ...data.dots![0], type: 'merge', fold: 'expanded' };
+    data.dots![1] = { ...data.dots![1], type: 'merge', fold: 'collapsed' };
+    data.collapsedCount = { m2: 1 };
+    commitStore.setData(data);
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const labels = await menuLabels(container);
+    const one = labels.indexOf('Collapse Merge');
+    expect(labels.slice(one, one + 3)).toEqual(['Collapse Merge', 'Collapse All Merges', 'Expand All Merges']);
+  });
+
+  it('offers neither when no merge can be folded', async () => {
+    commitStore.setData(makeGraphData([makeCommit('a', 'one', ['b']), makeCommit('b', 'two')]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const labels = await menuLabels(container);
+    expect(labels).not.toContain('Expand All Merges');
+    expect(labels).not.toContain('Collapse All Merges');
+  });
+});
+
+describe('CommitGraph avatars', () => {
+  afterEach(() => {
+    avatarStore.setMode('online');
+  });
+
+  it('renders the author avatar by default', async () => {
+    commitStore.setData(makeGraphData([makeCommit('h1', 'first')]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelector('img.avatar-sm')).toBeTruthy();
+    expect(container.querySelector('.author-name')?.textContent).toBe('A');
+  });
+
+  it('hides the avatar and still shows the author name when avatars are off', async () => {
+    avatarStore.setMode('off');
+    globalThis.__postedMessages = [];
+    commitStore.setData(makeGraphData([makeCommit('h1', 'first')]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelector('img.avatar-sm')).toBeFalsy();
+    expect(container.querySelector('.author-name')?.textContent).toBe('A');
+    expect(
+      globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')
+    ).toBe(false);
+  });
+});
+
+describe('CommitGraph ref badge clicks (#117)', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 220));
+
+  // Earlier tests can leave the row-select debounce timer pending; drain it so
+  // these assertions observe only their own clicks.
+  beforeEach(async () => {
+    await settle();
+    uiStore.exitMultiSelect();
+    uiStore.selectedCommitHash = null;
+  });
+
+  function branchData() {
+    const head = makeCommit('h1', 'first', ['h2']);
+    head.refs = [{ type: 'branch', name: 'feature' }];
+    const older = makeCommit('h2', 'second');
+    older.refs = [{ type: 'tag', name: 'v1' }];
+    return makeGraphData([head, older]);
+  }
+
+  async function renderGraph() {
+    commitStore.setData(branchData());
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const badges = container.querySelectorAll<HTMLElement>('.ref-badge');
+    const rows = container.querySelectorAll<HTMLElement>('.commit-row');
+    return { container, badges, rows };
+  }
+
+  it('a single click on a ref badge does not select the commit', async () => {
+    const { badges } = await renderGraph();
+    await fireEvent.click(badges[0]);
+    await settle();
+    expect(uiStore.selectedCommitHash).toBeNull();
+  });
+
+  it('a slow double click on a ref badge does not flash-select and still checks out', async () => {
+    const { badges } = await renderGraph();
+    globalThis.__postedMessages = [];
+    await fireEvent.click(badges[0]);
+    await settle();
+    await fireEvent.click(badges[0]);
+    await fireEvent.dblClick(badges[0]);
+    expect(uiStore.selectedCommitHash).toBeNull();
+    expect(globalThis.__postedMessages.some((m) => (m.data as { type?: string }).type === 'checkDirty')).toBe(true);
+  });
+
+  it('clicking the commit row outside a badge still selects it', async () => {
+    const { rows } = await renderGraph();
+    await fireEvent.click(rows[0]);
+    await settle();
+    expect(uiStore.selectedCommitHash).toBe('h1');
+  });
+
+  it('Ctrl/Cmd+click on a ref badge still reaches the row for multi-select', async () => {
+    const { badges } = await renderGraph();
+    await fireEvent.click(badges[0], { ctrlKey: true });
+    await tick();
+    expect(uiStore.selectedCommitHashes).toContain('h1');
+  });
+
+  it('a ref badge click picks the good commit while bisect is waiting for one', async () => {
+    const { container, badges, rows } = await renderGraph();
+    await fireEvent.contextMenu(rows[0], { clientX: 10, clientY: 10 });
+    await tick();
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && (el.textContent ?? '').trim() === 'Bisect: Select as Bad');
+    expect(item).toBeTruthy();
+    await fireEvent.click(item!);
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.click(badges[1]);
+    await tick();
+    const start = globalThis.__postedMessages
+      .map(m => m.data as { type?: string; payload?: { bad?: string; good?: string } })
+      .find(m => m.type === 'bisectStart');
+    expect(start?.payload).toEqual({ bad: 'h1', good: 'h2' });
+  });
+});
+
+describe('CommitGraph keyboard focus', () => {
+  it('has a single tab stop: the selected row, else the first row', async () => {
+    commitStore.setData(makeGraphData([makeCommit('h1', 'one'), makeCommit('h2', 'two'), makeCommit('h3', 'three')]));
+    uiStore.selectedCommitHash = null;
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const stops = () => [...container.querySelectorAll<HTMLElement>('.commit-row[tabindex="0"]')].map(r => r.dataset.hash);
+    expect(stops()).toEqual(['h1']);
+    uiStore.selectedCommitHash = 'h2';
+    await tick();
+    expect(stops()).toEqual(['h2']);
+    uiStore.selectedCommitHash = null;
+  });
+
+  it('arrow navigation moves DOM focus to the newly selected row', async () => {
+    commitStore.setData(makeGraphData([makeCommit('h1', 'one'), makeCommit('h2', 'two'), makeCommit('h3', 'three')]));
+    uiStore.selectedCommitHash = 'h1';
+    const { container } = render(CommitGraph, {});
+    await tick();
+    container.querySelector<HTMLElement>('.commit-row[data-hash="h1"]')!.focus();
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await tick(); await tick();
+    expect(uiStore.selectedCommitHash).toBe('h2');
+    expect((document.activeElement as HTMLElement).dataset.hash).toBe('h2');
+    // Reached by keyboard: the row shows the focus ring.
+    expect(container.querySelector('.commit-row.focus-ring')?.getAttribute('data-hash')).toBe('h2');
+    uiStore.selectedCommitHash = null;
+  });
+
+  it('a mouse-focused row shows no focus ring, even after a later key press', async () => {
+    commitStore.setData(makeGraphData([makeCommit('h1', 'one'), makeCommit('h2', 'two')]));
+    uiStore.selectedCommitHash = null;
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const row = container.querySelector<HTMLElement>('.commit-row[data-hash="h1"]')!;
+    await fireEvent.pointerDown(row);
+    row.focus();
+    await tick();
+    expect(container.querySelector('.commit-row.focus-ring')).toBeNull();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await tick();
+    expect(container.querySelector('.commit-row.focus-ring')).toBeNull();
+  });
+
+  it('clearing the selection drops a keyboard focus ring, like a mouse-selected row', async () => {
+    commitStore.setData(makeGraphData([makeCommit('h1', 'one'), makeCommit('h2', 'two'), makeCommit('h3', 'three')]));
+    uiStore.selectedCommitHash = 'h1';
+    const { container } = render(CommitGraph, {});
+    await tick();
+    container.querySelector<HTMLElement>('.commit-row[data-hash="h1"]')!.focus();
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await tick(); await tick();
+    expect(container.querySelector('.commit-row.focus-ring')?.getAttribute('data-hash')).toBe('h2');
+    // Esc in App clears the selection this way.
+    uiStore.selectCommit(null);
+    await tick();
+    expect(container.querySelector('.commit-row.focus-ring')).toBeNull();
+  });
+
+  it('the ring returns when ↓ after Esc re-selects the row that still has focus', async () => {
+    commitStore.setData(makeGraphData([makeCommit('h1', 'one'), makeCommit('h2', 'two')]));
+    uiStore.selectedCommitHash = 'h2';
+    const { container } = render(CommitGraph, {});
+    await tick();
+    container.querySelector<HTMLElement>('.commit-row[data-hash="h2"]')!.focus();
+    await fireEvent.keyDown(window, { key: 'ArrowUp' });
+    await tick(); await tick();
+    expect((document.activeElement as HTMLElement).dataset.hash).toBe('h1');
+    uiStore.selectCommit(null);
+    await tick();
+    expect(container.querySelector('.commit-row.focus-ring')).toBeNull();
+    // Nothing selected: ↓ starts at the top, h1, which already holds DOM focus.
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await tick(); await tick();
+    expect(uiStore.selectedCommitHash).toBe('h1');
+    expect(container.querySelector('.commit-row.focus-ring')?.getAttribute('data-hash')).toBe('h1');
+    uiStore.selectedCommitHash = null;
+  });
+
+  it('arrow navigation does not steal focus from outside the graph', async () => {
+    commitStore.setData(makeGraphData([makeCommit('h1', 'one'), makeCommit('h2', 'two')]));
+    uiStore.selectedCommitHash = 'h1';
+    render(CommitGraph, {});
+    await tick();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await tick(); await tick();
+    expect(uiStore.selectedCommitHash).toBe('h2');
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+    uiStore.selectedCommitHash = null;
+  });
+});

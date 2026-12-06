@@ -1,0 +1,276 @@
+# Git Graph+
+
+[![VS Code Marketplace](https://img.shields.io/badge/Install-VS%20Code%20Marketplace-007ACC?logo=visual-studio-code&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=the0807.git-graph-plus)
+[![Open VSX](https://img.shields.io/badge/Install-Open%20VSX-a60ee5?logo=eclipse-ide&logoColor=white)](https://open-vsx.org/extension/the0807/git-graph-plus)
+
+[![CI](https://github.com/the0807/git-graph-plus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/the0807/git-graph-plus/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/the0807/git-graph-plus/branch/main/graph/badge.svg)](https://codecov.io/gh/the0807/git-graph-plus)
+
+[![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
+
+[한국어](README.ko.md)
+
+A modern, full-featured Git GUI for VS Code. Visualize your commit history, manage branches, and perform advanced git operations - all without leaving your editor.
+
+> Staging, committing, and inline blame use VS Code's built-in Source Control. Git Graph+ focuses on everything else.
+
+![Git Graph+](resources/main.gif)
+
+---
+
+## Highlights
+
+- **Interactive Commit Graph** - Color-coded rails drawn rounded or angular, with a Simplify mode and collapsible merges to tame busy histories
+- **Fast on Large Repositories** - Background commit-graph indexing (about 10x faster loading), auto-loading history as you scroll, and lazy signature checks
+- **Full Git Workflow** - Branch, merge, rebase, cherry-pick, revert, reset, stash, worktree, tags, and remotes - including pushing only up to a selected commit
+- **Drag to Rebase & Merge** - Drag one branch onto another to rebase or merge it - no commands needed
+- **Interactive Rebase** - Keyboard-driven, drag-to-reorder editor with per-commit actions (pick, reword, edit, squash, fixup, drop), or classic `git rebase -i` in a terminal
+- **Fixup, Squash & Amend Workflow** - Create `fixup!`/`squash!`/`amend!` commits from the graph, then fold them in with the interactive-rebase autosquash toggle
+- **Conflict Prediction & Resolution** - See which files would conflict before you merge, rebase, cherry-pick, or revert, then resolve in VS Code's merge editor
+- **Built-in Diff Viewer** - Highlighted with your own VS Code color theme, tree or list file view, reverse a file/hunk/lines, image diff (side-by-side, swipe, onion-skin), or hand off to your external diff tool
+- **Readable Commit Messages** - Markdown rendering with a Plain toggle, plus clickable issue/PR links auto-detected for GitHub and GitLab
+- **Make It Yours** - Online or locally generated avatars, relative or custom-format dates, branch colors by pattern, and English/Korean/Chinese UI
+- **Advanced Git Tooling** - Git Flow, Bisect, LFS file locks, Submodules, Statistics, and Reflog with dangling-commit recovery
+
+---
+
+## Features
+
+### Commit Graph & History
+
+<p>
+  <img src="resources/simplify.gif" width="49%" />
+  <img src="resources/stats.png" width="49%" />
+</p>
+
+| Feature                 | Description                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Graph Visualization** | Interactive commit graph with color-coded branch rails and merge lines, drawn with rounded curves or angular elbows (`gitGraphPlus.graphStyle`) |
+| **Simplify & Collapse Merges** | Simplify hides linear runs and keeps branch tips, merges, and fork points; fold any merge (click its dot or press ←/→) or all of them at once, with a `+N` badge for hidden commits |
+| **Reflog Commits**      | Optionally show reflog-only commits (e.g. pre-rebase originals) in the graph, drawn with gray lines and dashed nodes |
+| **Commit Ordering**     | Topological ordering like Fork for clear branch history                                                               |
+| **Three Views**         | **Graph** for visual history, **Reflog** for git reference log history, **Statistics** for analytics                  |
+| **Commit Details**      | Click any commit to view metadata, signature, changed files, and full diffs in a resizable bottom panel; hover a parent SHA for a preview card |
+| **Markdown Messages**   | Commit messages containing Markdown render formatted in the details panel, with a Markdown/Plain toggle               |
+| **Commit Links**        | Issue, PR, and merge-request references in commit messages become clickable links - GitHub/GitLab auto-detected from `origin`, plus custom regex rules |
+| **Commit Comparison**   | Select a base commit, then click another to compare - select multiple commits to toggle a combined changes panel, or compare any commit to your working tree |
+| **Search**              | Find commits by message, author, hash, branch, or tag - with result highlighting and Enter / Shift+Enter navigation |
+| **Jump to HEAD**        | A button beside the search box scrolls to the current HEAD commit (emphasized when off-screen); search also matches the `HEAD` keyword |
+| **Keyboard Navigation** | Move the graph selection with arrow keys; Ctrl/Cmd jumps to the first parent or newest child, remembering the path back. Ctrl/Cmd+1/2/3 switch views, Ctrl/Cmd+F searches, Ctrl/Cmd+R refreshes |
+| **Branch Filter**       | Show only commits reachable from one or more selected branches, or filter by local/remote source                     |
+| **Uncommitted Changes** | Shows pending uncommitted changes as a virtual node. Clicking it opens the VS Code SCM view for staging/committing. |
+| **Push Status**         | Blue dot for local-only commits (not pushed), gray dot for remote-only commits (remote ahead)                         |
+| **Avatars & Dates**     | Gravatar/GitHub avatars next to author names, locally generated ones for offline use, or names only; absolute, relative, or custom-format dates |
+| **Themes**              | Full support for light, dark, and high-contrast VS Code themes                                                        |
+
+### Branch & Tag Management
+
+<p>
+  <img src="resources/interactively_rebase.gif" width="49%" />
+  <img src="resources/reset.png" width="49%" />
+</p>
+
+![Drag to Rebase & Merge](resources/drag_merge.gif)
+
+| Feature                  | Description                                                                                           |
+| ------------------------ | ----------------------------------------------------------------------------------------------------- |
+| **Branch Operations**    | Create, rename, delete, and checkout branches; checkout a commit in detached HEAD, or checkout and fast-forward a branch to its remote |
+| **Branch Toolbar**       | Fork-style split button: create a branch (or worktree) seeded from the current branch, with **Lean Sync** (rebase the current branch onto the default branch), **Lean Finish** (merge it into the default branch), and a nested Git Flow menu |
+| **Amend**                | Amend the last commit directly from the graph with a single click                                    |
+| **Merge**                | Default (fast-forward when possible), `--no-ff`, and squash merge strategies, with optional push after and source branch deletion |
+| **Rebase**               | Standard rebase and interactive rebase with drag-to-reorder UI                                        |
+| **Interactive Rebase**   | Keyboard-driven visual UI with action dropdown (pick, reword, edit, squash, fixup, drop), drop warnings, and an autosquash toggle that folds `fixup!`/`squash!`/`amend!` commits into their targets - start it from a branch or a multi-commit selection. An optional classic mode runs `git rebase -i` in an integrated terminal (`gitGraphPlus.interactiveRebase.mode`) |
+| **Drag to Rebase/Merge** | Drag one branch onto another in the graph to rebase it onto, or merge it into, the target             |
+| **Squash Commits**       | Select multiple consecutive commits in the graph and squash them into one                             |
+| **Fixup / Squash / Amend Commit** | Commit staged changes as a `fixup!` or `squash!` of any commit straight from its context menu, or an `amend!` that also replaces its message (staged changes optional), ready for autosquash |
+| **Cherry-pick & Revert** | Apply or undo specific commits (one or several selected at once), with `--no-commit` option; merge commits are picked/reverted against their first parent |
+| **Reset**                | Reset to any commit with soft, mixed, or hard mode                                                    |
+| **Tags**                 | Create lightweight or annotated tags; view tag details, push to remote, delete locally or from remote |
+| **Upstream Tracking**    | Automatic local/remote branch matching based on upstream configuration, and a Set Upstream dialog      |
+
+### Remote Operations
+
+<p>
+  <img src="resources/remotes.png" width="49%" />
+  <img src="resources/user_details.png" width="49%" />
+</p>
+
+| Feature                 | Description                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| **Fetch / Pull / Push** | With remote selection dialog and progress notification - fetch skips the dialog when only one remote exists |
+| **Push up to Here**     | Push the current branch only up to a selected commit, keeping later commits local                  |
+| **Remote Management**   | Add, edit URL, remove, and open remotes in the browser from the toolbar's settings menu |
+| **Force Push**          | `--force-with-lease` (safe) or `--force` (override) modes, with visual warning |
+| **Remote Checkout**     | Checkout remote branches with local tracking branch creation dialog            |
+| **Pull Prompt**         | Automatic pull suggestion when checking out a branch that is behind its remote |
+| **User Details**        | View and edit the `user.name`/`user.email` git will use, for this repository or globally |
+
+### Conflict Resolution
+
+<p>
+  <img src="resources/conflict_detect.png" width="49%" />
+  <img src="resources/conflict.png" width="49%" />
+</p>
+
+| Feature                | Description                                                     |
+| ---------------------- | --------------------------------------------------------------- |
+| **Conflict Prediction** | Merge, rebase, cherry-pick, and revert modals preview which files would conflict, listed on hover before you run the operation |
+| **Auto Detection**     | Detects conflicts during merge, rebase, cherry-pick, and revert |
+| **Conflict Banner**    | Shows conflicting files with per-file status indicators         |
+| **Editor Integration** | Click conflict files to open in VS Code's 3-way merge editor (respects `git.mergeEditor`) |
+| **Resolve & Stage**    | Per-file "Mark as Resolved" with automatic staging              |
+| **Continue / Abort**   | One-click buttons to continue or abort the operation            |
+
+### Diff Viewer
+
+![Diff Viewer](resources/diff.png)
+
+<p>
+  <img src="resources/diff_reverse.png" width="49%" />
+  <img src="resources/image_diff.png" width="49%" />
+</p>
+
+| Feature                 | Description                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| **File Tree**           | Tree (with compact folders) or flat list of changed files with file icons, theme-colored status badges (Added, Modified, Deleted, Renamed, Copied), sorting by path/name/status, and arrow-key navigation |
+| **Syntax Highlighting** | Powered by Shiki using your active VS Code color theme and installed language grammars, in inline or side-by-side mode |
+| **Image Diff**          | Side-by-side, swipe, and onion-skin comparison for image changes                         |
+| **Patch Export**        | Save any commit, or selected files/folders of it, as a `.patch` file                     |
+| **Open in Editor**      | Right-click any file in the diff viewer to open it, view its changes in VS Code, or open it with your configured external diff tool (`git difftool`) |
+| **File Path Actions**   | Right-click a file to reveal it in the OS file explorer, copy its absolute path, or copy its repo-relative path |
+| **Reverse Changes**     | Undo a whole file, a single hunk, or gutter-selected lines of a commit against your working tree - and copy selected lines - right from the diff |
+| **Encodings**           | Non-UTF-8 files (e.g. EUC-KR, Shift_JIS) decode with a configurable fallback encoding (`gitGraphPlus.diffEncoding`) |
+
+### Stash & Worktree
+
+| Feature            | Description                                                                      |
+| ------------------ | -------------------------------------------------------------------------------- |
+| **Stash**          | Save, apply, pop, drop, and rename - with untracked files and keep-index options; restore individual files or folders from a stash |
+| **Stash in Graph** | Stash entries appear as badges in the commit graph with dedicated context menu   |
+| **Worktree**       | List, add (new or existing branch, defaulting to `<repo>-worktrees/`), remove, and prune worktrees, create one straight from the commit graph context menu, open them in a new window or reveal in the file explorer, with linked branch cleanup |
+
+### Advanced Tools
+
+<p>
+  <img src="resources/bisect.png" width="49%" />
+  <img src="resources/gitflow.png" width="49%" />
+</p>
+
+![Reflog](resources/reflog.png)
+
+| Feature        | Description                                                                                                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Git Flow**   | Initialize and manage feature, release, and hotfix branches                                                                                                                                  |
+| **Git Bisect** | Visual bisect UI - start, mark good/bad, skip, and reset                                                                                                                                     |
+| **Git LFS**    | LFS badges on tracked files, with lock, unlock, and force-unlock                                                                                                                             |
+| **Submodules** | Discover submodules and switch the graph to them from the repository dropdown                                                                                                                |
+| **Statistics** | Commits by author (with avatars) and a day-by-hour activity heatmap                                                                                                                          |
+| **Reflog**     | Browse the full git reference log with semantic color-coded sub-actions (amend, squash, etc.), search, action filters, and per-branch view; show any entry's commit in the graph. Includes dangling commit detection and recovery. |
+
+### Multi-Repository & Submodules
+
+- Auto-discovers submodules within the workspace
+- Switch between repositories via the toolbar dropdown, which is scrollable and filterable
+
+### Source Control Sidebar
+
+- Tree views for **Branches**, **Remotes**, **Tags**, **Stashes**, and **Worktrees** in VS Code's Source Control panel
+- Prefer a dedicated sidebar? Drag any view header onto the Activity Bar to give it its own container
+- Click a branch, remote branch, tag, or stash to show it in the graph; right-click for the full context menu
+- Branches sorted: `main`/`master` first, then alphabetical
+
+### Internationalization
+
+- English (default), Korean, and Chinese Simplified
+- Configurable via `gitGraphPlus.locale` setting
+- Git terms (commit, merge, rebase, push, pull, fetch, etc.) remain untranslated
+
+---
+
+## Getting Started
+
+1. Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=the0807.git-graph-plus)
+2. Open a folder containing a Git repository
+3. Open Git Graph+ using any of:
+   - **Command Palette** - `Git Graph+: Open Graph`
+   - **SCM title bar**, **Status bar**, or **Editor title bar** - Click the git-merge icon
+
+> [!Tip]
+> For the best experience, enable these VS Code settings:
+> - `git.autofetch: true` - keeps the graph up to date by periodically fetching from all remotes
+> - `git.fetchPrune: true` - removes stale remote-tracking branches on each fetch
+
+---
+
+## Settings
+
+| Setting                                | Default       | Description                                              |
+| -------------------------------------- | ------------- | -------------------------------------------------------- |
+| `gitGraphPlus.autoRefresh`             | `true`        | Auto-refresh on repository changes                       |
+| `gitGraphPlus.timeout`                 | `60`          | Max time (seconds) to wait for a Git command before abort |
+| `gitGraphPlus.diffEncoding`           | `auto`        | Encoding for diff content that is not valid UTF-8 (e.g. `euc-kr`); `auto` follows `files.encoding` |
+| `gitGraphPlus.initialCommitCount`      | `200`         | Commits loaded on first render / refresh (lower = faster in huge repos) |
+| `gitGraphPlus.loadMoreCommitCount`     | `50`          | Extra commits fetched per **Load more commits** click    |
+| `gitGraphPlus.autoLoadHistory`         | `true`        | Load more commits automatically when scrolling near the bottom of the graph |
+| `gitGraphPlus.showReflogCommits`       | `false`       | Also show reflog-only commits (e.g. pre-rebase originals), dimmed; also toggled from the graph search bar |
+| `gitGraphPlus.autoWriteCommitGraph`    | `true`        | Write/refresh the repo's commit-graph file in the background (the index `git gc` writes) so large histories load ~10x faster; Git 2.37.2+, skips shallow clones and repos that opt out |
+| `gitGraphPlus.commitDetails.defaultTab` | `commit`     | Tab the commit details panel opens on when a commit is selected (`commit`, `changes`) |
+| `gitGraphPlus.locale`                  | `auto`        | UI language (`auto`, `en`, `ko`, `zh-cn`)                |
+| `gitGraphPlus.graphSortOrder`          | `topological` | Commit sort order (`topological`, `date`, `author-date`) |
+| `gitGraphPlus.graphStyle`              | `rounded`     | Graph line style (`rounded` curves, `angular` right-angled elbows) |
+| `gitGraphPlus.interactiveRebase.mode`  | `ui`          | Interactive rebase mode (`ui` visual editor, `classic` `git rebase -i` in a terminal) |
+| `gitGraphPlus.avatars`                 | `online`      | Author avatars: `online` (Gravatar, or GitHub for noreply emails, cached; people without one get the `local` avatar), `local` (generated pixel avatars, nothing sent over the network), `off` (names only) |
+| `gitGraphPlus.dateType`               | `absolute`    | Graph date column: `absolute` date/time or `relative` time (e.g. "5 minutes ago"); hover shows the full date |
+| `gitGraphPlus.dateFormat`             | `default`     | Absolute date format: `default` (locale's format) or `custom` (uses `dateFormatPattern`) |
+| `gitGraphPlus.dateFormatPattern`      | `YYYY-MM-DD HH:mm` | Custom date pattern (tokens like `YYYY MM DD HH mm ss A`; `[text]` is literal) |
+| `gitGraphPlus.dateLocale`             | `""`          | Locale for dates, e.g. `en-CA`; empty uses VS Code's default |
+| `gitGraphPlus.showSignatureStatus`     | `true`        | Show GPG/SSH signature status in the graph               |
+| `gitGraphPlus.commitMessageLinks`      | `[]`          | Custom `{ pattern, url }` regex rules that turn commit-message text into clickable links |
+| `gitGraphPlus.autoDetectRepoLinks`     | `true`        | Auto-link `#123` issues (github.com, or hosts containing `gitlab`) and `!123` GitLab MRs from the `origin` remote |
+| `gitGraphPlus.branchBadgeBarThickness` | `thin`        | Branch badge bar thickness (`thin`, `medium`, `thick`)   |
+| `gitGraphPlus.branchColors`            | `[]`          | Fixed branch colors by name pattern (regex → hex)        |
+| `gitGraphPlus.graphColors`             | 12 colors     | Color palette auto-assigned to graph rails (hex strings) |
+
+### Operation Defaults
+
+Preset the default options for each operation dialog under `gitGraphPlus.defaults.*` (configure in VS Code Settings):
+
+| Operation       | Options (under `gitGraphPlus.defaults.`)                                                     |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| Push            | `push.force`, `push.setUpstream`, `push.allTags`                                             |
+| Pull            | `pull.rebase`, `pull.stash`                                                                  |
+| Fetch           | `fetch.allRemotes`                                                                           |
+| Merge           | `merge.mode`, `merge.pushAfter`, `merge.deleteSource`                                        |
+| Rebase          | `rebase.autostash`, `rebase.pushAfter`                                                       |
+| Amend           | `amend.keepMessage`, `amend.resetDate`, `amend.resetAuthor`, `amend.only`, `amend.pushAfter` |
+| Checkout        | `checkout.dirty`, `checkoutRemote.dirty`                                                     |
+| Create Branch   | `createBranch.checkout`, `createBranch.publish`                                              |
+| Create Tag      | `createTag.push`                                                                             |
+| Cherry-pick     | `cherryPick.noCommit`, `cherryPick.pushAfter`                                                |
+| Revert          | `revert.noCommit`, `revert.pushAfter`                                                        |
+| Reset           | `reset.mode`                                                                                 |
+| Stash           | `stashSave.includeUntracked`, `stashSave.keepIndex`                                          |
+| Delete Branch   | `deleteBranch.force`, `deleteBranch.deleteRemote`                                            |
+| Delete Tag      | `deleteTag.deleteRemote`                                                                     |
+| Remove Worktree | `removeWorktree.deleteBranch`                                                                |
+
+---
+
+## Requirements
+
+- VS Code 1.85.0 or later
+- Git installed and available in PATH (or configured via the `git.path` setting) - Git Graph+ shows a guidance message if it can't be found
+
+## Acknowledgements
+
+- UI/UX ideas from [Git Graph](https://github.com/mhutchie/vscode-git-graph), [Fork](https://git-fork.com/), and [SourceGit](https://github.com/sourcegit-scm/sourcegit)
+- This project does not use any code from [Git Graph](https://github.com/mhutchie/vscode-git-graph). All code has been written from scratch.
+- Extension icon from [VS Code Codicons](https://github.com/microsoft/vscode-codicons), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+## License
+
+[Apache-2.0](LICENSE)

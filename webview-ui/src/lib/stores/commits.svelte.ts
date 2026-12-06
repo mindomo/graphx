@@ -1,0 +1,138 @@
+import type { Commit, GraphNode, CommitGraphData, GraphPathData, GraphLinkData, GraphDotData } from '../types';
+import { getVsCodeApi } from '../vscode-api';
+import { setAbbrevLength } from '../utils/hash-abbrev.svelte';
+
+class CommitStore {
+  // $state.raw: these arrays hold the whole loaded log (often tens of thousands
+  // of objects) and are only ever replaced wholesale by setData, never mutated
+  // in place. A deep $state proxy would wrap every commit/point on access and
+  // make each one a DataCloneError waiting to happen in postMessage.
+  commits = $state.raw<Commit[]>([]);
+  graphNodes = $state.raw<GraphNode[]>([]);
+  paths = $state.raw<GraphPathData[]>([]);
+  links = $state.raw<GraphLinkData[]>([]);
+  dots = $state.raw<GraphDotData[]>([]);
+  commitLeftMargin = $state.raw<number[]>([]);
+  loading = $state(false);
+  loadingMore = $state(false);
+  hasMore = $state(false);
+  currentLimit = $state(0);
+  notGitRepo = $state(false);
+  // Graph view state (#95 Simplify + collapsed merges), owned by the extension.
+  simplifyGraph = $state(false);
+  collapsedCount = $state<Record<string, number>>({});
+  simplifiedCount = $state<Record<string, number>>({});
+  hiddenHashes = $state<Set<string>>(new Set());
+  graphParents = $state<Record<string, string[]>>({});
+
+  /** Commits with parents as the graph draws them (across hidden commits).
+   *  For topology walks only; git actions and details use `commits`. */
+  graphCommits = $derived.by<Commit[]>(() => {
+    const overrides = this.graphParents;
+    if (Object.keys(overrides).length === 0) return this.commits;
+    return this.commits.map(c => (overrides[c.hash] ? { ...c, parents: overrides[c.hash] } : c));
+  });
+
+  // Hash → entry maps derived from the arrays so they auto-rebuild whether
+  // callers replace via setData() or assign `commits` / `graphNodes`
+  // directly (the latter happens in tests and in some webview flows).
+  // O(1) lookups replace the previous O(N) Array.find().
+  private commitByHash = $derived.by(() => {
+    const m = new Map<string, Commit>();
+    for (const c of this.commits) m.set(c.hash, c);
+    return m;
+  });
+
+  private nodeByHash = $derived.by(() => {
+    const m = new Map<string, GraphNode>();
+    for (const n of this.graphNodes) m.set(n.commit, n);
+    return m;
+  });
+
+  setData(data: CommitGraphData) {
+    this.commits = data.commits;
+    // git lengthens %h past the repo's abbreviation only to keep a hash
+    // unique, so the shortest one is that abbreviation.
+    let abbrev = 0;
+    for (const c of data.commits) {
+      const n = c.abbreviatedHash?.length ?? 0;
+      if (n > 0 && (abbrev === 0 || n < abbrev)) abbrev = n;
+    }
+    if (abbrev > 0) setAbbrevLength(abbrev);
+    this.graphNodes = data.graph;
+    this.paths = data.paths ?? [];
+    this.links = data.links ?? [];
+    this.dots = data.dots ?? [];
+    this.commitLeftMargin = data.commitLeftMargin ?? [];
+    this.hasMore = data.hasMore ?? false;
+    if (data.currentLimit) this.currentLimit = data.currentLimit;
+    if (data.simplifyGraph !== undefined) this.simplifyGraph = data.simplifyGraph;
+    this.collapsedCount = data.collapsedCount ?? {};
+    this.simplifiedCount = data.simplifiedCount ?? {};
+    this.hiddenHashes = new Set(data.hiddenHashes ?? []);
+    this.graphParents = data.graphParents ?? {};
+    if (!data.viewOnly) {
+      this.loading = false;
+      this.loadingMore = false;
+    }
+    this.notGitRepo = false;
+    this.settlePendingUnhide();
+  }
+
+  // A jump whose target is hidden by Simplify or a collapsed merge (#95): the
+  // extension is asked to unhide it, and the jump runs on the next payload if
+  // that shows the commit. Any next payload settles it, so it never fires late.
+  private pendingUnhide: { hash: string; run: () => void } | null = null;
+
+  ensureVisible(hash: string, run: () => void) {
+    if (!this.hiddenHashes.has(hash)) { run(); return; }
+    this.pendingUnhide = { hash, run };
+    getVsCodeApi().postMessage({ type: 'revealHidden', payload: { hash } });
+  }
+
+  private settlePendingUnhide() {
+    const pending = this.pendingUnhide;
+    if (!pending) return;
+    this.pendingUnhide = null;
+    if (!this.hiddenHashes.has(pending.hash) && this.getCommit(pending.hash)) pending.run();
+  }
+
+  setLoading(value: boolean) {
+    this.loading = value;
+  }
+
+  setLoadingMore(value: boolean) {
+    this.loadingMore = value;
+  }
+
+  getCommit(hash: string): Commit | undefined {
+    return this.commitByHash.get(hash);
+  }
+
+  // Read-only hash→Commit map for callers that need bulk lookups (e.g. squash
+  // chain validation). Backed by the same derived map as getCommit().
+  get commitMap(): ReadonlyMap<string, Commit> {
+    return this.commitByHash;
+  }
+
+  // Recomputed only when commits changes, not on every access (it's read from
+  // several places in CommitGraph). Keys off the `head` ref so it works for
+  // detached HEAD too; null when no loaded commit is HEAD (e.g. filtered out).
+  private _headHash = $derived.by<string | null>(() => {
+    for (const c of this.commits) {
+      if (c.refs.some((r) => r.type === 'head')) return c.hash;
+    }
+    return null;
+  });
+
+  /** Hash of the loaded commit currently at HEAD. */
+  get headHash(): string | null {
+    return this._headHash;
+  }
+
+  getGraphNode(hash: string): GraphNode | undefined {
+    return this.nodeByHash.get(hash);
+  }
+}
+
+export const commitStore = new CommitStore();

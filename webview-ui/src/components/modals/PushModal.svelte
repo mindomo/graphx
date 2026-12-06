@@ -1,0 +1,164 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import Modal from '../common/Modal.svelte';
+  import ColorSelect from '../common/ColorSelect.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
+  import { tooltip } from '../../lib/actions/tooltip';
+  import { fitPath } from '../../lib/actions/fit-path';
+  import { defaultsStore } from '../../lib/stores/defaults.svelte';
+
+  type ForceMode = 'none' | 'with-lease' | 'force';
+
+  interface Props {
+    branchName: string;
+    hasUpstream: boolean;
+    upstream: string;
+    remotes: Array<{ name: string }>;
+    /** Existing remote-tracking branch names (e.g. `origin/main`), used to tell
+     *  an update of an existing remote branch from a brand-new one. */
+    remoteBranches?: string[];
+    initialRemote: string;
+    /** "Push up to here": push only up to this commit; later commits stay local. */
+    commit?: { hash: string; abbreviatedHash: string; subject: string } | null;
+    onClose: () => void;
+    onPush: (options: { forceMode: ForceMode; setUpstream: boolean; remote: string; allTags: boolean; toUpstream: boolean }) => void;
+  }
+
+  let { branchName, hasUpstream, upstream, remotes, remoteBranches = [], initialRemote, commit = null, onClose, onPush }: Props = $props();
+
+  /** The remote part of `upstream`. Remote names may contain '/', so match
+   *  against the configured remotes (longest wins) instead of splitting. */
+  function upstreamRemoteOf(up: string, list: Array<{ name: string }>): string {
+    let best = '';
+    for (const r of list) {
+      if (up.startsWith(r.name + '/') && r.name.length > best.length) best = r.name;
+    }
+    if (best) return best;
+    const slash = up.indexOf('/');
+    return slash > 0 ? up.slice(0, slash) : '';
+  }
+
+  const upstreamRemote = $derived(hasUpstream ? upstreamRemoteOf(upstream, remotes) : '');
+
+  let selectedRemote = $state(untrack(() => {
+    if (hasUpstream) {
+      const up = upstreamRemoteOf(upstream, remotes);
+      if (up) return up;
+    }
+    if (remotes.some(r => r.name === initialRemote)) return initialRemote;
+    return remotes[0]?.name ?? initialRemote;
+  }));
+  let forceMode = $state<ForceMode>(defaultsStore.current.push.force);
+  // No upstream yet: honour the saved default for "create tracking reference".
+  // Pushing an already-tracked branch to another remote: never retarget the
+  // upstream unless the user opts in.
+  let setUpstream = $state(untrack(() => hasUpstream ? false : defaultsStore.current.push.setUpstream));
+  let allTags = $state(defaultsStore.current.push.allTags);
+
+  // Pushing to the tracked upstream stays a bare `git push`; any other remote
+  // is an explicit `git push <remote> refs/heads/<branch>` (#68).
+  const toUpstream = $derived(hasUpstream && !!upstreamRemote && selectedRemote === upstreamRemote);
+  const pushTarget = $derived(toUpstream ? upstream : `${selectedRemote}/${branchName}`);
+  // Renamed since the upstream was set (#97): the backend publishes under the
+  // new name and retargets the upstream, so show that target, not the old one.
+  const upstreamRenamed = $derived(hasUpstream && !!upstreamRemote && upstream !== `${upstreamRemote}/${branchName}`);
+
+  // The target pill as text around a ref path, so a long path is shortened
+  // from the front ("new (…/v1.5)") while "new (" / " (upstream)" stay whole.
+  function targetParts(remote: string): { pre: string; path: string; post: string } {
+    if (hasUpstream && remote === upstreamRemote && !upstreamRenamed) return { pre: '', path: upstream, post: ` (${t('push.upstreamTag')})` };
+    const target = `${remote}/${branchName}`;
+    if (remoteBranches.includes(target)) return { pre: '', path: target, post: '' };
+    const [pre, post = ''] = t('push.new', { target: '\u0000' }).split('\u0000');
+    return { pre, path: target, post };
+  }
+
+  function targetLabel(remote: string): string {
+    const { pre, path, post } = targetParts(remote);
+    return `${pre}${path}${post}`;
+  }
+
+  const target = $derived(targetParts(selectedRemote));
+</script>
+
+<Modal title={t('push.title')} {onClose}>
+  <p class="modal-desc">{commit ? t('push.descUpToCommit', { commit: commit.abbreviatedHash }) : t('push.desc')}</p>
+  <div class="modal-context-card">
+    {#if commit}
+      <span use:tooltip={`${commit.abbreviatedHash} ${commit.subject}`} class="modal-pill modal-pill--source"><i class="codicon codicon-git-commit"></i><span class="modal-pill-text">{commit.abbreviatedHash}</span></span>
+    {:else}
+      <span use:tooltip={branchName} class="modal-pill modal-pill--source"><i class="codicon codicon-git-branch"></i><span class="modal-pill-text" use:fitPath={branchName}></span></span>
+    {/if}
+    <i class="codicon codicon-arrow-right" style="color: var(--text-secondary);"></i>
+    <span use:tooltip={targetLabel(selectedRemote)} class="modal-pill modal-pill--target"><i class="codicon codicon-cloud"></i><span class="pill-path">{#if target.pre}<span class="pill-affix">{target.pre}</span>{/if}<span class="modal-pill-text" use:fitPath={target.path}></span>{#if target.post}<span class="pill-affix">{target.post}</span>{/if}</span></span>
+  </div>
+  {#if remotes.length > 1}
+    <div class="modal-form-group">
+      <div class="modal-field-label">{t('push.remote')}</div>
+      <ColorSelect
+        options={remotes.map(r => ({ value: r.name, label: r.name, color: '', flag: hasUpstream && r.name === upstreamRemote ? t('push.upstreamTag') : undefined }))}
+        value={selectedRemote}
+        onChange={(v) => { selectedRemote = v; }}
+        showDot={false}
+      />
+    </div>
+  {/if}
+  <!-- A commit source can't set an upstream, and "all tags" could carry the
+       later (still local) commits along, so neither applies to Push up to here. -->
+  {#if !toUpstream && !commit}
+    <div class="modal-form-group">
+      <label class="modal-checkbox">
+        <input type="checkbox" bind:checked={setUpstream} />
+        <span>{hasUpstream ? t('push.setUpstreamTo', { target: pushTarget }) : t('push.createTracking')}</span>
+      </label>
+    </div>
+  {/if}
+  {#if !commit}
+    <div class="modal-form-group">
+      <label class="modal-checkbox">
+        <input type="checkbox" bind:checked={allTags} />
+        <span>{t('push.pushAllTags')}</span>
+      </label>
+    </div>
+  {/if}
+  <div class="modal-form-group">
+    <label class="modal-checkbox">
+      <input type="checkbox"
+        checked={forceMode === 'with-lease'}
+        onchange={() => { forceMode = forceMode === 'with-lease' ? 'none' : 'with-lease'; }} />
+      <span>{t('push.forceWithLease')}</span>
+      <span class="modal-flag-badge">--force-with-lease</span>
+    </label>
+  </div>
+  <div class="modal-form-group">
+    <label class="modal-checkbox modal-checkbox--danger">
+      <input type="checkbox"
+        checked={forceMode === 'force'}
+        onchange={() => { forceMode = forceMode === 'force' ? 'none' : 'force'; }} />
+      <span>{t('push.force')}</span>
+      <span class="modal-flag-badge">--force</span>
+    </label>
+  </div>
+  {#if forceMode === 'with-lease'}
+    <p class="modal-warning" role="alert"><i class="codicon codicon-warning"></i><span>{@html t('push.forceWithLeaseWarning')}</span></p>
+  {:else if forceMode === 'force'}
+    <p class="modal-warning" role="alert"><i class="codicon codicon-warning"></i><span>{@html t('push.forceWarning')}</span></p>
+  {/if}
+  <div class="form-actions">
+    <button onclick={onClose}>{t('common.cancel')}</button>
+    <button class="primary" onclick={() => onPush({ forceMode, setUpstream: !commit && !toUpstream && setUpstream, remote: selectedRemote, allTags: !commit && allTags, toUpstream })}>{t('push.push')}</button>
+  </div>
+</Modal>
+
+<style>
+  /* "new (" + path + ")": only the path shrinks (fitPath shortens it from the front). */
+  .pill-path {
+    display: inline-flex;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .pill-affix {
+    flex-shrink: 0;
+    white-space: pre;
+  }
+</style>
