@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { LanguageRegistration } from 'shiki';
 import {
   getHighlighter, vscodeLanguageId, ensureFileLanguage, ensureSyntaxTheme, highlightLineSync,
+  ensureLanguage, highlightCodeLinesSync, highlightCodeLinesChunked, clearTokenCache,
 } from '../highlighter';
 
 const maps = {
@@ -79,5 +80,75 @@ describe('ensureSyntaxTheme', () => {
     expect(await ensureSyntaxTheme(h, theme)).toBe(name);
     const lang = await ensureFileLanguage(h, 'main.zig', maps, async () => [zigGrammar, zigDoc]);
     expect(highlightLineSync(h, 'const', lang!, name).toLowerCase()).toContain('color:#ff0000');
+  });
+});
+
+describe('highlightCodeLinesChunked', () => {
+  // A block comment that spans several chunk boundaries (chunkLines: 2).
+  const code = [
+    'const a = 1;',
+    '/* start of a',
+    '   long comment',
+    '   still comment */',
+    'const b = `template',
+    'still template`;',
+    'function f() { return a + b; }',
+    '',
+  ].join('\n');
+
+  async function ts() {
+    const h = await getHighlighter();
+    await ensureLanguage(h, 'typescript');
+    return h;
+  }
+
+  it('matches a single whole-text pass across chunk boundaries', async () => {
+    clearTokenCache();
+    const h = await ts();
+    const whole = highlightCodeLinesSync(h, code, 'typescript', 'dark-plus');
+    const chunked = await highlightCodeLinesChunked(h, code, 'typescript', 'dark-plus', { chunkLines: 2 });
+    expect(chunked).toEqual(whole);
+  });
+
+  it('stops at maxLine', async () => {
+    clearTokenCache();
+    const h = await ts();
+    const whole = highlightCodeLinesSync(h, code, 'typescript', 'dark-plus');
+    const head = await highlightCodeLinesChunked(h, code, 'typescript', 'dark-plus', { chunkLines: 2, maxLine: 3 });
+    expect(head).toEqual(whole.slice(0, 3));
+  });
+
+  it('resumes from a cached prefix and serves repeats from cache', async () => {
+    clearTokenCache();
+    const h = await ts();
+    await highlightCodeLinesChunked(h, code, 'typescript', 'dark-plus', { chunkLines: 2, maxLine: 3 });
+    const spy = vi.spyOn(h, 'codeToTokens');
+    const full = await highlightCodeLinesChunked(h, code, 'typescript', 'dark-plus', { chunkLines: 2 });
+    expect(full).toEqual(highlightCodeLinesSync(h, code, 'typescript', 'dark-plus'));
+    const resumedCalls = spy.mock.calls.length - 1; // minus the comparison pass above
+    expect(resumedCalls).toBe(2); // lines 4-5 and 6-7, not from line 1
+    spy.mockClear();
+    await highlightCodeLinesChunked(h, code, 'typescript', 'dark-plus', { chunkLines: 2 });
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('returns null when cancelled between chunks and reports progress', async () => {
+    clearTokenCache();
+    const h = await ts();
+    const progress: number[] = [];
+    let polls = 0;
+    const result = await highlightCodeLinesChunked(h, code, 'typescript', 'dark-plus', {
+      chunkLines: 2,
+      isCancelled: () => ++polls > 2,
+      onProgress: lines => progress.push(lines.length),
+    });
+    expect(result).toBeNull();
+    expect(progress).toEqual([2, 4]);
+  });
+
+  it('escapes without highlighting when the language is not loaded', async () => {
+    const h = await getHighlighter();
+    expect(await highlightCodeLinesChunked(h, '<a>\n', 'nope', 'dark-plus')).toEqual(['&lt;a&gt;']);
   });
 });

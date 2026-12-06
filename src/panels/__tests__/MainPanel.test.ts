@@ -750,6 +750,28 @@ describe('MainPanel orchestration logic', () => {
     expect(diffs[0].payload!.file).toBe('b.ts');
   });
 
+  it('a hover prefetch never makes an in-flight file click look stale', async () => {
+    let resolveClick!: (v: unknown) => void;
+    H.git.showCommitDiff
+      .mockImplementationOnce(() => new Promise(r => { resolveClick = r as (v: unknown) => void; }))
+      .mockResolvedValueOnce([{ file: 'b.ts', hunks: [] }] as never);
+
+    const click = dispatch({ type: 'getFileDiff', payload: { hash: 'h', file: 'a.ts' } });
+    await dispatch({ type: 'getFileDiff', payload: { hash: 'h', file: 'b.ts', prefetch: true } });
+    resolveClick([{ file: 'a.ts', hunks: [] }]);
+    await click;
+
+    // Both delivered: the webview merges diffs by file.
+    expect(postedOfType('fileDiffData').map(m => m.payload!.file)).toEqual(['b.ts', 'a.ts']);
+  });
+
+  it('a failed prefetch stays silent', async () => {
+    H.git.showCommitDiff.mockRejectedValueOnce(new Error('boom'));
+    await dispatch({ type: 'getFileDiff', payload: { hash: 'h', file: 'a.ts', prefetch: true } });
+    expect(postedOfType('fileDiffData')).toHaveLength(0);
+    expect(postedOfType('error')).toHaveLength(0);
+  });
+
   it('discards a stale getLog from the previous repo after switching repos', async () => {
     // Two repos so the switchRepo allow-list check passes.
     H.repos = [

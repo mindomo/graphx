@@ -36,7 +36,9 @@ export type WebviewMessage =
   | { type: 'predictCherryPickConflicts'; payload: { commits: string[]; requestId?: string } }
   | { type: 'checkout'; payload: { ref: string; pullAfter?: boolean; force?: boolean; merge?: boolean; stash?: boolean; stashUntracked?: boolean; clean?: boolean } }
   | { type: 'getCommitDiff'; payload: { hash: string } }
-  | { type: 'getFileDiff'; payload: { hash: string; file: string } }
+  // prefetch: warm the diff ahead of a likely click (file-row hover). It
+  // bypasses the sequence guard so it can never displace a real selection.
+  | { type: 'getFileDiff'; payload: { hash: string; file: string; prefetch?: boolean } }
   | { type: 'getGrammar'; payload: { requestId: number; languageId: string } }
   | { type: 'getCommitData'; payload: { hash: string } }
   | { type: 'getCommitSignature'; payload: { hash: string } }

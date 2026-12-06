@@ -856,8 +856,19 @@ export class MainPanel {
           break;
         }
         case 'getFileDiff': {
+          // A prefetch takes no ticket: issuing one would make a click that's
+          // already in flight look stale. The webview merges diffs by file, so
+          // delivering a prefetched one is harmless (and makes the click instant).
+          // A failed prefetch stays silent: the user hasn't asked for it, and a
+          // real click retries and reports the error normally.
+          const { hash, file, prefetch } = message.payload;
+          if (prefetch) {
+            const diffs = await this.gitService.showCommitDiff(hash, file).catch(() => null);
+            if (diffs?.[0]) this.post({ type: 'fileDiffData', payload: { hash, file, diff: diffs[0] } });
+            break;
+          }
           const ticket = this.fileDiffSequence.issue();
-          const diffs = await this.gitService.showCommitDiff(message.payload.hash, message.payload.file);
+          const diffs = await this.gitService.showCommitDiff(hash, file);
           if (!this.fileDiffSequence.isCurrent(ticket)) break;
           this.post({
             type: 'fileDiffData',

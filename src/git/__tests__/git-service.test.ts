@@ -471,6 +471,143 @@ describe('GitService', () => {
     });
   });
 
+  describe('single-file commit diff (speed)', () => {
+    const SHA = 'a'.repeat(40);
+    const PARENT = 'b'.repeat(40);
+    const RAW_DIFF = [
+      'diff --git a/src/x.ts b/src/x.ts',
+      '--- a/src/x.ts',
+      '+++ b/src/x.ts',
+      '@@ -1,1 +1,1 @@',
+      '-old',
+      '+new',
+      '',
+    ].join('\n');
+
+    function mockRepo(svc: GitService, opts: { stashes?: string; diff?: string } = {}) {
+      const calls: string[][] = [];
+      mockExec(svc, async (args) => {
+        calls.push(args);
+        if (args[0] === 'stash') return opts.stashes ?? '';
+        if (args[0] === 'log' && args.includes('--format=%P')) return `${PARENT}\n`;
+        if (args[0] === 'diff' && args.includes('--name-status')) return 'M\tsrc/x.ts\n';
+        if (args[0] === 'diff') return opts.diff ?? RAW_DIFF;
+        if (args[0] === 'show' && args[1] === `${PARENT}:src/x.ts`) return 'old\n';
+        if (args[0] === 'show' && args[1] === `${SHA}:src/x.ts`) return 'new\n';
+        return '';
+      });
+      return calls;
+    }
+
+    it('returns the diff with both sides of content', async () => {
+      mockRepo(service);
+      const [diff] = await service.showCommitDiff(SHA, 'src/x.ts');
+      expect(diff.file).toBe('src/x.ts');
+      expect(diff.content).toEqual({ oldText: 'old\n', newText: 'new\n', oldPath: 'src/x.ts', newPath: 'src/x.ts' });
+    });
+
+    it('sends the diff without content when a side is too large, without re-reading it', async () => {
+      const calls: string[][] = [];
+      mockExec(service, async (args) => {
+        calls.push(args);
+        if (args[0] === 'stash') return '';
+        if (args[0] === 'log' && args.includes('--format=%P')) return `${PARENT}\n`;
+        if (args[0] === 'diff') return RAW_DIFF;
+        if (args[0] === 'show' && args[1] === `${SHA}:src/x.ts`) {
+          throw new GitError('stdout exceeded 1048576 bytes', null, args);
+        }
+        if (args[0] === 'show') return 'old\n';
+        return '';
+      });
+      const [diff] = await service.showCommitDiff(SHA, 'src/x.ts');
+      expect(diff.hunks).toHaveLength(1);
+      expect(diff.content).toBeUndefined();
+      expect(calls.filter(c => c[0] === 'show')).toHaveLength(2);
+    });
+
+    it('reuses the parents and stash check the file list just looked up', async () => {
+      const calls = mockRepo(service);
+      await service.showCommitFiles(SHA);
+      calls.length = 0;
+      await service.showCommitDiff(SHA, 'src/x.ts');
+      // Only the diff and the two snapshots: no stash list, no parent lookup.
+      expect(calls.map(c => c[0]).sort()).toEqual(['diff', 'show', 'show']);
+    });
+
+    it('starts the diff and both snapshot reads together', async () => {
+      const started: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      mockExec(service, async (args) => {
+        if (args[0] === 'stash') return '';
+        if (args[0] === 'log') return `${PARENT}\n`;
+        started.push(args[0]);
+        await gate; // nothing completes until all three have started
+        return args[0] === 'diff' ? RAW_DIFF : 'text\n';
+      });
+      const p = service.showCommitDiff(SHA, 'src/x.ts');
+      await vi.waitFor(() => expect(started.sort()).toEqual(['diff', 'show', 'show']));
+      release();
+      await p;
+    });
+
+    it('serves a repeat request from cache and shares an in-flight one', async () => {
+      const calls = mockRepo(service);
+      const [a, b] = await Promise.all([
+        service.showCommitDiff(SHA, 'src/x.ts'),
+        service.showCommitDiff(SHA, 'src/x.ts'),
+      ]);
+      expect(a).toBe(b);
+      const n = calls.length;
+      const again = await service.showCommitDiff(SHA, 'src/x.ts');
+      expect(again).toBe(a);
+      expect(calls.length).toBe(n);
+    });
+
+    it('does not cache diffs for a ref that can move (not a full SHA)', async () => {
+      const calls = mockRepo(service);
+      await service.showCommitDiff('HEAD', 'src/x.ts');
+      const n = calls.length;
+      await service.showCommitDiff('HEAD', 'src/x.ts');
+      expect(calls.length).toBe(n * 2);
+    });
+
+    it('drops cached diffs when the fallback encoding changes', async () => {
+      const calls = mockRepo(service);
+      await service.showCommitDiff(SHA, 'src/x.ts');
+      const n = calls.length;
+      service.setFallbackEncoding('euc-kr');
+      await service.showCommitDiff(SHA, 'src/x.ts');
+      expect(calls.length).toBeGreaterThan(n);
+    });
+
+    it('does not speculatively read the blobs of a binary file', async () => {
+      const calls = mockRepo(service, {
+        diff: 'diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n',
+      });
+      const [diff] = await service.showCommitDiff(SHA, 'logo.png');
+      expect(diff.isBinary).toBe(true);
+      expect(calls.some(c => c[0] === 'show')).toBe(false);
+    });
+
+    it('does not cache a failed parent lookup', async () => {
+      let fail = true;
+      mockExec(service, async (args) => {
+        if (args[0] === 'log') {
+          if (fail) throw new GitError('boom', 128, args);
+          return `${PARENT}\n`;
+        }
+        return args[0] === 'diff' ? RAW_DIFF : '';
+      });
+      await service.showCommitDiff(SHA, 'src/x.ts');
+      expect((service as any).parentsCache.has(SHA)).toBe(false);
+      fail = false;
+      service.setFallbackEncoding('euc-kr'); // bypass the diff cache
+      await service.showCommitDiff(SHA, 'src/x.ts');
+      expect((service as any).parentsCache.get(SHA)).toEqual([PARENT]);
+    });
+  });
+
   describe('log() uncommitted node injection', () => {
     const logLine = '\x01\x02\x03abc123\x00abc\x00Author\x00a@a.com\x002024-01-01T00:00:00Z\x00Author\x00a@a.com\x002024-01-01T00:00:00Z\x00feat: initial\x00\x00\x00\n';
 

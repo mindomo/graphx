@@ -282,6 +282,8 @@
       uncommittedFiles = null;
       uncommittedDiffCache = new Map();
       signature = null;
+      cancelPrefetch();
+      prefetched.clear();
       if (hash === 'UNCOMMITTED') {
         activeTab = 'changes';
         vscode.postMessage({ type: 'getUncommittedDiff' });
@@ -361,6 +363,36 @@
     const oldPath = files.find(f => f.path === file)?.oldPath;
     vscode.postMessage({ type: 'getCompareFileDiff', payload: { ref1, ref2: uiStore.compareRef2, file, oldPath } });
   });
+
+  // Hover prefetch: warm a file's diff while the pointer rests on its row so
+  // the click usually finds it loaded. The delay skips rows the pointer only
+  // sweeps across; the backend shares an in-flight prefetch with the click.
+  const PREFETCH_DELAY_MS = 120;
+  let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  const prefetched = new Set<string>();
+
+  function cancelPrefetch() {
+    if (prefetchTimer) clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+
+  function schedulePrefetch(file: string) {
+    cancelPrefetch();
+    const hash = activeHash;
+    // Compare mode (activeHash is '') loads through getCompareFileDiff; uncommitted
+    // files load through their own request.
+    if (!hash || hash === 'UNCOMMITTED') return;
+    const key = `${hash}\0${file}`;
+    if (prefetched.has(key) || diffs.some(d => d.file === file)) return;
+    prefetchTimer = setTimeout(() => {
+      prefetchTimer = null;
+      if (hash !== activeHash || diffs.some(d => d.file === file)) return;
+      prefetched.add(key);
+      vscode.postMessage({ type: 'getFileDiff', payload: { hash, file, prefetch: true } });
+    }, PREFETCH_DELAY_MS);
+  }
+
+  onDestroy(cancelPrefetch);
 
   onMount(() => {
     function handleMessage(event: MessageEvent) {
@@ -1135,6 +1167,8 @@
               class:selected={selectedPatchFiles.has(node.path)}
               class:context-active={contextMenuRowKey === node.path}
               style="padding-left: {8 + ancestors.length * uiStore.treeIndent}px;"
+              onmouseenter={() => schedulePrefetch(node.path)}
+              onmouseleave={cancelPrefetch}
               onclick={(e) => {
                 if ((e.ctrlKey || e.metaKey) && commit) {
                   // Add/remove this file from the selection; reassign for reactivity.

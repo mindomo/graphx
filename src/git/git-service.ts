@@ -5,6 +5,7 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { bufferStream, BufferOverflowError } from '../utils/buffer-stream';
 import { getGitBinaryPath, getGitVersion, gitVersionAtLeast, type GitVersion } from './git-binary';
+import { LruCache } from '../utils/lru-cache';
 import { decodeContent, resolveFallbackEncoding } from './text-decoding';
 import { resolveGitDirs } from '../services/file-watcher-helpers';
 import { mapLimit } from '../utils/map-limit';
@@ -47,6 +48,33 @@ type FileContentSource =
   | { kind: 'ref'; ref: string }
   | { kind: 'index' }
   | { kind: 'working' };
+
+/** A full object name (SHA-1 or SHA-256). Facts keyed by one never change, so
+ *  they're safe to memoize; anything shorter could be a ref that moves. */
+function isFullSha(ref: string): boolean {
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref);
+}
+
+/** Extensions whose content is never shown as text, so the file-diff path
+ *  doesn't speculatively read (possibly huge) blobs it would throw away. */
+const BINARY_EXTENSIONS = new Set([
+  'png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'webp', 'tif', 'tiff', 'psd',
+  'zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war',
+  'pdf', 'exe', 'dll', 'so', 'dylib', 'bin', 'o', 'a', 'lib', 'class', 'pyc',
+  'mp3', 'mp4', 'mov', 'avi', 'mkv', 'wav', 'flac', 'ogg', 'webm',
+  'woff', 'woff2', 'ttf', 'otf', 'eot', 'db', 'sqlite',
+]);
+
+function looksBinary(file: string): boolean {
+  const dot = file.lastIndexOf('.');
+  return dot !== -1 && BINARY_EXTENSIONS.has(file.slice(dot + 1).toLowerCase());
+}
+
+type CommitFileDiffPlan = {
+  args: string[];
+  oldSource: FileContentSource;
+  newSource: FileContentSource;
+};
 
 type CommitFileDiffResult = {
   raw: string;
@@ -131,6 +159,15 @@ export class GitService {
   // sharing the map collapses their identical branch/tag/stash/... queries
   // onto a single git subprocess instead of one per instance.
   private static inflight = new Map<string, Promise<unknown>>();
+  // Per-commit facts that never change for a full SHA. Every git spawn costs
+  // tens of ms (far more on Windows), and opening a file's diff used to re-ask
+  // both right after loading the commit's file list had just asked them.
+  private parentsCache = new LruCache<string, string[]>(5000);
+  private stashParentsCache = new LruCache<string, string[] | null>(5000);
+  // Finished single-file commit diffs (with both sides' content), so going
+  // back to a file or commit doesn't hit git again. Kept small: entries hold
+  // whole file snapshots.
+  private fileDiffCache = new LruCache<string, DiffData[]>(40);
 
   private dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const fullKey = `${this.repoPath}\0${key}`;
@@ -161,7 +198,10 @@ export class GitService {
    * unsupported names disable the fallback.
    */
   setFallbackEncoding(name: string | null | undefined): void {
-    this.fallbackEncoding = resolveFallbackEncoding(name);
+    const next = resolveFallbackEncoding(name);
+    // Cached diffs were decoded with the old encoding.
+    if (next !== this.fallbackEncoding) this.fileDiffCache.clear();
+    this.fallbackEncoding = next;
   }
 
   /** Register a callback for non-fatal warnings (e.g., auxiliary git command failures). */
@@ -1594,9 +1634,18 @@ export class GitService {
   }
 
   private async commitParents(hash: string): Promise<string[]> {
+    const cacheable = isFullSha(hash);
+    if (cacheable) {
+      const hit = this.parentsCache.get(hash);
+      if (hit) return hit;
+    }
     try {
       const raw = await this.exec(['log', '-1', '--format=%P', hash], { silent: true });
-      return raw.trim().split(/\s+/).filter(Boolean);
+      const parents = raw.trim().split(/\s+/).filter(Boolean);
+      // Only successful lookups are cached; a failure falls back to [] below
+      // and must be retried next time.
+      if (cacheable) this.parentsCache.set(hash, parents);
+      return parents;
     } catch {
       return [];
     }
@@ -1632,12 +1681,20 @@ export class GitService {
    * stashes so the changes view shows only what the stash actually changed.
    */
   private async stashParents(hash: string): Promise<string[] | null> {
+    // Memoized per full SHA: a commit's shape never changes, and a new stash
+    // is always a brand-new commit, so a hash classified once stays right
+    // (a dropped stash keeps its stash shape and still diffs correctly).
+    const cacheable = isFullSha(hash);
+    if (cacheable && this.stashParentsCache.has(hash)) {
+      return this.stashParentsCache.get(hash) ?? null;
+    }
     const stashes = await this.stashList();
     const isStash = stashes.some(s =>
       s.hash && (s.hash === hash || s.hash.startsWith(hash) || hash.startsWith(s.hash)),
     );
-    if (!isStash) return null;
-    return this.commitParents(hash);
+    const result = isStash ? await this.commitParents(hash) : null;
+    if (cacheable) this.stashParentsCache.set(hash, result);
+    return result;
   }
 
   async showCommitFiles(hash: string): Promise<Array<{ path: string; status: string; oldPath?: string }>> {
@@ -1702,8 +1759,7 @@ export class GitService {
     }
 
     if (file) {
-      const result = await this.commitFileDiff(hash, file);
-      return this.attachDiffContent(result.parsed, result.oldSource, result.newSource);
+      return this.commitFileDiffWithContent(hash, file);
     }
 
     // Overview (no specific file).
@@ -1726,21 +1782,78 @@ export class GitService {
    * parents.
    */
   private async commitFileDiff(hash: string, file: string, decode: 'content' | 'binary' = 'content'): Promise<CommitFileDiffResult> {
+    const plan = await this.commitFileDiffPlan(hash, file);
+    const raw = await this.exec(plan.args, { decode });
+    return { raw, parsed: parseDiff(raw), oldSource: plan.oldSource, newSource: plan.newSource };
+  }
+
+  /** The git command and content sources for one file of a commit. */
+  private async commitFileDiffPlan(hash: string, file: string): Promise<CommitFileDiffPlan> {
     this.assertSafeRef(hash, 'diff');
     this.assertSafePath(file, 'diff');
     const parents = await this.commitParents(hash);
 
     if (parents.length === 0) {
       // Root commit: diff against the empty tree.
-      const raw = await this.exec(['show', '--no-color', '--format=', hash, '--', file], { decode });
-      return { raw, parsed: parseDiff(raw), oldSource: { kind: 'empty' }, newSource: { kind: 'ref', ref: hash } };
+      return {
+        args: ['show', '--no-color', '--format=', hash, '--', file],
+        oldSource: { kind: 'empty' },
+        newSource: { kind: 'ref', ref: hash },
+      };
     }
 
     // Merge commits use the first parent too, matching showCommitFiles and the
     // whole-commit overview, so the file list, its diffs and the reverse patch
     // all describe the same change (#98).
-    const raw = await this.exec(['diff', '--no-color', `${hash}^..${hash}`, '--', file], { decode });
-    return { raw, parsed: parseDiff(raw), oldSource: { kind: 'ref', ref: parents[0] }, newSource: { kind: 'ref', ref: hash } };
+    return {
+      args: ['diff', '--no-color', `${hash}^..${hash}`, '--', file],
+      oldSource: { kind: 'ref', ref: parents[0] },
+      newSource: { kind: 'ref', ref: hash },
+    };
+  }
+
+  /**
+   * One file's diff in a commit, with both sides' full content for syntax
+   * highlighting. The diff and the two snapshots are independent reads, so
+   * they run concurrently: one git round trip instead of three in a row.
+   * Results for a full SHA are immutable, so they're cached, and concurrent
+   * requests for the same file (hover prefetch, then the click) share one run.
+   */
+  private async commitFileDiffWithContent(hash: string, file: string): Promise<DiffData[]> {
+    const key = `${hash}\0${file}`;
+    const cacheable = isFullSha(hash);
+    if (cacheable) {
+      const hit = this.fileDiffCache.get(key);
+      if (hit) return hit;
+    }
+    return this.dedupe(`commitFileDiff:${key}`, async () => {
+      const { args, oldSource, newSource } = await this.commitFileDiffPlan(hash, file);
+      // Speculatively read the snapshots at `file`. A path-limited diff can't
+      // pair a rename (the old name is outside the pathspec), so the parsed
+      // paths match `file` in practice; any other path is read afterwards.
+      // `undefined` = not read yet; `null` = too large to send (the diff then
+      // goes without content, as in attachDiffContent).
+      const speculate = !looksBinary(file);
+      const notRead = Promise.resolve(undefined);
+      const [raw, oldAtFile, newAtFile] = await Promise.all([
+        this.exec(args, { decode: 'content' }),
+        speculate ? this.readFileContent(oldSource, file) : notRead,
+        speculate ? this.readFileContent(newSource, file) : notRead,
+      ]);
+      const result = await Promise.all(parseDiff(raw).map(async (diff): Promise<DiffData> => {
+        if (diff.isBinary) return diff;
+        const oldPath = diff.oldFile ?? diff.file;
+        const newPath = diff.newFile ?? diff.file;
+        const [oldText, newText] = await Promise.all([
+          oldPath === file && oldAtFile !== undefined ? oldAtFile : this.readFileContent(oldSource, oldPath),
+          newPath === file && newAtFile !== undefined ? newAtFile : this.readFileContent(newSource, newPath),
+        ]);
+        if (oldText === null || newText === null) return diff;
+        return { ...diff, content: { oldText, newText, oldPath, newPath } };
+      }));
+      if (cacheable) this.fileDiffCache.set(key, result);
+      return result;
+    });
   }
 
   /**

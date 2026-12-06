@@ -1,4 +1,4 @@
-import type { HighlighterCore, ThemedToken, LanguageRegistration } from 'shiki';
+import type { HighlighterCore, ThemedToken, LanguageRegistration, GrammarState } from 'shiki';
 
 /** Mirrors src/utils/color-theme.ts SyntaxTheme. */
 export interface SyntaxTheme {
@@ -339,6 +339,125 @@ export function highlightCodeLinesSync(
   } catch {
     return lines.map(escapeHtml);
   }
+}
+
+/**
+ * Hand control back to the browser so it can paint and handle input. Waits for
+ * a frame first when one is available, so DOM changed just before is on screen
+ * before more synchronous work starts. Falls back to a plain timer where frames
+ * don't fire (hidden webview, test DOMs), so work never stalls on them.
+ */
+export function yieldToBrowser(afterFrame = false): Promise<void> {
+  return new Promise(resolve => {
+    if (afterFrame && typeof requestAnimationFrame === 'function') {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      requestAnimationFrame(() => setTimeout(finish, 0));
+      setTimeout(finish, 50);
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
+interface TokenizedPrefix {
+  /** Highlighted HTML for the first `lines.length` source lines. */
+  lines: string[];
+  /** Grammar state after the last of those lines, to resume from. */
+  state: GrammarState | undefined;
+  /** True once every line of the text has been tokenized. */
+  complete: boolean;
+}
+
+// Recently tokenized texts, so re-opening a file or toggling inline /
+// side-by-side doesn't pay for tokenization again. Keyed by the text itself
+// (plus grammar and theme); small, since entries hold whole files.
+const TOKEN_CACHE_SIZE = 24;
+const tokenCache = new Map<string, TokenizedPrefix>();
+
+function tokenCacheGet(key: string): TokenizedPrefix | undefined {
+  const hit = tokenCache.get(key);
+  if (hit) { tokenCache.delete(key); tokenCache.set(key, hit); }
+  return hit;
+}
+
+function tokenCacheSet(key: string, value: TokenizedPrefix): void {
+  tokenCache.delete(key);
+  tokenCache.set(key, value);
+  while (tokenCache.size > TOKEN_CACHE_SIZE) {
+    tokenCache.delete(tokenCache.keys().next().value as string);
+  }
+}
+
+/** Test hook: forget cached tokenizations. */
+export function clearTokenCache(): void {
+  tokenCache.clear();
+}
+
+export interface ChunkedHighlightOptions {
+  /** Only lines 1..maxLine are needed. Tokenizer state flows strictly
+   *  forward, so later lines can't change these, and are skipped. */
+  maxLine?: number;
+  /** Lines per synchronous tokenization step. */
+  chunkLines?: number;
+  /** Polled between chunks; returning true abandons the pass. */
+  isCancelled?: () => boolean;
+  /** Called after each chunk with every line highlighted so far. */
+  onProgress?: (lines: string[]) => void;
+}
+
+/**
+ * Full-context syntax highlighting for the first `maxLine` lines of `content`,
+ * tokenized in chunks with the browser given a turn between them. The grammar
+ * state is carried across chunks, so the output matches a single whole-text
+ * pass (multi-line comments and strings stay coloured) without blocking the
+ * panel for seconds on a large file. Resolves null if cancelled.
+ */
+export async function highlightCodeLinesChunked(
+  h: HighlighterCore,
+  content: string,
+  lang: string,
+  theme: string,
+  options: ChunkedHighlightOptions = {},
+): Promise<string[] | null> {
+  const { chunkLines = 200, isCancelled, onProgress } = options;
+  const all = sourceLines(content);
+  const wanted = Math.min(all.length, options.maxLine ?? all.length);
+  if (!lang || wanted <= 0 || !h.getLoadedLanguages().includes(lang as never)) {
+    return all.slice(0, Math.max(0, wanted)).map(escapeHtml);
+  }
+
+  const key = `${lang}\0${theme}\0${content}`;
+  const cached = tokenCacheGet(key);
+  if (cached && (cached.complete || cached.lines.length >= wanted)) {
+    return cached.lines.slice(0, wanted);
+  }
+
+  // Resume from whatever prefix an earlier pass already produced.
+  const out = cached ? cached.lines.slice() : [];
+  let state = cached?.state;
+  while (out.length < wanted) {
+    if (isCancelled?.()) {
+      if (out.length > 0) tokenCacheSet(key, { lines: out, state, complete: false });
+      return null;
+    }
+    const slice = all.slice(out.length, Math.min(out.length + chunkLines, wanted));
+    try {
+      const result = h.codeToTokens(slice.join('\n'), { lang: lang as never, theme, grammarState: state });
+      slice.forEach((line, i) => out.push(tokensToHtml(result.tokens[i], line)));
+      state = result.grammarState ?? h.getLastGrammarState(result.tokens);
+    } catch {
+      // Highlighting is cosmetic: show the rest unstyled rather than nothing.
+      for (let i = out.length; i < wanted; i++) out.push(escapeHtml(all[i]));
+      return out;
+    }
+    if (out.length < wanted) {
+      onProgress?.(out);
+      await yieldToBrowser();
+    }
+  }
+  tokenCacheSet(key, { lines: out, state, complete: out.length >= all.length });
+  return out;
 }
 
 export async function highlightLine(content: string, lang: string): Promise<string> {

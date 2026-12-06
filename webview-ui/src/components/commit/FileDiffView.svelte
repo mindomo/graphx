@@ -5,7 +5,8 @@
   import { t } from '../../lib/i18n/index.svelte';
   import {
     highlightLineSync,
-    highlightCodeLinesSync,
+    highlightCodeLinesChunked,
+    yieldToBrowser,
     getHighlighter,
     ensureFileLanguage,
     ensureSyntaxTheme,
@@ -295,8 +296,18 @@
     return () => window.removeEventListener('keydown', onKeydown);
   });
 
+  // The diff the current highlightedLines were built for. Highlighting is
+  // async, so on a file switch the old map (keyed by line number) must go at
+  // once, or the previous file's lines would render in the new one. A mode
+  // toggle or theme switch on the same diff keeps it until the new pass lands.
+  let highlightedFor: DiffData | null = null;
+
   $effect(() => {
     if (!diff || diff.isBinary) return;
+    if (highlightedFor !== diff) {
+      highlightedFor = diff;
+      highlightedLines = new Map();
+    }
     const totalLines = diff.hunks.reduce((s, h) => s + h.lines.length, 0);
     if (totalLines > MAX_HIGHLIGHT_LINES) {
       highlightedLines = new Map();
@@ -318,39 +329,62 @@
     const needsNewSide = needsHighlightedSide(visibleHunks, 'new', mode);
     const newPath = target.content?.newPath ?? target.newFile ?? target.file;
     const oldPath = target.content?.oldPath ?? target.oldFile ?? target.file;
-    // Yield to the event loop between chunks so a multi-thousand-line diff
-    // doesn't freeze the panel. Each batch processes CHUNK_SIZE lines then
-    // hands control back via a microtask.
+    // Yield to the browser between chunks so a multi-thousand-line diff
+    // doesn't freeze the panel.
     const CHUNK_SIZE = 250;
     let cancelled = false;
+    const isStale = () => cancelled || diff !== target;
     getHighlighter()
       .then(async h => {
-        if (cancelled || diff !== target) return;
+        // Let the plain diff paint before any tokenizing: the text is usable
+        // immediately, colour can follow.
+        await yieldToBrowser(true);
+        if (isStale()) return;
         const theme = userTheme ? await ensureSyntaxTheme(h, userTheme) : fallbackTheme;
-        if (cancelled || diff !== target) return;
+        if (isStale()) return;
         // Grammars load on demand (the editor's grammar from an installed
         // extension, else a bundled one).
         const fileLanguage = (path: string) => ensureFileLanguage(h, path, languages, requestGrammar);
         if (target.content) {
-          // Whole-file pass: tokenizing each side in full keeps multi-line
-          // constructs (block comments, template strings) coloured correctly.
-          const oldLines = countSourceLines(target.content.oldText);
-          const newLines = countSourceLines(target.content.newText);
-          const linesToHighlight = (needsOldSide ? oldLines : 0) + (needsNewSide ? newLines : 0);
-          if (linesToHighlight <= MAX_FULL_FILE_HIGHLIGHT_LINES) {
+          // Whole-file context keeps multi-line constructs (block comments,
+          // template strings) coloured correctly, but only up to the last line
+          // the diff shows on each side: later lines can't affect earlier ones,
+          // and skipping them is most of the cost when a change sits near the
+          // top of a large file.
+          const { oldMax, newMax } = maxLineNumbers(visibleHunks);
+          const oldLines = needsOldSide ? Math.min(countSourceLines(target.content.oldText), oldMax) : 0;
+          const newLines = needsNewSide ? Math.min(countSourceLines(target.content.newText), newMax) : 0;
+          if (oldLines + newLines <= MAX_FULL_FILE_HIGHLIGHT_LINES) {
             const [oldLang, newLang] = await Promise.all([
-              needsOldSide ? fileLanguage(oldPath) : Promise.resolve(null),
-              needsNewSide ? fileLanguage(newPath) : Promise.resolve(null),
+              oldLines > 0 ? fileLanguage(oldPath) : Promise.resolve(null),
+              newLines > 0 ? fileLanguage(newPath) : Promise.resolve(null),
             ]);
-            if (cancelled || diff !== target) return;
+            if (isStale()) return;
             const newMap = new Map<string, string>();
-            if (oldLang) {
-              highlightCodeLinesSync(h, target.content.oldText, oldLang, theme)
-                .forEach((html, idx) => newMap.set(`old:${idx + 1}`, html));
-            }
-            if (newLang) {
-              highlightCodeLinesSync(h, target.content.newText, newLang, theme)
-                .forEach((html, idx) => newMap.set(`new:${idx + 1}`, html));
+            // Publish partial results at most this often while a big file
+            // tokenizes, so colour fills in from the top instead of all at once.
+            let lastPublish = performance.now();
+            const publish = (side: 'old' | 'new', lines: string[]) => {
+              lines.forEach((html, idx) => newMap.set(`${side}:${idx + 1}`, html));
+              const now = performance.now();
+              if (now - lastPublish > 150) {
+                lastPublish = now;
+                highlightedLines = new Map(newMap);
+              }
+            };
+            const sides: Array<['old' | 'new', string | null, string, number]> = [
+              ['new', newLang, target.content.newText, newLines],
+              ['old', oldLang, target.content.oldText, oldLines],
+            ];
+            for (const [side, lang, text, maxLine] of sides) {
+              if (!lang) continue;
+              const lines = await highlightCodeLinesChunked(h, text, lang, theme, {
+                maxLine,
+                isCancelled: isStale,
+                onProgress: partial => publish(side, partial),
+              });
+              if (!lines || isStale()) return;
+              lines.forEach((html, idx) => newMap.set(`${side}:${idx + 1}`, html));
             }
             highlightedLines = newMap;
             return;
@@ -375,10 +409,10 @@
           for (let j = i; j < end; j++) {
             newMap.set(flat[j].key, highlightLineSync(h, flat[j].content, lang, theme));
           }
-          // Defer to next microtask so user interaction (scroll, switch file)
-          // can interrupt mid-highlight without paying for the whole pass.
+          // Give the browser a turn (a microtask wouldn't: it runs before any
+          // paint or input) so switching files can interrupt a long pass.
           if (end < flat.length) {
-            await new Promise<void>(resolve => queueMicrotask(resolve));
+            await yieldToBrowser();
           }
         }
         if (cancelled || diff !== target) return;
@@ -404,6 +438,19 @@
       }
     }
     return false;
+  }
+
+  /** Highest old/new line number any rendered diff line refers to. */
+  function maxLineNumbers(hunks: DiffData['hunks']): { oldMax: number; newMax: number } {
+    let oldMax = 0;
+    let newMax = 0;
+    for (const hunk of hunks) {
+      for (const line of hunk.lines) {
+        if (line.oldLineNumber !== undefined && line.oldLineNumber > oldMax) oldMax = line.oldLineNumber;
+        if (line.newLineNumber !== undefined && line.newLineNumber > newMax) newMax = line.newLineNumber;
+      }
+    }
+    return { oldMax, newMax };
   }
 
   function countSourceLines(text: string): number {
