@@ -10,6 +10,8 @@ export interface FlatFileEntry {
 
 export type FileSortKey = 'path' | 'name' | 'status';
 
+const compareText = new Intl.Collator().compare;
+
 // Added first, then edits, then removals; unknown statuses go last.
 const STATUS_ORDER = ['A', 'M', 'R', 'C', 'D', 'N'];
 
@@ -22,9 +24,9 @@ export function toFlatFileList(
   files: ReadonlyArray<{ path: string; status?: string }>,
   sortKey: FileSortKey = 'path',
 ): FlatFileEntry[] {
-  const byPath = (a: FlatFileEntry, b: FlatFileEntry) => a.path.localeCompare(b.path);
+  const byPath = (a: FlatFileEntry, b: FlatFileEntry) => compareText(a.path, b.path);
   const compare: (a: FlatFileEntry, b: FlatFileEntry) => number =
-    sortKey === 'name' ? (a, b) => a.name.localeCompare(b.name) || byPath(a, b)
+    sortKey === 'name' ? (a, b) => compareText(a.name, b.name) || byPath(a, b)
     : sortKey === 'status' ? (a, b) => statusRank(a.status) - statusRank(b.status) || byPath(a, b)
     : byPath;
   return files

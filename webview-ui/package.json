@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite build --watch",
-    "build": "vite build && vite build -c vite.sidebar.config.ts",
+    "build": "vite build && vite build -c vite.sidebar.config.ts && vite build -c vite.branches.config.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "dev:sidebar": "vite build --watch -c vite.sidebar.config.ts"
+    "dev:sidebar": "vite build --watch -c vite.sidebar.config.ts",
+    "dev:branches": "vite build --watch -c vite.branches.config.ts"
   },
   "dependencies": {
     "marked": "^12.0.2",

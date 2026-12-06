@@ -25,6 +25,8 @@ const H = vi.hoisted(() => {
     showCommitFiles: vi.fn(async () => []),
     openExternalDiff: vi.fn(async () => true),
     resolveDiffBaseRef: vi.fn(async () => 'parentsha'),
+    commitShortStat: vi.fn(async () => ({ files: 0, additions: 0, deletions: 0 })),
+    commitNumstat: vi.fn(async () => ({})),
     getEmptyTreeRef: vi.fn(async () => '4b825dc642cb6eb9a060e54bf8d69288fbee4904'),
     fileExistsAtRef: vi.fn(async () => true),
     getConflictFiles: vi.fn(async () => []),
@@ -1399,11 +1401,33 @@ describe('MainPanel graph hooks (Compare)', () => {
     MainPanel.onCompareRequested = null;
   });
 
-  it('compareRefs forwards the refs to the Compare view', async () => {
+  it('compareRefs forwards the refs to Compare Branches', async () => {
     const hook = vi.fn();
     MainPanel.onCompareRequested = hook;
     await dispatch({ type: 'compareRefs', payload: { compare: 'origin/main' } });
     expect(hook).toHaveBeenCalledWith({ repoPath: '/repo', git: H.git, base: undefined, compare: 'origin/main' });
+  });
+
+  it('getCommitStats answers with the commit shortstat, or null when git fails', async () => {
+    H.git.commitShortStat.mockResolvedValueOnce({ files: 2, additions: 5, deletions: 1 });
+    await dispatch({ type: 'getCommitStats', payload: { hash: 'abc' } });
+    expect(H.git.commitShortStat).toHaveBeenCalledWith('abc');
+    expect(postedOfType('commitStats').at(-1)).toEqual({ type: 'commitStats', payload: { hash: 'abc', stats: { files: 2, additions: 5, deletions: 1 } } });
+
+    H.git.commitShortStat.mockRejectedValueOnce(new Error('bad object'));
+    await dispatch({ type: 'getCommitStats', payload: { hash: 'def' } });
+    expect(postedOfType('commitStats').at(-1)).toEqual({ type: 'commitStats', payload: { hash: 'def', stats: null } });
+  });
+
+  it('getCommitFileStats answers with per-file line counts, or null when git fails', async () => {
+    H.git.commitNumstat.mockResolvedValueOnce({ 'a.ts': { additions: 1, deletions: 2 }, 'b.png': null });
+    await dispatch({ type: 'getCommitFileStats', payload: { hash: 'abc' } });
+    expect(H.git.commitNumstat).toHaveBeenCalledWith('abc');
+    expect(postedOfType('commitFileStats').at(-1)).toEqual({ type: 'commitFileStats', payload: { hash: 'abc', stats: { 'a.ts': { additions: 1, deletions: 2 }, 'b.png': null } } });
+
+    H.git.commitNumstat.mockRejectedValueOnce(new Error('bad object'));
+    await dispatch({ type: 'getCommitFileStats', payload: { hash: 'def' } });
+    expect(postedOfType('commitFileStats').at(-1)).toEqual({ type: 'commitFileStats', payload: { hash: 'def', stats: null } });
   });
 
   it('openInEditorGraph reveals the commit in the editor graph', async () => {
@@ -1524,5 +1548,28 @@ describe('MainPanel in the sidebar (webview view)', () => {
     MainPanel.sidebarView!.revealCommit('abc');
     expect(view.show).toHaveBeenCalledWith(true);
     expect(sidebarPosts(view).at(-1)).toEqual({ type: 'revealCommit', payload: { hash: 'abc' } });
+  });
+
+  it('revealInSidebar selects the commit in an open sidebar graph without taking focus', async () => {
+    const vscode = await import('vscode');
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    MainPanel.revealInSidebar('/repo', 'abc');
+    expect(view.show).toHaveBeenCalledWith(true);
+    expect(sidebarPosts(view).at(-1)).toEqual({ type: 'revealCommit', payload: { hash: 'abc' } });
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
+  });
+
+  it('revealInSidebar shows a graph view not created yet and reveals once it has loaded', async () => {
+    const vscode = await import('vscode');
+    MainPanel.revealInSidebar('/repo', 'abc');
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    await dispatch({ type: 'getBranches' });
+    expect(sidebarPosts(view).filter(m => m.type === 'revealCommit')).toEqual([{ type: 'revealCommit', payload: { hash: 'abc' } }]);
+    // Consumed: a later load does not reveal again.
+    await dispatch({ type: 'getBranches' });
+    expect(sidebarPosts(view).filter(m => m.type === 'revealCommit')).toHaveLength(1);
   });
 });

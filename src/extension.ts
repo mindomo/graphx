@@ -5,7 +5,7 @@ import { setGitBinaryPath, isGitAvailable } from './git/git-binary';
 import { MainPanel } from './panels/MainPanel';
 import { GitService } from './git/git-service';
 import { FileWatcher } from './services/file-watcher';
-import { BranchesViewProvider } from './views/branches-view';
+import { BranchesWebview } from './views/branches-webview';
 import { RemotesViewProvider } from './views/remotes-view';
 import { TagsViewProvider } from './views/tags-view';
 import { StashesViewProvider } from './views/stashes-view';
@@ -18,7 +18,7 @@ import { readTimeoutMs } from './utils/config';
 import { openRemoteInBrowser } from './utils/open-remote';
 import { splitUpstreamRef } from './git/git-parser';
 import { initL10n, t } from './utils/l10n';
-import { registerSidebarFeatures } from './views/sidebar-features';
+import { registerBranchCompare } from './views/branch-compare';
 import { changeNavigator } from './services/change-navigator';
 import { isInsidePath } from './utils/path';
 
@@ -176,20 +176,23 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   // --- Tree View Providers ---
-  const branchesProvider = new BranchesViewProvider(activeGitService);
+  const branchesProvider = new BranchesWebview(context.extensionUri, activeGitService);
   const remotesProvider = new RemotesViewProvider(activeGitService);
   const tagsProvider = new TagsViewProvider(activeGitService);
   const stashesProvider = new StashesViewProvider(activeGitService);
   const worktreesProvider = new WorktreesViewProvider(activeGitService);
 
-  const branchesView = vscode.window.createTreeView('gitGraphPlus.branches', { treeDataProvider: branchesProvider });
+  // The Branches view is a webview (branch tree + Compare Branches' file list).
+  const branchesView = vscode.window.registerWebviewViewProvider('gitGraphPlus.branches', branchesProvider, {
+    webviewOptions: { retainContextWhenHidden: true },
+  });
   const remotesView = vscode.window.createTreeView('gitGraphPlus.remotes', { treeDataProvider: remotesProvider });
   const tagsView = vscode.window.createTreeView('gitGraphPlus.tags', { treeDataProvider: tagsProvider });
   const stashesView = vscode.window.createTreeView('gitGraphPlus.stashes', { treeDataProvider: stashesProvider });
   const worktreesView = vscode.window.createTreeView('gitGraphPlus.worktrees', { treeDataProvider: worktreesProvider });
 
   const initialRepoName = path.basename(activeRepoPath);
-  branchesView.description = initialRepoName;
+  branchesProvider.setDescription(initialRepoName);
   remotesView.description = initialRepoName;
   tagsView.description = initialRepoName;
   stashesView.description = initialRepoName;
@@ -265,14 +268,14 @@ export function activate(context: vscode.ExtensionContext) {
 
       // Update view descriptions
       const repoName = path.basename(activeRepoPath);
-      branchesView.description = repoName;
+      branchesProvider.setDescription(repoName);
       remotesView.description = repoName;
       tagsView.description = repoName;
       stashesView.description = repoName;
       worktreesView.description = repoName;
 
       MainPanel.sidebarView?.switchRepo(activeRepoPath);
-      sidebarFeatures.onRepoChanged(activeRepoPath);
+      branchCompare.onRepoChanged(activeRepoPath);
 
       // Update file watcher (sidebar-only; see the watcher above for why).
       fileWatcher.dispose();
@@ -283,9 +286,11 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }).catch((err) => { console.warn('Git Graph Next: repo discovery failed:', err instanceof Error ? err.message : err); });
 
-  // --- Source Control panel views: graph webview view (with its in-place changed files) + Compare tree ---
-  const sidebarFeatures = registerSidebarFeatures({
+  // --- Source Control panel: the graph webview view (with its in-place changed
+  // files) and Compare Branches inside the Branches view ---
+  const branchCompare = registerBranchCompare({
     context,
+    branches: branchesProvider,
     getRepoPath: () => activeRepoPath,
     getGitService: () => activeGitService,
   });
@@ -308,7 +313,6 @@ export function activate(context: vscode.ExtensionContext) {
   // (re-showing one the user hid) and open this extension's settings.
   const viewCommands: Record<string, string> = {
     'gitGraphPlus.showGraphView': 'gitGraphPlus.graphView',
-    'gitGraphPlus.showCompareView': 'gitGraphPlus.compare',
     'gitGraphPlus.showBranchesView': 'gitGraphPlus.branches',
     'gitGraphPlus.showRemotesView': 'gitGraphPlus.remotes',
     'gitGraphPlus.showTagsView': 'gitGraphPlus.tags',
@@ -358,18 +362,17 @@ export function activate(context: vscode.ExtensionContext) {
     }),
   );
 
-  const sidebarViews: Array<{ view: vscode.TreeView<unknown>; provider: { refresh(): Promise<void> }; stale: boolean }> = [
-    { view: branchesView as vscode.TreeView<unknown>, provider: branchesProvider, stale: false },
+  const sidebarViews: Array<{ view: { readonly visible: boolean; onDidChangeVisibility: vscode.Event<unknown> }; provider: { refresh(): Promise<void> }; stale: boolean }> = [
+    // Refs moved: an open comparison is recomputed too.
+    { view: branchesProvider, provider: { refresh: () => Promise.all([branchesProvider.refresh(), branchCompare.refresh()]).then(() => {}) }, stale: false },
     { view: remotesView as vscode.TreeView<unknown>, provider: remotesProvider, stale: false },
     { view: tagsView as vscode.TreeView<unknown>, provider: tagsProvider, stale: false },
     { view: stashesView as vscode.TreeView<unknown>, provider: stashesProvider, stale: false },
     { view: worktreesView as vscode.TreeView<unknown>, provider: worktreesProvider, stale: false },
-    // Refs moved: an open comparison is recomputed (when visible).
-    { view: sidebarFeatures.compareView, provider: sidebarFeatures.compareRefresher, stale: false },
   ];
   for (const entry of sidebarViews) {
-    context.subscriptions.push(entry.view.onDidChangeVisibility(e => {
-      if (e.visible && entry.stale) {
+    context.subscriptions.push(entry.view.onDidChangeVisibility(() => {
+      if (entry.view.visible && entry.stale) {
         entry.stale = false;
         entry.provider.refresh().catch(() => {});
       }
@@ -400,16 +403,6 @@ export function activate(context: vscode.ExtensionContext) {
         v.stale = true;
         return undefined;
       }));
-
-      // Reveal current branch in sidebar (auto-expands folders)
-      // ONLY if the view is already visible to prevent jumping to the SCM tab
-      const currentItem = branchesProvider.getCurrentItem();
-      if (currentItem && branchesView.visible) {
-        // Small delay to ensure the tree view has processed the data change
-        setTimeout(() => {
-          branchesView.reveal(currentItem, { select: false, focus: false, expand: true }).then(undefined, () => {});
-        }, 100);
-      }
     } finally {
       sidebarRefreshing = false;
       if (sidebarRefreshQueued) {
@@ -450,7 +443,7 @@ export function activate(context: vscode.ExtensionContext) {
     worktreesProvider.setGitService(activeGitService);
 
     const repoName = path.basename(newPath);
-    branchesView.description = repoName;
+    branchesProvider.setDescription(repoName);
     remotesView.description = repoName;
     tagsView.description = repoName;
     stashesView.description = repoName;
@@ -467,7 +460,7 @@ export function activate(context: vscode.ExtensionContext) {
     // but the path.resolve guard above prevents an infinite loop.
     MainPanel.currentPanel?.switchRepo(newPath);
     MainPanel.sidebarView?.switchRepo(newPath);
-    sidebarFeatures.onRepoChanged(newPath);
+    branchCompare.onRepoChanged(newPath);
 
     refreshAll();
   }
@@ -705,7 +698,8 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.showInformationMessage(`Pruned worktrees`);
       }).catch((err: Error) => vscode.window.showErrorMessage(err.message));
     }),
-    // Sidebar branch/remote branch/tag click: show its commit in the graph.
+    // Sidebar branch/remote branch/tag click: show its commit in the Source
+    // Control panel's graph (not the editor one).
     // Tree data carries abbreviated hashes; resolve the full one so a commit
     // already in the loaded log is selected in place rather than pinned.
     vscode.commands.registerCommand('gitGraphPlus.showRefInGraph', async (arg?: { hash?: string }) => {
@@ -713,7 +707,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!short) return;
       const repoPath = activeRepoPath;
       const found = await activeGitService.searchByHash(short).catch(() => null);
-      MainPanel.revealInGraph(context.extensionUri, repoPath, found?.hash ?? short);
+      MainPanel.revealInSidebar(repoPath, found?.hash ?? short);
     }),
     // Sidebar stash click: open the stash in the graph with its changes shown.
     // Apply/Pop/Drop stay on the item's right-click menu.

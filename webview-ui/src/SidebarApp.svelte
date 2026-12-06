@@ -156,7 +156,7 @@
           }
           break;
         case 'revealCommit':
-          // From the Compare view's commit list: the commit's files, in place.
+          // Asked to show a commit's changes: its files, in place.
           if (msg.payload.detailsTab === 'changes') showFiles(msg.payload.hash);
           else filesView = null;
           if (commitStore.commits.length === 0) pendingRevealHash = msg.payload.hash;

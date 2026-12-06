@@ -177,7 +177,7 @@ describe('SidebarApp', () => {
     expect(container.querySelector('.files-panel')).toBeNull();
   });
 
-  it('revealCommit with the changes tab (Compare view) opens the file list in place', async () => {
+  it('revealCommit with the changes tab opens the file list in place', async () => {
     const { container } = render(SidebarApp);
     const c = makeCommit('9'.repeat(40), 'from compare');
     postMsg('logData', logData([c]));

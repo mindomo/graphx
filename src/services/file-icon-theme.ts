@@ -1,10 +1,11 @@
 import * as path from 'path';
-import { buildFileIconTheme, buildLanguageMaps, isSvgIconTheme, type FileIconTheme } from '../utils/icon-theme';
+import { buildFileIconTheme, buildLanguageMaps, isSupportedIconTheme, type FileIconTheme } from '../utils/icon-theme';
 
 // Locate the file icon theme for the commit details file list (issue #60): the
-// user's active theme when it is image-based, otherwise the bundled Material
-// Icon Theme. Inputs are injected (MainPanel passes vscode values) so this has
-// no vscode import and is unit-testable.
+// user's active theme when the webview can draw it (images, or a font theme
+// such as Seti), otherwise the bundled Material Icon Theme. Inputs are injected
+// (MainPanel passes vscode values) so this has no vscode import and is
+// unit-testable.
 
 export interface IconThemeExtension {
   extensionPath: string;
@@ -37,7 +38,7 @@ export interface LoadedFileIconTheme {
 async function readTheme(deps: FileIconThemeDeps, manifest: string): Promise<unknown | null> {
   try {
     const doc: unknown = JSON.parse(await deps.readFile(manifest));
-    return isSvgIconTheme(doc) ? doc : null;
+    return isSupportedIconTheme(doc) ? doc : null;
   } catch {
     return null;
   }

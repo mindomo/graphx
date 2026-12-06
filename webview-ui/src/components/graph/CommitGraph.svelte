@@ -39,6 +39,7 @@
   import { computeNavigationTarget, computeScrollTop, computeJumpTarget, isRowOffscreen, type ScrollAlign } from '../../lib/graph-navigation';
   import { isNearBottom } from '../../lib/utils/auto-load';
   import LinkifiedText from '../common/LinkifiedText.svelte';
+  import CommitHoverPanel from '../sidebar/CommitHoverPanel.svelte';
   import { dispatchInteractiveRebase } from '../../lib/interactive-rebase';
 
 
@@ -401,7 +402,8 @@
   let displayLeftMargin = $derived(commitStore.commitLeftMargin);
 
 
-  const ROW_HEIGHT = 30;
+  // The sidebar uses VS Code's own tree row height (22px) for a denser list.
+  const ROW_HEIGHT = $derived(compact ? 22 : 30);
   // Reflog-only commits (#64): gray rails and the uncommitted node's dashed
   // gray ring, so they read as history no ref holds any more.
   const UNREACHABLE_COLOR = '#888888';
@@ -417,6 +419,8 @@
   let scrollTop = $state(0);
   // Hovered row hash, so the row and its pinned meta overlay highlight as one row.
   let hoveredHash = $state<string | null>(null);
+  // The rows surface (hover tracking), so the hover panel can tell a return to it.
+  let scrollContentEl: HTMLDivElement | undefined = $state();
   let viewportHeight = $state(600);
   // Trail of commits visited during the current run of Ctrl/Cmd jumps, so reversing
   // a jump returns to where we came from. Cleared by any non-jump navigation.
@@ -814,6 +818,7 @@
   // screen can repaint.
   let scrollRaf: number | null = null;
   function handleScroll() {
+    if (hoverCard || hoverCardTimer) hideHoverCard();
     maybeAutoLoadMore();
     if (scrollRaf !== null) return;
     scrollRaf = requestAnimationFrame(() => {
@@ -919,7 +924,59 @@
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const idx = Math.floor((e.clientY - rect.top) / ROW_HEIGHT);
     hoveredHash = idx >= 0 && idx < displayCommits.length ? displayCommits[idx].hash : null;
+    if (compact) trackHoverCard(rect.top + idx * ROW_HEIGHT);
   }
+
+  // Compact (sidebar) layout: resting on a commit for a second shows its
+  // details in a hover panel under the row, since there is no details panel.
+  const HOVER_CARD_DELAY_MS = 1000;
+  let hoverCard = $state<{ commit: Commit; row: { top: number; bottom: number } } | null>(null);
+  let hoverCardTimer: ReturnType<typeof setTimeout> | null = null;
+  let hoverCardHash: string | null = null;
+  let hoverRowTop = 0;
+
+  function trackHoverCard(rowTop: number) {
+    hoverRowTop = rowTop;
+    if (hoveredHash === hoverCardHash) return; // still on the same row
+    hideHoverCard();
+    hoverCardHash = hoveredHash;
+    const hash = hoveredHash;
+    if (!hash || hash === 'UNCOMMITTED') return;
+    hoverCardTimer = setTimeout(() => {
+      hoverCardTimer = null;
+      const commit = commitStore.getCommit(hash);
+      if (commit && hoveredHash === hash) {
+        hoverCard = { commit, row: { top: hoverRowTop, bottom: hoverRowTop + ROW_HEIGHT } };
+      }
+    }, HOVER_CARD_DELAY_MS);
+  }
+
+  function hideHoverCard() {
+    if (hoverCardTimer) { clearTimeout(hoverCardTimer); hoverCardTimer = null; }
+    hoverCard = null;
+    hoverCardHash = null;
+  }
+
+  const inHoverPanel = (target: EventTarget | null) =>
+    target instanceof Element && !!target.closest('.commit-hover-panel');
+
+  // The pointer can move from the row into the panel (to scroll or select its
+  // text) and back without closing it; leaving both closes it.
+  function handleRowsLeave(e: PointerEvent) {
+    if (compact && hoverCard && inHoverPanel(e.relatedTarget)) return;
+    hoveredHash = null;
+    hideHoverCard();
+  }
+
+  function handleHoverPanelLeave(e: MouseEvent) {
+    const to = e.relatedTarget;
+    // Back over the graph: its pointer tracking keeps or replaces the panel.
+    if (to instanceof Node && scrollContentEl?.contains(to)) return;
+    hoveredHash = null;
+    hideHoverCard();
+  }
+
+  $effect(() => () => { if (hoverCardTimer) clearTimeout(hoverCardTimer); });
 
   function handleRowDblClick(commit: typeof displayCommits[0]) {
     if (commit.hash === 'UNCOMMITTED') return;
@@ -1357,7 +1414,7 @@
         const mergeRef  = localRef?.name ?? (remoteRef ? `${remoteRef.remote}/${remoteRef.name}` : undefined) ?? tagRef?.name ?? commit.hash;
         if (mergeRef !== currentBranch) {
           branchOps.push({ label: t('graph.mergeInto', { branch: currentBranch }), action: () => { modalStore.openMerge(mergeRef, branchStore.currentBranch?.name ?? 'current branch'); } });
-          // Opens the native Compare view (base = current branch).
+          // Compares in the Branches view (base = current branch).
           branchOps.push({ label: t('graph.compareWithCurrent', { branch: currentBranch }), action: () => vscode.postMessage({ type: 'compareRefs', payload: { compare: mergeRef } }) });
         }
       }
@@ -1690,7 +1747,7 @@
   }
 }} />
 
-<div class="commit-graph" class:h-scroll={horizontalScroll} bind:this={container} onscroll={handleScroll} style="--date-col-width: {dateColWidth}px;">
+<div class="commit-graph" class:compact class:h-scroll={horizontalScroll} bind:this={container} onscroll={handleScroll} style="--date-col-width: {dateColWidth}px;">
   {#if commitStore.loading && !isSearchActive}
     <div class="loading"><span class="spinner"></span> {t('graph.loading')}</div>
   {:else if commitStore.notGitRepo}
@@ -1755,7 +1812,9 @@
       style="height: {totalHeight}px; position: relative;{contentWidth ? ` width: ${contentWidth}px;` : ''}"
       role="presentation"
       onpointermove={handleRowHover}
-      onpointerleave={() => { hoveredHash = null; }}
+      bind:this={scrollContentEl}
+      onpointerleave={handleRowsLeave}
+      onpointerdown={() => { if (compact) hideHoverCard(); }}
     >
       <!-- SVG for graph - SourceGit-style Path + Link + Dot rendering -->
       <svg
@@ -2146,6 +2205,10 @@
   </div>
 {/if}
 
+{#if hoverCard && !contextMenu}
+  <CommitHoverPanel commit={hoverCard.commit} row={hoverCard.row} onLeave={handleHoverPanelLeave} />
+{/if}
+
 {#if contextMenu}
   <ContextMenu
     x={contextMenu.x}
@@ -2356,6 +2419,27 @@
     overflow-y: auto;
     overflow-x: auto;
     position: relative;
+  }
+
+  /* Sidebar: 22px rows with a smaller font, avatar and ref badges to match. */
+  .commit-graph.compact {
+    font-size: 12px;
+  }
+
+  .commit-graph.compact .avatar-sm {
+    width: 16px;
+    height: 16px;
+  }
+
+  .commit-graph.compact .ref-badge,
+  .commit-graph.compact .badge-cloud-only {
+    line-height: 15px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .commit-graph.compact .badge-cloud-only {
+    height: 17px; /* line-height + border, level with its name badge */
   }
 
   .loading, .empty {

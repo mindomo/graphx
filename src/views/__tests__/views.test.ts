@@ -37,7 +37,6 @@ vi.mock('vscode', () => {
 });
 
 import * as vscode from 'vscode';
-import { BranchesViewProvider } from '../branches-view';
 import { RemotesViewProvider } from '../remotes-view';
 import { TagsViewProvider } from '../tags-view';
 import { StashesViewProvider } from '../stashes-view';
@@ -62,63 +61,6 @@ function mockSvc(over: Partial<Record<keyof GitService, unknown>> & { rootPath?:
 }
 
 const themeId = (i: { iconPath?: unknown }) => (i.iconPath as { id: string }).id;
-
-describe('BranchesViewProvider', () => {
-  it('groups slashed branches into folders and sorts primary branches first', async () => {
-    const svc = mockSvc({ branches: [
-      branch('feature/login'),
-      branch('zeta'),
-      branch('main'),
-    ] });
-    const p = new BranchesViewProvider(svc);
-    const roots = await p.getChildren();
-    // Order: primary 'main', then 'zeta', then the 'feature' folder.
-    expect(roots.map(r => r.label)).toEqual(['main', 'zeta', 'feature']);
-    // The folder expands to its leaf.
-    const folder = roots.find(r => r.label === 'feature')!;
-    const children = await p.getChildren(folder);
-    expect(children.map(c => c.label)).toEqual(['login']);
-    expect(folder.contextValue).toBe('branch-folder');
-    expect(themeId(folder)).toBe('folder');
-  });
-
-  it('marks the current branch and renders ahead/behind badges', async () => {
-    const svc = mockSvc({ branches: [branch('main', { current: true, ahead: 2, behind: 1, upstream: 'origin/main' })] });
-    const p = new BranchesViewProvider(svc);
-    // refresh() goes through doFetch, which also pushes the setContext key.
-    p.refresh();
-    await (p as unknown as { pending: Promise<void> }).pending;
-    const [item] = await p.getChildren();
-    expect(item.contextValue).toBe('branch-current');
-    expect(themeId(item)).toBe('check');
-    // l10n is mocked to return the key.
-    expect(item.description).toBe('branchCurrent ↑2 ↓1');
-    // A click shows the branch in the graph instead of popping a QuickPick.
-    expect(item.command?.command).toBe('gitGraphPlus.showRefInGraph');
-    expect(item.command?.arguments).toEqual([{ hash: 'h'.repeat(40) }]);
-    expect(p.getCurrentItem()?.label).toBe('main');
-    // setContext is pushed so the sidebar shows Push vs Publish correctly.
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'gitGraphPlus.currentBranchHasUpstream', true);
-  });
-
-  it('excludes remote branches and returns [] on error', async () => {
-    const svc = mockSvc({ branches: [branch('local'), branch('origin/x', { remote: 'origin' })] });
-    expect((await new BranchesViewProvider(svc).getChildren()).map(i => i.label)).toEqual(['local']);
-
-    const failing = mockSvc();
-    (failing.branches as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('boom'));
-    expect(await new BranchesViewProvider(failing).getChildren()).toEqual([]);
-  });
-
-  it('refresh fires onDidChangeTreeData once the fetch settles', async () => {
-    const p = new BranchesViewProvider(mockSvc({ branches: [branch('main')] }));
-    const spy = vi.fn();
-    p.onDidChangeTreeData(spy);
-    p.refresh();
-    await (p as unknown as { pending: Promise<void> }).pending;
-    expect(spy).toHaveBeenCalled();
-  });
-});
 
 describe('RemotesViewProvider', () => {
   it('lists remotes, then their branches sorted with main/master first', async () => {
@@ -208,12 +150,11 @@ describe('WorktreesViewProvider', () => {
   });
 });
 
-// The five tree providers share an identical lifecycle (refresh → fetchId-
+// The tree providers share an identical lifecycle (refresh → fetchId-
 // guarded doFetch → fire event; prefetch reuse; setGitService reset; dispose;
 // getChildren error fallback). One parametrised suite exercises all of them.
 const DATA_METHODS = ['branches', 'remotes', 'tags', 'stashList', 'worktreeList'] as const;
 const lifecycleCases = [
-  { name: 'branches', make: (s: GitService) => new BranchesViewProvider(s), data: { branches: [branch('main')] } },
   { name: 'remotes', make: (s: GitService) => new RemotesViewProvider(s), data: { remotes: [{ name: 'origin', fetchUrl: 'f', pushUrl: 'p' }] } },
   { name: 'tags', make: (s: GitService) => new TagsViewProvider(s), data: { tags: [{ name: 'v1', hash: 'a'.repeat(40), isAnnotated: false }] } },
   { name: 'stashes', make: (s: GitService) => new StashesViewProvider(s), data: { stashList: [{ index: 0, message: 'm', date: 'd' }] } },

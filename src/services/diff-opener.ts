@@ -6,7 +6,7 @@ import { resolveRepoRelativePath } from '../utils/path-validation';
 
 /**
  * Opening repository files in VS Code's own diff editor. Shared by the graph
- * panel, the sidebar graph's file list and the native Compare tree so every entry point
+ * panel, the sidebar graph's file list and the Branches view's comparison so every entry point
  * builds the same `git:` URIs (and so markdown-diff tooling recognises them).
  */
 

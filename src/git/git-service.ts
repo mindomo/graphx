@@ -29,10 +29,10 @@ const DIFF_CONTENT_CONCURRENCY = 8;
 /** How long {@link GitService.lfsLocks} stays quiet after the lock server
  *  failed (e.g. a host without the LFS locking API) before asking again. */
 export const LFS_LOCKS_RETRY_MS = 30 * 60 * 1000;
-import { parseLog, parseStatusPorcelainZ, parseBranches, parseTags, parseRemotes, parseStashList, parseDiff, parseWorktreeList, parseLfsFiles, parseLfsLocks, mapSignatureStatus, parseBisectCulprit } from './git-parser';
+import { parseLog, parseStatusPorcelainZ, parseBranches, parseTags, parseRemotes, parseStashList, parseDiff, parseWorktreeList, parseLfsFiles, parseLfsLocks, mapSignatureStatus, parseBisectCulprit, parseShortStat, parseNumstatZ } from './git-parser';
 import { buildReversePatch } from './patch-builder';
 import { markUnreachable } from './reachability';
-import type { Commit, BranchInfo, TagInfo, RemoteInfo, StashEntry, LogOptions, DiffData, WorktreeInfo, CommitSignature, HeadInfo, SignatureStatus, UserDetails, UserIdentity, UserConfigScope, CompareMode, CompareResult } from './types';
+import type { Commit, BranchInfo, TagInfo, RemoteInfo, StashEntry, LogOptions, DiffData, WorktreeInfo, CommitSignature, HeadInfo, SignatureStatus, UserDetails, UserIdentity, UserConfigScope, CompareMode, CompareResult, ShortStat, LineStat } from './types';
 
 type GitFlowConfig = {
   productionBranch: string;
@@ -368,6 +368,29 @@ export class GitService {
   async getEmptyTreeRef(): Promise<string> {
     const format = (await this.exec(['rev-parse', '--show-object-format'], { silent: true })).trim();
     return GitService.EMPTY_TREE[format] ?? GitService.EMPTY_TREE.sha1;
+  }
+
+  /** Files changed and lines added/removed by a commit, against its first
+   *  parent (the empty tree for a root commit), as `git diff --shortstat`. */
+  async commitShortStat(commitHash: string): Promise<ShortStat> {
+    this.assertSafeRef(commitHash, 'commitShortStat');
+    const base = await this.resolveDiffBaseRef(commitHash);
+    return parseShortStat(await this.exec(['diff', '--shortstat', base, commitHash], { silent: true }));
+  }
+
+  /** Lines added/removed per file between two revisions, keyed by path (null
+   *  = binary); same pairing and rename detection as {@link diffFiles}. */
+  async diffNumstat(ref1: string, ref2: string): Promise<Record<string, LineStat | null>> {
+    this.assertSafeRef(ref1, 'diffNumstat');
+    this.assertSafeRef(ref2, 'diffNumstat');
+    return parseNumstatZ(await this.exec(['diff', '--numstat', '-z', ref1, ref2], { silent: true }));
+  }
+
+  /** Lines added/removed per file by a commit, against its first parent like
+   *  {@link showCommitFiles} (a stash's untracked files are not counted). */
+  async commitNumstat(commitHash: string): Promise<Record<string, LineStat | null>> {
+    this.assertSafeRef(commitHash, 'commitNumstat');
+    return this.diffNumstat(await this.resolveDiffBaseRef(commitHash), commitHash);
   }
 
   /**
@@ -1633,6 +1656,13 @@ export class GitService {
     return this.parseNameStatus(raw);
   }
 
+  /** The commit each ref points at (full hashes, in order); throws if one does not resolve. */
+  async resolveCommits(refs: string[]): Promise<string[]> {
+    for (const ref of refs) this.assertSafeRef(ref, 'rev-parse');
+    const out = await this.exec(['rev-parse', ...refs.map(r => `${r}^{commit}`)], { silent: true });
+    return out.split('\n').map(l => l.trim()).filter(Boolean);
+  }
+
   /** The best common ancestor of two refs, or null when they share no history. */
   async mergeBase(ref1: string, ref2: string): Promise<string | null> {
     this.assertSafeRef(ref1, 'merge-base');
@@ -1676,7 +1706,7 @@ export class GitService {
   }
 
   /**
-   * Everything the Compare view shows for two refs. `mode` picks the file diff:
+   * A comparison of two refs: changed files and ahead/behind commits. `mode` picks the file diff:
    * 'three-dot' is what `compare` added since it split from `base`
    * (`git diff base...compare`, i.e. merge-base → compare); 'two-dot' diffs the
    * two tips directly (`git diff base compare`). The ahead/behind commit lists

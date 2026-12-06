@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export interface ChangedFile { path: string; status: string; oldPath?: string }
+  export type { ChangedFile } from './FileTreeList.svelte';
 </script>
 
 <script lang="ts">
@@ -10,21 +10,19 @@
    * diff editor; deliberately no in-webview diff, so the sidebar bundle stays
    * free of Shiki.
    */
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { commitStore } from '../../lib/stores/commits.svelte';
-  import { uiStore } from '../../lib/stores/ui.svelte';
   import { uiPrefs } from '../../lib/stores/uiPrefs.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { buildFileTree, statusColor, type FileTreeNode } from '../../lib/utils/fileTree';
-  import { toFlatFileList } from '../../lib/utils/fileList';
   import { tooltip } from '../../lib/actions/tooltip';
   import { dateFormatStore } from '../../lib/stores/date-format.svelte';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import { commitStatsStore } from '../../lib/stores/commit-stats.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import type { Commit } from '../../lib/types';
-  import FileIcon from '../common/FileIcon.svelte';
   import LinkifiedText from '../common/LinkifiedText.svelte';
+  import FileTreeList, { type ChangedFile } from './FileTreeList.svelte';
 
   let { hash, files, error = null, activeDiff = null, onBack }: {
     hash: string;
@@ -38,7 +36,7 @@
 
   const vscode = getVsCodeApi();
 
-  // A commit outside the loaded graph (e.g. from the Compare view) is fetched.
+  // A commit outside the loaded graph is fetched.
   let fetched = $state<Commit | null>(null);
   const commit = $derived(commitStore.getCommit(hash) ?? (fetched?.hash === hash ? fetched : undefined));
   $effect(() => {
@@ -70,14 +68,10 @@
 
   const isList = $derived(uiPrefs.fileViewMode === 'list');
 
-  // Folders start expanded, like the native trees; only collapsed ones are tracked.
-  let collapsed = $state<Set<string>>(new Set());
-  $effect(() => { void hash; collapsed = new Set(); selectedPath = null; });
-
   // The file whose diff is open: set on click, and followed from the active
   // diff editor (Next/Previous Change, switching tabs).
   let selectedPath = $state<string | null>(null);
-  let bodyEl = $state<HTMLElement | null>(null);
+  $effect(() => { void hash; untrack(() => { selectedPath = null; }); });
   const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
   $effect(() => {
@@ -87,67 +81,18 @@
     // A deleted file's right side is the empty tree.
     if (diff.ref !== EMPTY_TREE && !(diff.ref.length >= 7 && hash.startsWith(diff.ref))) return;
     const match = list.find(f => f.path.toLowerCase() === diff.path);
-    if (match) untrack(() => select(match.path));
+    if (match) untrack(() => { selectedPath = match.path; });
   });
 
-  function select(path: string) {
-    selectedPath = path;
-    // Reveal it: open its folders, then scroll it into view.
-    const hiding = [...collapsed].filter(dir => path.startsWith(`${dir}/`));
-    if (hiding.length) collapsed = new Set([...collapsed].filter(dir => !hiding.includes(dir)));
-    void tick().then(() => {
-      bodyEl?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: 'nearest' });
-    });
+  // Lines added/removed per file, asked for once the list is in.
+  const lineStats = $derived(files?.length ? commitStatsStore.files(hash) : undefined);
+
+  function openDiff(file: ChangedFile) {
+    vscode.postMessage({ type: 'openDiff', payload: { file: file.path, commitHash: hash, ...(file.oldPath ? { oldPath: file.oldPath } : {}) } });
   }
 
-  interface Row { key: string; depth: number; node: FileTreeNode; dir?: string }
-
-  const rows = $derived.by((): Row[] => {
-    const list = files ?? [];
-    if (isList) {
-      return toFlatFileList(list, uiPrefs.fileSortKey).map(f => ({
-        key: f.path,
-        depth: 0,
-        dir: f.dir,
-        node: { name: f.name, path: f.path, children: [], isFile: true, status: f.status, oldPath: list.find(x => x.path === f.path)?.oldPath },
-      }));
-    }
-    const out: Row[] = [];
-    const walk = (nodes: FileTreeNode[], depth: number) => {
-      for (const node of nodes) {
-        out.push({ key: `${node.isFile ? 'f' : 'd'}:${node.path}`, depth, node });
-        if (!node.isFile && !collapsed.has(node.path)) walk(node.children, depth + 1);
-      }
-    };
-    walk(buildFileTree(list), 0);
-    return out;
-  });
-
-  function toggleDir(path: string) {
-    const next = new Set(collapsed);
-    if (next.has(path)) next.delete(path); else next.add(path);
-    collapsed = next;
-  }
-
-  function openDiff(node: FileTreeNode) {
-    select(node.path);
-    vscode.postMessage({ type: 'openDiff', payload: { file: node.path, commitHash: hash, ...(node.oldPath ? { oldPath: node.oldPath } : {}) } });
-  }
-
-  function openFile(node: FileTreeNode) {
-    vscode.postMessage({ type: 'openFile', payload: { file: node.path, ref: hash } });
-  }
-
-  function statusLabel(s?: string): string {
-    switch (s) {
-      case 'A': return 'Added';
-      case 'M': return 'Modified';
-      case 'D': return 'Deleted';
-      case 'R': return 'Renamed';
-      case 'C': return 'Copied';
-      case 'N': return t('details.nestedRepoLabel');
-      default: return '';
-    }
+  function openFile(file: ChangedFile) {
+    vscode.postMessage({ type: 'openFile', payload: { file: file.path, ref: hash } });
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -214,7 +159,7 @@
     </div>
   {/if}
 
-  <div class="files-body" role="tree" aria-label={t('details.files')} bind:this={bodyEl}>
+  <div class="files-body">
     {#if error}
       <div class="files-message error">{error}</div>
     {:else if files === null}
@@ -222,33 +167,16 @@
     {:else if files.length === 0}
       <div class="files-message">{t('sidebar.noFiles')}</div>
     {:else}
-      {#each rows as row (row.key)}
-        {@const node = row.node}
-        {#if node.isFile}
-          <div class="file-row" class:selected={selectedPath === node.path} data-path={node.path} role="treeitem" aria-selected={selectedPath === node.path} style="padding-left: {8 + row.depth * uiStore.treeIndent + (isList ? 0 : 16)}px;">
-            <button class="row-main" onclick={() => openDiff(node)} use:tooltip={node.oldPath ? `${node.oldPath} → ${node.path}` : node.path}>
-              <FileIcon path={node.path} />
-              <span class="file-name" class:deleted={node.status === 'D'}>{node.name}</span>
-              {#if row.dir}<span class="file-dir">{row.dir}</span>{/if}
-            </button>
-            {#if node.status !== 'D'}
-              <button class="icon-btn row-action" onclick={() => openFile(node)} use:tooltip={t('sidebar.openFile')} aria-label={t('sidebar.openFile')}>
-                <i class="codicon codicon-go-to-file"></i>
-              </button>
-            {/if}
-            <span class="file-status" style="color: {statusColor(node.status)}" use:tooltip={statusLabel(node.status)}>{node.status}</span>
-          </div>
-        {:else}
-          {@const open = !collapsed.has(node.path)}
-          <div class="file-row" role="treeitem" aria-selected="false" aria-expanded={open} style="padding-left: {8 + row.depth * uiStore.treeIndent}px;">
-            <button class="row-main" onclick={() => toggleDir(node.path)}>
-              <i class="codicon chevron" class:codicon-chevron-down={open} class:codicon-chevron-right={!open}></i>
-              <FileIcon path={node.path} folder expanded={open} />
-              <span class="file-name">{node.name}</span>
-            </button>
-          </div>
-        {/if}
-      {/each}
+      <FileTreeList
+        {files}
+        mode={isList ? 'list' : 'tree'}
+        sortKey={uiPrefs.fileSortKey}
+        {lineStats}
+        bind:selectedPath
+        resetKey={hash}
+        onOpen={openDiff}
+        onOpenFile={openFile}
+      />
     {/if}
   </div>
 </div>
@@ -377,7 +305,7 @@
     background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1));
   }
 
-  .icon-btn:focus-visible, .row-main:focus-visible {
+  .icon-btn:focus-visible {
     outline: 1px solid var(--vscode-focusBorder, #007fd4);
     outline-offset: -1px;
   }
@@ -385,7 +313,6 @@
   .files-body {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
     padding: 2px 0;
   }
 
@@ -396,75 +323,4 @@
   }
 
   .files-message.error { color: var(--vscode-errorForeground, #f48771); white-space: pre-wrap; }
-
-  .file-row {
-    display: flex;
-    align-items: center;
-    height: 22px;
-    padding-right: 8px;
-    font-size: 13px;
-  }
-
-  .file-row.selected {
-    background: var(--vscode-list-inactiveSelectionBackground, rgba(255, 255, 255, 0.1));
-    color: var(--vscode-list-inactiveSelectionForeground, inherit);
-  }
-
-  .files-panel:focus-within .file-row.selected {
-    background: var(--vscode-list-activeSelectionBackground, #04395e);
-    color: var(--vscode-list-activeSelectionForeground, inherit);
-  }
-
-  .file-row:hover {
-    background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.05));
-  }
-
-  .row-main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: 100%;
-    background: none;
-    border: none;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-    padding: 0;
-  }
-
-  .chevron { flex-shrink: 0; margin-left: -2px; }
-
-  .file-name {
-    flex-shrink: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .file-name.deleted { text-decoration: line-through; opacity: 0.8; }
-
-  .file-dir {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    color: var(--text-secondary, var(--vscode-descriptionForeground));
-  }
-
-  .row-action { visibility: hidden; }
-  .file-row:hover .row-action, .row-action:focus-visible { visibility: visible; }
-
-  .file-status {
-    flex-shrink: 0;
-    width: 14px;
-    text-align: center;
-    font-size: 12px;
-    font-weight: 600;
-  }
 </style>

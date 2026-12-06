@@ -1,4 +1,4 @@
-import type { CommitGraphData, BranchData, DiffData, Commit, WorktreeInfo, CommitSignature, SignatureStatus, UserDetails, UserConfigScope } from '../git/types';
+import type { CommitGraphData, BranchData, DiffData, Commit, WorktreeInfo, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, ChangedFile } from '../git/types';
 
 export interface LinkRule {
   pattern: string;
@@ -36,7 +36,7 @@ export type WebviewMessage =
   | { type: 'predictCherryPickConflicts'; payload: { commits: string[]; requestId?: string } }
   | { type: 'checkout'; payload: { ref: string; pullAfter?: boolean; force?: boolean; merge?: boolean; stash?: boolean; stashUntracked?: boolean; clean?: boolean } }
   | { type: 'getCommitDiff'; payload: { hash: string } }
-  // Open the Compare view for two refs; base omitted = the current branch.
+  // Compare two refs in the Branches view; base omitted = the current branch.
   | { type: 'compareRefs'; payload: { base?: string; compare: string } }
   // From the sidebar graph: show this commit in the editor graph (full details).
   | { type: 'openInEditorGraph'; payload: { hash: string } }
@@ -99,6 +99,8 @@ export type WebviewMessage =
   | { type: 'getActivityLog' }
   | { type: 'getReflog'; payload?: { ref?: string; limit?: number } }
   | { type: 'revealCommitInGraph'; payload: { hash: string } }
+  | { type: 'getCommitStats'; payload: { hash: string } }
+  | { type: 'getCommitFileStats'; payload: { hash: string } }
   | { type: 'bisectStart'; payload: { bad?: string; good?: string } }
   | { type: 'bisectGood'; payload: { ref?: string } }
   | { type: 'bisectBad'; payload: { ref?: string } }
@@ -188,6 +190,9 @@ export type ExtensionMessage =
   | { type: 'setHomeDir'; payload: { homeDir: string } }
   // The active diff editor's right side: repo-relative path (lowercased) and its revision (null = working tree).
   | { type: 'activeDiff'; payload: { path: string; ref: string | null } }
+  | { type: 'commitStats'; payload: { hash: string; stats: ShortStat | null } }
+  // Lines added/removed per file path (null = binary); stats null = could not be read.
+  | { type: 'commitFileStats'; payload: { hash: string; stats: Record<string, LineStat | null> | null } }
   /** A picture in the avatar folder changed: re-request the avatars shown. */
   | { type: 'avatarsChanged' }
   | { type: 'setInteractiveRebaseMode'; payload: { mode: 'ui' | 'classic' } }
@@ -237,3 +242,48 @@ export type ExtensionMessage =
     | { modal: 'addWorktree'; defaultPath: string; startPoint?: string }
     | { modal: 'manageRemotes' }
   };
+
+// --- The Branches view (src/views/branches-webview.ts ↔ webview-ui/src/BranchesApp.svelte) ---
+
+/** A comparison as the Branches view shows it; files null while loading. */
+export interface CompareViewState {
+  /** New per comparison run, so late line counts / followed diffs of an older one are ignored. */
+  id: number;
+  title: string;
+  files: ChangedFile[] | null;
+  error: string | null;
+  viewMode: 'tree' | 'list';
+}
+
+/** Branches view → extension. */
+export type BranchesViewMessage =
+  | { type: 'ready' }
+  /** The branch the user selected (null: a group or folder), for the toolbar's Compare. */
+  | { type: 'selectBranch'; payload: { name: string } | null }
+  | { type: 'showRefInGraph'; payload: { hash: string } }
+  | { type: 'openRemoteInBrowser'; payload: { name: string } }
+  | { type: 'openCompareDiff'; payload: { path: string; oldPath?: string } }
+  | { type: 'openCompareFile'; payload: { path: string } }
+  /** A right-click menu item: runs `gitGraphPlus.<command>` with `{ branch }` or `{ remote }`. */
+  | { type: 'runCommand'; payload: { command: BranchViewCommand; branch?: { name: string; remote?: string }; remote?: { name: string } } }
+  | { type: 'copyToClipboard'; payload: { text: string } }
+  /** The comparison's ← row: back to the branches. */
+  | { type: 'compareBack' }
+  | { type: 'setCompareViewMode'; payload: { mode: 'tree' | 'list' } };
+
+/** Commands the Branches view's right-click menus run (without the `gitGraphPlus.` prefix). */
+export type BranchViewCommand =
+  | 'checkoutBranch' | 'mergeBranch' | 'renameBranch' | 'deleteBranch'
+  | 'checkoutRemoteBranch' | 'deleteRemoteBranch'
+  | 'compareRefs' | 'compareWithCurrent' | 'createBranch'
+  | 'openRemoteInBrowser' | 'manageRemotes' | 'removeRemote';
+
+/** Extension → Branches view. */
+export type BranchesHostMessage =
+  | { type: 'branches'; payload: { branches: BranchInfo[]; remotes: RemoteInfo[]; error?: string } }
+  | { type: 'compare'; payload: CompareViewState | null }
+  | { type: 'compareLineStats'; payload: { id: number; stats: Record<string, LineStat | null> } }
+  /** The compared file whose diff is in front (exact path from the list). */
+  | { type: 'compareActiveDiff'; payload: { id: number; path: string } }
+  | { type: 'setTreeSettings'; payload: { indent: number; renderIndentGuides: 'none' | 'onHover' | 'always' } }
+  | { type: 'setFileIconTheme'; payload: { theme: import('./icon-theme').FileIconTheme | null; kind: 'light' | 'dark' | 'highContrast' | 'highContrastLight' } };

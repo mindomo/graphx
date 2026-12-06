@@ -1421,9 +1421,87 @@ describe('CommitGraph compact layout (sidebar)', () => {
     expect(container.querySelector('.col-date')).toBeNull();
     const rows = container.querySelectorAll('.commit-row');
     expect(rows).toHaveLength(2);
+    expect(rows[0].getAttribute('style')).toContain('height: 22px'); // denser than the editor graph's 30px
     expect(rows[0].querySelector('.col-avatar img.avatar-sm')).not.toBeNull();
     expect(rows[0].querySelector('.col-age')?.textContent).toMatch(/^(now|\d+(m|h|d|w|mo|y))$/);
     expect(container.textContent).toContain('second');
+  });
+
+  it('shows a commit’s details card after resting on it for a second', async () => {
+    setupTwo();
+    vi.useFakeTimers();
+    try {
+      const { container } = render(CommitGraph, { compact: true });
+      await tick();
+      const content = container.querySelector<HTMLElement>('.scroll-content')!;
+      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
+      vi.advanceTimersByTime(900);
+      await tick();
+      expect(document.querySelector('.commit-hover-panel')).toBeNull();
+      await fireEvent.pointerMove(content, { clientX: 30, clientY: 6 }); // same row: the wait carries on
+      vi.advanceTimersByTime(150);
+      await tick();
+      expect(document.querySelector('.commit-hover-panel')!.textContent).toContain('second');
+
+      await fireEvent.pointerLeave(content);
+      expect(document.querySelector('.commit-hover-panel')).toBeNull();
+
+      // Moving to another row restarts the wait; a click cancels it.
+      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
+      vi.advanceTimersByTime(500);
+      await fireEvent.pointerDown(content);
+      vi.advanceTimersByTime(1000);
+      await tick();
+      expect(document.querySelector('.commit-hover-panel')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the hover panel while the pointer moves into it and back, and closes it when leaving both', async () => {
+    setupTwo();
+    vi.useFakeTimers();
+    try {
+      const { container } = render(CommitGraph, { compact: true });
+      await tick();
+      const content = container.querySelector<HTMLElement>('.scroll-content')!;
+      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
+      vi.advanceTimersByTime(1000);
+      await tick();
+      const panel = document.querySelector<HTMLElement>('.commit-hover-panel')!;
+      expect(panel).not.toBeNull();
+
+      await fireEvent.pointerLeave(content, { relatedTarget: panel });
+      expect(document.querySelector('.commit-hover-panel')).not.toBeNull();
+      await fireEvent.mouseLeave(panel, { relatedTarget: content });
+      expect(document.querySelector('.commit-hover-panel')).not.toBeNull();
+      // Back on the same row: still the same panel, no new wait.
+      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
+      await tick();
+      expect(document.querySelector('.commit-hover-panel')).toBe(panel);
+
+      await fireEvent.pointerLeave(content, { relatedTarget: panel });
+      await fireEvent.mouseLeave(panel, { relatedTarget: document.body });
+      await tick();
+      expect(document.querySelector('.commit-hover-panel')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the full layout shows no hover card (it has the details panel)', async () => {
+    setupTwo();
+    vi.useFakeTimers();
+    try {
+      const { container } = render(CommitGraph, {});
+      await tick();
+      await fireEvent.pointerMove(container.querySelector<HTMLElement>('.scroll-content')!, { clientX: 20, clientY: 5 });
+      vi.advanceTimersByTime(1500);
+      await tick();
+      expect(document.querySelector('.commit-hover-panel')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('drops the avatar column when avatars are turned off', async () => {
@@ -1460,7 +1538,7 @@ describe('CommitGraph compact layout (sidebar)', () => {
     expect(posted().at(-1)).toEqual({ type: 'openInEditorGraph', payload: { hash: 'h1' } });
   });
 
-  it('"Compare with <current>" on another branch opens the Compare view', async () => {
+  it('"Compare with <current>" on another branch asks for Compare Branches', async () => {
     setupTwo();
     globalThis.__postedMessages = [];
     const { container } = render(CommitGraph, {});

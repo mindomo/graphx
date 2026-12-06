@@ -315,7 +315,23 @@ export const en: Record<string, string> = {
   'details.sortByStatus': 'Status',
 
   // Sidebar graph: a commit's changed files (double-click a commit)
+  // Branches view (webview)
+  'branches.label': 'Branches',
+  'branches.current': 'current',
+  'branches.loading': 'Loading branches…',
+  'branches.empty': 'No branches',
+  'branches.openInBrowser': 'Open in Browser',
+  'branches.comparing': 'Comparing…',
+  'branches.noDifferences': 'No files differ between the two branches.',
+  'branches.compareFiles': 'Files that differ',
+  'branches.backToBranches': 'Back to Branches',
+  'branches.compareWith': 'Compare with…',
+  'branches.createBranch': 'Create Branch…',
+  'branches.removeRemote': 'Remove Remote',
   'sidebar.backToGraph': 'Back to graph (Esc)',
+  'sidebar.hoverFilesChanged': '({count} file{plural} changed)',
+  'sidebar.hoverAdditions': '{count} addition{plural}',
+  'sidebar.hoverDeletions': '{count} deletion{plural}',
   'sidebar.noFiles': 'This commit changed no files.',
   'sidebar.openFile': 'Open File',
   'sidebar.showCommitInfo': 'Show Commit Message and Details',

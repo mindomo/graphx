@@ -14,7 +14,7 @@ const H = vi.hoisted(() => ({
   gitAvailable: true,
   serializer: null as null | { deserializeWebviewPanel(panel: unknown, state: unknown): Promise<void> },
   webviewViewProviders: [] as string[],
-  sidebarFeatures: { onRepoChanged: vi.fn(), compareView: { visible: true, onDidChangeVisibility: () => ({ dispose() {} }) }, compareRefresher: { refresh: vi.fn(async () => {}) } },
+  branchCompare: { active: false, onRepoChanged: vi.fn(), refresh: vi.fn(async () => {}), start: vi.fn(async () => {}) },
 }));
 
 vi.mock('vscode', () => ({
@@ -64,6 +64,7 @@ vi.mock('../panels/MainPanel', () => ({
     static createOrShow = vi.fn();
     static showModalWithPanel = vi.fn();
     static revealInGraph = vi.fn();
+    static revealInSidebar = vi.fn();
     static panelViewType = 'gitGraphPlus';
     static revive = vi.fn();
     static onSidebarRefresh: unknown = null;
@@ -73,13 +74,13 @@ vi.mock('../panels/MainPanel', () => ({
 vi.mock('../git/git-service', () => ({ GitService: class { setExtraEnv() {} setDefaultTimeout() {} get rootPath() { return '/repo'; } worktreeList() { return Promise.resolve(H.worktreeList); } searchByHash(h: string) { return Promise.resolve(h === 'abc1234' ? { hash: 'abc1234' + 'f'.repeat(33) } : null); } } }));
 vi.mock('../services/file-watcher', () => ({ FileWatcher: class { enabled = true; suppress() {} dispose() {} } }));
 const viewStub = () => ({ ViewProvider: undefined });
-vi.mock('../views/branches-view', () => ({ BranchesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } getCurrentItem() { return null; } } }));
+vi.mock('../views/branches-webview', () => ({ BranchesWebview: class { visible = true; onDidChangeVisibility() { return { dispose() {} }; } refresh() { return Promise.resolve(); } dispose() {} setGitService() {} setDescription() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/remotes-view', () => ({ RemotesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/tags-view', () => ({ TagsViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/stashes-view', () => ({ StashesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/worktrees-view', () => ({ WorktreesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/status-bar', () => ({ StatusBarManager: class { dispose() {} } }));
-vi.mock('../views/sidebar-features', () => ({ registerSidebarFeatures: vi.fn(() => H.sidebarFeatures) }));
+vi.mock('../views/branch-compare', () => ({ registerBranchCompare: vi.fn(() => H.branchCompare) }));
 vi.mock('../services/repo-discovery', () => ({ RepoDiscoveryService: { discoverRepos: vi.fn(async () => []), clearCache: vi.fn() } }));
 void viewStub;
 
@@ -145,15 +146,15 @@ describe('activate', () => {
   it('Source Control submenu commands show a view and open the extension settings', async () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     activate(makeContext());
-    await H.commandHandlers['gitGraphPlus.showCompareView']();
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.compare.focus');
+    await H.commandHandlers['gitGraphPlus.showBranchesView']();
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.branches.focus');
     await H.commandHandlers['gitGraphPlus.showGraphView']();
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
     await H.commandHandlers['gitGraphPlus.openSettings']();
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('workbench.action.openSettings', '@ext:mindomo.git-graph-next');
   });
 
-  it('with a workspace folder, registers the full command set and all five tree views', () => {
+  it('with a workspace folder, registers the full command set, the four tree views and the webview views', () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     const ctx = makeContext();
     expect(() => activate(ctx)).not.toThrow();
@@ -162,27 +163,27 @@ describe('activate', () => {
       expect(H.registeredCommands).toContain(id);
     }
     expect(H.registeredCommands.length).toBeGreaterThan(15);
-    for (const id of ['gitGraphPlus.showGraphView', 'gitGraphPlus.showCompareView', 'gitGraphPlus.openSettings', 'gitGraphPlus.nextChange', 'gitGraphPlus.previousChange']) {
+    for (const id of ['gitGraphPlus.showGraphView', 'gitGraphPlus.showBranchesView', 'gitGraphPlus.openSettings', 'gitGraphPlus.nextChange', 'gitGraphPlus.previousChange']) {
       expect(H.registeredCommands).toContain(id);
     }
     expect(H.treeViewsCreated).toEqual([
-      'gitGraphPlus.branches',
       'gitGraphPlus.remotes',
       'gitGraphPlus.tags',
       'gitGraphPlus.stashes',
       'gitGraphPlus.worktrees',
     ]);
-    // The Source Control panel views: graph webview view + the Compare tree.
-    expect(H.webviewViewProviders).toEqual(['gitGraphPlus.graphView']);
+    // The Source Control panel's webview views: the Branches view and the graph.
+    expect(H.webviewViewProviders).toEqual(['gitGraphPlus.branches', 'gitGraphPlus.graphView']);
   });
 
-  it('wires the sidebar features with getters that follow the active repo', async () => {
+  it('wires Compare Branches into the Branches view, with getters that follow the active repo', async () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     const ctx = makeContext();
     activate(ctx);
-    const { registerSidebarFeatures } = await import('../views/sidebar-features');
-    const deps = vi.mocked(registerSidebarFeatures).mock.calls.at(-1)![0];
+    const { registerBranchCompare } = await import('../views/branch-compare');
+    const deps = vi.mocked(registerBranchCompare).mock.calls.at(-1)![0];
     expect(deps.context).toBe(ctx);
+    expect(deps.branches).toBeDefined();
     expect(deps.getRepoPath()).toBe('/repo');
     expect(deps.getGitService()).toBeDefined();
   });
@@ -280,16 +281,16 @@ describe('isInsideGitCheckout', () => {
 });
 
 describe('gitGraphPlus.showRefInGraph', () => {
-  it('reveals the full commit hash of the clicked branch/tag', async () => {
+  it('reveals the full commit hash of the clicked branch/tag in the Source Control graph', async () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     const ctx = makeContext();
     activate(ctx);
     const { MainPanel } = await import('../panels/MainPanel');
-    vi.mocked(MainPanel.revealInGraph).mockClear();
+    vi.mocked(MainPanel.revealInSidebar).mockClear();
 
     await H.commandHandlers['gitGraphPlus.showRefInGraph']({ hash: 'abc1234' });
 
-    expect(MainPanel.revealInGraph).toHaveBeenCalledWith(ctx.extensionUri, '/repo', 'abc1234' + 'f'.repeat(33));
+    expect(MainPanel.revealInSidebar).toHaveBeenCalledWith('/repo', 'abc1234' + 'f'.repeat(33));
   });
 
   it('falls back to the short hash when it cannot be resolved, and ignores a missing hash', async () => {
@@ -297,14 +298,14 @@ describe('gitGraphPlus.showRefInGraph', () => {
     const ctx = makeContext();
     activate(ctx);
     const { MainPanel } = await import('../panels/MainPanel');
-    vi.mocked(MainPanel.revealInGraph).mockClear();
+    vi.mocked(MainPanel.revealInSidebar).mockClear();
 
     await H.commandHandlers['gitGraphPlus.showRefInGraph']({ hash: 'deadbee' });
-    expect(MainPanel.revealInGraph).toHaveBeenCalledWith(ctx.extensionUri, '/repo', 'deadbee');
+    expect(MainPanel.revealInSidebar).toHaveBeenCalledWith('/repo', 'deadbee');
 
-    vi.mocked(MainPanel.revealInGraph).mockClear();
+    vi.mocked(MainPanel.revealInSidebar).mockClear();
     await H.commandHandlers['gitGraphPlus.showRefInGraph']({});
-    expect(MainPanel.revealInGraph).not.toHaveBeenCalled();
+    expect(MainPanel.revealInSidebar).not.toHaveBeenCalled();
   });
 });
 

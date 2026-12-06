@@ -14,9 +14,34 @@ export interface IconAssociations {
   languageIds?: Record<string, string>;
 }
 
+/** A font theme's icon (e.g. Seti): a character of one of the theme's fonts. */
+export interface IconGlyph {
+  char: string;
+  color?: string;
+  /** Font id from {@link FileIconTheme.fonts}. */
+  font: string;
+  /** CSS font-size, e.g. `150%`. */
+  size?: string;
+}
+
+/** A font a font theme draws its icons with. */
+export interface IconFont {
+  id: string;
+  src: Array<{ uri: string; format?: string }>;
+  weight?: string;
+  style?: string;
+  size?: string;
+}
+
+/** A resolved icon: an image, or a glyph of an icon font. */
+export type ThemeIcon = { src: string } | { glyph: IconGlyph };
+
 export interface FileIconTheme extends IconAssociations {
   /** Icon definition id -> webview URI of its image. */
   iconUris: Record<string, string>;
+  /** Font themes: definition id -> glyph, and the fonts they use. */
+  iconGlyphs?: Record<string, IconGlyph>;
+  fonts?: IconFont[];
   light?: IconAssociations;
   highContrast?: IconAssociations;
   /** Lowercased file name -> language id (from contributes.languages). */
@@ -72,7 +97,26 @@ function languageOf(theme: FileIconTheme, name: string, exts: string[]): string 
   return undefined;
 }
 
+/** The image or glyph of an icon definition. */
+function iconOf(theme: FileIconTheme, id: string | undefined): ThemeIcon | null {
+  if (!id) return null;
+  const src = theme.iconUris[id];
+  if (src) return { src };
+  const glyph = theme.iconGlyphs?.[id];
+  return glyph ? { glyph } : null;
+}
+
 export function resolveFileIcon(theme: FileIconTheme, path: string, kind: ColorThemeKind): string | null {
+  const id = fileIconId(theme, path, kind);
+  return (id && theme.iconUris[id]) || null;
+}
+
+/** The file's icon, image or glyph. */
+export function resolveFileThemeIcon(theme: FileIconTheme, path: string, kind: ColorThemeKind): ThemeIcon | null {
+  return iconOf(theme, fileIconId(theme, path, kind));
+}
+
+function fileIconId(theme: FileIconTheme, path: string, kind: ColorThemeKind): string | undefined {
   const all = layers(theme, kind);
   const parts = path.toLowerCase().split('/');
   const name = parts[parts.length - 1];
@@ -89,7 +133,7 @@ export function resolveFileIcon(theme: FileIconTheme, path: string, kind: ColorT
     if (lang) id = lookup(all, 'languageIds', lang);
   }
   id ??= first(all, 'file');
-  return (id && theme.iconUris[id]) || null;
+  return id;
 }
 
 export function resolveFolderIcon(
@@ -103,4 +147,30 @@ export function resolveFolderIcon(
   const id = lookup(all, expanded ? 'folderNamesExpanded' : 'folderNames', name)
     ?? first(all, expanded ? 'folderExpanded' : 'folder');
   return (id && theme.iconUris[id]) || null;
+}
+
+/** The folder's icon, image or glyph; null when the theme has none (Seti). */
+export function resolveFolderThemeIcon(
+  theme: FileIconTheme,
+  path: string,
+  expanded: boolean,
+  kind: ColorThemeKind,
+): ThemeIcon | null {
+  const all = layers(theme, kind);
+  const name = path.toLowerCase().split('/').pop() ?? '';
+  return iconOf(theme, lookup(all, expanded ? 'folderNamesExpanded' : 'folderNames', name)
+    ?? first(all, expanded ? 'folderExpanded' : 'folder'));
+}
+
+/** CSS font-family name for an icon font. */
+export function iconFontFamily(fontId: string): string {
+  return `gg-icon-font-${fontId.replace(/[^a-z0-9_-]/gi, '_')}`;
+}
+
+/** `@font-face` rules for a font theme's fonts. */
+export function iconFontFaces(fonts: IconFont[] | undefined): string {
+  return (fonts ?? []).map(f => {
+    const src = f.src.map(s => `url("${s.uri.replace(/"/g, '%22')}")${s.format ? ` format("${s.format.replace(/[^a-z0-9-]/gi, '')}")` : ''}`).join(', ');
+    return `@font-face { font-family: "${iconFontFamily(f.id)}"; src: ${src}; font-weight: ${f.weight?.replace(/[^a-z0-9 ]/gi, '') || 'normal'}; font-style: ${f.style?.replace(/[^a-z ]/gi, '') || 'normal'}; font-display: block; }`;
+  }).join('\n');
 }

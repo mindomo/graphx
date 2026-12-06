@@ -242,6 +242,19 @@ export interface ChangedFile {
  */
 export type CompareMode = 'three-dot' | 'two-dot';
 
+/** Lines one file gained and lost (`git diff --numstat`). */
+export interface LineStat {
+  additions: number;
+  deletions: number;
+}
+
+/** Size of a commit's change, as `git diff --shortstat` reports it. */
+export interface ShortStat {
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
 export interface CompareResult {
   base: string;
   compare: string;

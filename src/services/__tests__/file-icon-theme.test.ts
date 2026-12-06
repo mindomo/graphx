@@ -46,10 +46,30 @@ describe('loadFileIconTheme', () => {
     expect(r.theme.languageByExtension.md).toBe('markdown');
   });
 
-  it('falls back to the bundled theme for a font theme (Seti)', async () => {
+  it('falls back to the bundled theme for a font theme that ships no font file', async () => {
     const r = (await loadFileIconTheme(deps({ iconThemeId: 'vs-seti' })))!;
     expect(r.resourceRoot).toBe(BUNDLED_ROOT);
     expect(r.theme.iconUris.file).toContain('bundled.svg');
+  });
+
+  it('uses a font theme (Seti) that ships its font: glyphs plus the font as a webview URI', async () => {
+    // Keys built with path.join, as the loader builds them, so this holds on Windows too.
+    const manifest = path.join('/u/seti2', './icons/seti.json');
+    const doc = JSON.stringify({
+      fonts: [{ id: 'seti', src: [{ path: './seti.woff', format: 'woff' }], size: '150%' }],
+      iconDefinitions: { file: { fontCharacter: '\\E001', fontColor: '#abc' } },
+      file: 'file',
+    });
+    const base = deps();
+    const r = (await loadFileIconTheme({
+      ...base,
+      iconThemeId: 'vs-seti2',
+      extensions: [...base.extensions, ext('vs-seti2', '/u/seti2', './icons/seti.json')],
+      readFile: async (p: string) => (p === manifest ? doc : base.readFile(p)),
+    }))!;
+    expect(r.resourceRoot).toBe('/u/seti2');
+    expect(r.theme.iconGlyphs?.file).toEqual({ char: '', font: 'seti', color: '#abc' });
+    expect(r.theme.fonts?.[0].src[0].uri).toBe(`uri:${path.resolve(path.dirname(manifest), './seti.woff')}`);
   });
 
   it('falls back to the bundled theme when icons are turned off or the theme is unknown', async () => {

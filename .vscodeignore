@@ -10,6 +10,7 @@ webview-ui/package-lock.json
 webview-ui/tsconfig.json
 webview-ui/vite.config.ts
 webview-ui/vite.sidebar.config.ts
+webview-ui/vite.branches.config.ts
 webview-ui/svelte.config.js
 webview-ui/index.html
 node_modules/**

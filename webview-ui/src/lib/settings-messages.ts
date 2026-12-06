@@ -4,6 +4,7 @@ import { defaultsStore } from './stores/defaults.svelte';
 import { graphColorsStore } from './stores/graph-colors.svelte';
 import { commitLinkRulesStore } from './stores/commit-link-rules.svelte';
 import { avatarStore } from './stores/avatars.svelte';
+import { commitStatsStore } from './stores/commit-stats.svelte';
 import { dateFormatStore } from './stores/date-format.svelte';
 import { signatureStore } from './stores/signatures.svelte';
 
@@ -65,6 +66,12 @@ export function applySettingsMessage(msg: { type: string; payload?: any }): bool
       return true;
     case 'avatarsChanged':
       avatarStore.refreshAll();
+      return true;
+    case 'commitStats':
+      commitStatsStore.receive(msg.payload.hash, msg.payload.stats);
+      return true;
+    case 'commitFileStats':
+      commitStatsStore.receiveFiles(msg.payload.hash, msg.payload.stats);
       return true;
     case 'avatarData':
       avatarStore.receive(msg.payload.email, msg.payload.dataUri, msg.payload.mode);

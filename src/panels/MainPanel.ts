@@ -27,13 +27,12 @@ import {
   assertSafeArgPath as assertSafeArgPathUtil,
 } from '../utils/path-validation';
 import { SequenceGuard } from '../utils/sequence-guard';
-import { loadFileIconTheme } from '../services/file-icon-theme';
 import { buildLanguageMaps, type FileIconTheme } from '../utils/icon-theme';
 import { findColorTheme, loadColorTheme } from '../utils/color-theme';
 import { collectGrammars, loadGrammarBundle, type GrammarContribution } from '../utils/grammars';
 import { resolveDefaultWorktreePath } from '../utils/worktree-path';
 import { t } from '../utils/l10n';
-import { webviewCsp } from '../utils/webview-csp';
+import { baseResourceRoots, colorThemeKind, loadWebviewIconTheme, readTreeSettings, webviewHtml } from './webview-support';
 import { toGitDiffUri as toGitDiffUriShared, workingTreeDiffUri as workingTreeDiffUriShared, openFileAtRef } from '../services/diff-opener';
 import { changeNavigator, commitChangeList, diffSide, refsChangeList, uncommittedChangeList } from '../services/change-navigator';
 import { relativeInside } from '../utils/path';
@@ -672,59 +671,22 @@ export class MainPanel {
   }
 
   private static baseResourceRoots(extensionUri: vscode.Uri): vscode.Uri[] {
-    return [
-      vscode.Uri.joinPath(extensionUri, 'webview-ui', 'dist'),
-      vscode.Uri.joinPath(extensionUri, 'node_modules', '@vscode', 'codicons', 'dist'),
-    ];
+    return baseResourceRoots(extensionUri);
   }
 
   private fileIconTheme: FileIconTheme | null = null;
 
   private postTreeSettings(): void {
-    const cfg = vscode.workspace.getConfiguration('workbench.tree');
-    const indent = cfg.get<number>('indent', 8);
-    const guides = cfg.get<string>('renderIndentGuides', 'onHover');
-    this.post({
-      type: 'setTreeSettings',
-      payload: {
-        // VS Code clamps the setting to 4..40.
-        indent: Math.min(40, Math.max(4, Number.isFinite(indent) ? indent : 8)),
-        renderIndentGuides: guides === 'none' || guides === 'always' ? guides : 'onHover',
-      },
-    });
+    this.post({ type: 'setTreeSettings', payload: readTreeSettings() });
   }
 
   private static colorThemeKind(): 'light' | 'dark' | 'highContrast' | 'highContrastLight' {
-    switch (vscode.window.activeColorTheme?.kind) {
-      case 1: return 'light';
-      case 3: return 'highContrast';
-      case 4: return 'highContrastLight';
-      default: return 'dark';
-    }
+    return colorThemeKind();
   }
 
-  /**
-   * Load the file icon theme for the details file list (issue #60): the user's
-   * image-based theme, else the bundled Material Icon Theme. Its folder is
-   * added to localResourceRoots so the webview can load the SVGs.
-   */
+  /** The file icon theme for the file lists (see loadWebviewIconTheme). */
   private async postFileIconTheme(): Promise<void> {
-    const bundledRoot = path.join(this.extensionUri.fsPath, 'node_modules', 'material-icon-theme');
-    const loaded = await loadFileIconTheme({
-      iconThemeId: vscode.workspace.getConfiguration('workbench').get<string | null>('iconTheme'),
-      extensions: (vscode.extensions?.all ?? []) as never,
-      bundledRoot,
-      bundledManifest: path.join(bundledRoot, 'dist', 'material-icons.json'),
-      readFile: p => readFile(p, 'utf8'),
-      toUri: p => this.panel.webview.asWebviewUri(vscode.Uri.file(p)).toString(),
-    });
-    if (loaded) {
-      this.panel.webview.options = {
-        ...this.panel.webview.options,
-        localResourceRoots: [...MainPanel.baseResourceRoots(this.extensionUri), vscode.Uri.file(loaded.resourceRoot)],
-      };
-    }
-    this.fileIconTheme = loaded?.theme ?? null;
+    this.fileIconTheme = await loadWebviewIconTheme(this.panel.webview, this.extensionUri);
     this.post({ type: 'setFileIconTheme', payload: { theme: this.fileIconTheme, kind: MainPanel.colorThemeKind() } });
   }
 
@@ -773,6 +735,28 @@ export class MainPanel {
     }
     MainPanel.pendingReveal = hash;
     MainPanel.createOrShow(extensionUri, repoPath);
+  }
+
+  private static pendingSidebarReveal: string | null = null;
+
+  /**
+   * Select `hash` in the Source Control panel's graph (sidebar branch, remote
+   * branch or tag click), keeping focus where it is. A graph view VS Code has
+   * not created yet (collapsed, never shown or hidden) is shown, and gets the
+   * reveal once its webview has loaded.
+   */
+  public static revealInSidebar(repoPath: string, hash: string): void {
+    const sidebar = MainPanel.sidebarView;
+    if (sidebar && !sidebar.disposed) {
+      if (samePath(sidebar.repoPath, repoPath)) {
+        sidebar.revealCommit(hash);
+      } else {
+        void sidebar.switchRepo(repoPath).then(() => sidebar.revealCommit(hash));
+      }
+      return;
+    }
+    MainPanel.pendingSidebarReveal = hash;
+    void vscode.commands.executeCommand('gitGraphPlus.graphView.focus');
   }
 
   /** A full commit hash shortened like git's `%h`; branch and tag names (and
@@ -906,6 +890,20 @@ export class MainPanel {
           this.postFilteredLog();
           break;
         }
+        case 'getCommitStats': {
+          // The sidebar hover card's "N files changed, +A, -D" line.
+          const { hash } = message.payload;
+          const stats = await this.gitService.commitShortStat(hash).catch(() => null);
+          this.post({ type: 'commitStats', payload: { hash, stats } });
+          break;
+        }
+        case 'getCommitFileStats': {
+          // The sidebar file list's "+A -D" per file, filled in after the list.
+          const { hash } = message.payload;
+          const stats = await this.gitService.commitNumstat(hash).catch(() => null);
+          this.post({ type: 'commitFileStats', payload: { hash, stats } });
+          break;
+        }
         case 'revealCommitInGraph': {
           // Reflog "Show in Graph" for a commit outside the loaded window
           // (older or dangling). Resolve the hash first so an unknown/stale
@@ -978,6 +976,10 @@ export class MainPanel {
           if (this.panel.kind === 'panel') {
             this.processPendingModal();
             this.processPendingReveal();
+          } else if (MainPanel.pendingSidebarReveal) {
+            const hash = MainPanel.pendingSidebarReveal;
+            MainPanel.pendingSidebarReveal = null;
+            this.revealCommit(hash);
           }
           break;
         }
@@ -2792,32 +2794,8 @@ export class MainPanel {
   }
 
   private getHtmlForWebview(webview: vscode.Webview): string {
-    const distUri = vscode.Uri.joinPath(this.extensionUri, 'webview-ui', 'dist');
     // The sidebar gets its own slim bundle: graph only, no Shiki diff viewer.
-    const bundle = this.panel.kind === 'sidebar' ? 'sidebar' : 'main';
-    const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, `${bundle}.js`));
-    const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, `${bundle}.css`));
-    const codiconUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.css')
-    );
-
-    const nonce = getNonce();
-
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="${webviewCsp(webview.cspSource, nonce)}">
-  <link rel="stylesheet" href="${codiconUri}">
-  <link rel="stylesheet" href="${styleUri}">
-  <title>Git Graph Next</title>
-</head>
-<body>
-  <div id="app"></div>
-  <script nonce="${nonce}" src="${scriptUri}"></script>
-</body>
-</html>`;
+    return webviewHtml(webview, this.extensionUri, this.panel.kind === 'sidebar' ? 'sidebar' : 'main');
   }
 
   private dispose(): void {
@@ -2845,13 +2823,4 @@ export class MainPanel {
       }
     }
   }
-}
-
-function getNonce(): string {
-  let text = '';
-  const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  for (let i = 0; i < 32; i++) {
-    text += possible.charAt(Math.floor(Math.random() * possible.length));
-  }
-  return text;
 }

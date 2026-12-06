@@ -12,15 +12,25 @@ export interface FileTreeNode {
   oldPath?: string;
 }
 
+// One collator for every sort: much faster than String#localeCompare on big lists.
+const collator = new Intl.Collator();
+export const compareNames = collator.compare;
+
 export function buildFileTree(files: ReadonlyArray<{ path: string; status?: string; oldPath?: string }>): FileTreeNode[] {
   const root: FileTreeNode = { name: '', path: '', children: [], isFile: false };
+  // Each folder's children by kind and name, so a folder with thousands of
+  // files is not searched linearly for every one of them.
+  const index = new Map<FileTreeNode, Map<string, FileTreeNode>>();
 
   for (const { path: filePath, status, oldPath } of files) {
     const parts = filePath.split('/');
     let node = root;
     for (let i = 0; i < parts.length; i++) {
       const isLast = i === parts.length - 1;
-      let child = node.children.find(c => c.name === parts[i] && c.isFile === isLast);
+      let children = index.get(node);
+      if (!children) { children = new Map(); index.set(node, children); }
+      const key = `${isLast ? 'f' : 'd'}:${parts[i]}`;
+      let child = children.get(key);
       if (!child) {
         child = {
           name: parts[i],
@@ -30,6 +40,7 @@ export function buildFileTree(files: ReadonlyArray<{ path: string; status?: stri
           status: isLast ? status : undefined,
           ...(isLast && oldPath ? { oldPath } : {}),
         };
+        children.set(key, child);
         node.children.push(child);
       }
       node = child;
@@ -39,7 +50,7 @@ export function buildFileTree(files: ReadonlyArray<{ path: string; status?: stri
   function sortTree(nodes: FileTreeNode[]): FileTreeNode[] {
     nodes.sort((a, b) => {
       if (a.isFile !== b.isFile) return a.isFile ? 1 : -1;
-      return a.name.localeCompare(b.name);
+      return compareNames(a.name, b.name);
     });
     for (const n of nodes) {
       if (!n.isFile) sortTree(n.children);

@@ -239,53 +239,6 @@
         "icon": "$(git-compare)"
       },
       {
-        "command": "gitGraphPlus.compareSwap",
-        "title": "%command.compareSwap%",
-        "category": "Git Graph Next",
-        "icon": "$(arrow-swap)"
-      },
-      {
-        "command": "gitGraphPlus.compareShowTipDiff",
-        "title": "%command.compareShowTipDiff%",
-        "category": "Git Graph Next",
-        "icon": "$(diff)"
-      },
-      {
-        "command": "gitGraphPlus.compareShowBranchChanges",
-        "title": "%command.compareShowBranchChanges%",
-        "category": "Git Graph Next",
-        "icon": "$(git-branch)"
-      },
-      {
-        "command": "gitGraphPlus.compareRefresh",
-        "title": "%command.compareRefresh%",
-        "category": "Git Graph Next",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "gitGraphPlus.compareClear",
-        "title": "%command.compareClear%",
-        "category": "Git Graph Next",
-        "icon": "$(clear-all)"
-      },
-      {
-        "command": "gitGraphPlus.openChange",
-        "title": "%command.openChange%",
-        "category": "Git Graph Next",
-        "icon": "$(diff)"
-      },
-      {
-        "command": "gitGraphPlus.openChangedFile",
-        "title": "%command.openChangedFile%",
-        "category": "Git Graph Next",
-        "icon": "$(go-to-file)"
-      },
-      {
-        "command": "gitGraphPlus.showChangedCommit",
-        "title": "%command.showChangedCommit%",
-        "category": "Git Graph Next"
-      },
-      {
         "command": "gitGraphPlus.changesViewAsList",
         "title": "%command.changesViewAsList%",
         "category": "Git Graph Next",
@@ -302,12 +255,6 @@
         "title": "%command.showGraphView%",
         "category": "Git Graph Next",
         "icon": "$(git-commit)"
-      },
-      {
-        "command": "gitGraphPlus.showCompareView",
-        "title": "%command.showCompareView%",
-        "category": "Git Graph Next",
-        "icon": "$(git-compare)"
       },
       {
         "command": "gitGraphPlus.showBranchesView",
@@ -356,6 +303,12 @@
         "title": "%command.previousChange%",
         "category": "Git Graph Next",
         "icon": "$(arrow-up)"
+      },
+      {
+        "command": "gitGraphPlus.compareBack",
+        "title": "%command.compareBack%",
+        "category": "Git Graph Next",
+        "icon": "$(arrow-left)"
       }
     ],
     "views": {
@@ -364,7 +317,8 @@
           "id": "gitGraphPlus.branches",
           "name": "Branches",
           "icon": "$(git-branch)",
-          "visibility": "visible"
+          "visibility": "visible",
+          "type": "webview"
         },
         {
           "id": "gitGraphPlus.remotes",
@@ -392,12 +346,6 @@
           "name": "%view.graph%",
           "icon": "$(git-commit)",
           "when": "workspaceFolderCount > 0"
-        },
-        {
-          "id": "gitGraphPlus.compare",
-          "name": "%view.compare%",
-          "icon": "$(git-compare)",
-          "when": "workspaceFolderCount > 0"
         }
       ]
     },
@@ -405,11 +353,6 @@
       {
         "view": "gitGraphPlus.branches",
         "contents": "%viewsWelcome.noRepo%"
-      },
-      {
-        "view": "gitGraphPlus.compare",
-        "contents": "%viewsWelcome.compare%",
-        "when": "!gitGraphPlus.compareActive"
       }
     ],
     "menus": {
@@ -483,18 +426,6 @@
           "when": "false"
         },
         {
-          "command": "gitGraphPlus.openChange",
-          "when": "false"
-        },
-        {
-          "command": "gitGraphPlus.openChangedFile",
-          "when": "false"
-        },
-        {
-          "command": "gitGraphPlus.showChangedCommit",
-          "when": "false"
-        },
-        {
           "command": "gitGraphPlus.compareWithCurrent",
           "when": "false"
         },
@@ -507,32 +438,16 @@
           "when": "false"
         },
         {
-          "command": "gitGraphPlus.compareSwap",
-          "when": "gitGraphPlus.compareActive"
-        },
-        {
-          "command": "gitGraphPlus.compareRefresh",
-          "when": "gitGraphPlus.compareActive"
-        },
-        {
-          "command": "gitGraphPlus.compareClear",
-          "when": "gitGraphPlus.compareActive"
-        },
-        {
-          "command": "gitGraphPlus.compareShowTipDiff",
-          "when": "gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'three-dot'"
-        },
-        {
-          "command": "gitGraphPlus.compareShowBranchChanges",
-          "when": "gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'two-dot'"
-        },
-        {
           "command": "gitGraphPlus.nextChange",
           "when": "textCompareEditorVisible"
         },
         {
           "command": "gitGraphPlus.previousChange",
           "when": "textCompareEditorVisible"
+        },
+        {
+          "command": "gitGraphPlus.compareBack",
+          "when": "gitGraphPlus.branchCompareActive"
         }
       ],
       "editor/title": [
@@ -561,32 +476,32 @@
         },
         {
           "command": "gitGraphPlus.refresh",
-          "when": "view =~ /^gitGraphPlus/ && view != gitGraphPlus.compare",
+          "when": "view =~ /^gitGraphPlus/",
           "group": "navigation@2"
         },
         {
           "command": "gitGraphPlus.fetch",
-          "when": "view == gitGraphPlus.branches || view == gitGraphPlus.remotes",
+          "when": "(view == gitGraphPlus.branches && !gitGraphPlus.branchCompareActive) || view == gitGraphPlus.remotes",
           "group": "navigation@3"
         },
         {
           "command": "gitGraphPlus.pull",
-          "when": "view == gitGraphPlus.branches",
+          "when": "view == gitGraphPlus.branches && !gitGraphPlus.branchCompareActive",
           "group": "navigation@4"
         },
         {
           "command": "gitGraphPlus.push",
-          "when": "view == gitGraphPlus.branches && gitGraphPlus.currentBranchHasUpstream != false",
+          "when": "view == gitGraphPlus.branches && gitGraphPlus.currentBranchHasUpstream != false && !gitGraphPlus.branchCompareActive",
           "group": "navigation@5"
         },
         {
           "command": "gitGraphPlus.publishBranch",
-          "when": "view == gitGraphPlus.branches && gitGraphPlus.currentBranchHasUpstream == false",
+          "when": "view == gitGraphPlus.branches && gitGraphPlus.currentBranchHasUpstream == false && !gitGraphPlus.branchCompareActive",
           "group": "navigation@5"
         },
         {
           "command": "gitGraphPlus.createBranch",
-          "when": "view == gitGraphPlus.branches",
+          "when": "view == gitGraphPlus.branches && !gitGraphPlus.branchCompareActive",
           "group": "navigation@6"
         },
         {
@@ -626,71 +541,11 @@
         },
         {
           "command": "gitGraphPlus.compareRefs",
-          "when": "view == gitGraphPlus.graphView",
-          "group": "navigation@4"
-        },
-        {
-          "command": "gitGraphPlus.changesViewAsList",
-          "when": "view == gitGraphPlus.compare && gitGraphPlus.changesViewMode != 'list'",
-          "group": "navigation@8"
-        },
-        {
-          "command": "gitGraphPlus.changesViewAsTree",
-          "when": "view == gitGraphPlus.compare && gitGraphPlus.changesViewMode == 'list'",
-          "group": "navigation@8"
-        },
-        {
-          "command": "gitGraphPlus.compareRefs",
-          "when": "view == gitGraphPlus.compare",
-          "group": "navigation@3"
-        },
-        {
-          "command": "gitGraphPlus.compareSwap",
-          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive",
-          "group": "navigation@4"
-        },
-        {
-          "command": "gitGraphPlus.compareShowTipDiff",
-          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'three-dot'",
-          "group": "navigation@5"
-        },
-        {
-          "command": "gitGraphPlus.compareShowBranchChanges",
-          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive && gitGraphPlus.compareMode == 'two-dot'",
-          "group": "navigation@5"
-        },
-        {
-          "command": "gitGraphPlus.compareClear",
-          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive",
-          "group": "navigation@6"
-        },
-        {
-          "command": "gitGraphPlus.compareRefresh",
-          "when": "view == gitGraphPlus.compare && gitGraphPlus.compareActive",
-          "group": "navigation@7"
+          "when": "view == gitGraphPlus.branches && !gitGraphPlus.branchCompareActive",
+          "group": "navigation@1"
         }
       ],
       "view/item/context": [
-        {
-          "command": "gitGraphPlus.checkoutBranch",
-          "when": "view == gitGraphPlus.branches && viewItem == branch",
-          "group": "1_branch@1"
-        },
-        {
-          "command": "gitGraphPlus.mergeBranch",
-          "when": "view == gitGraphPlus.branches && viewItem == branch",
-          "group": "1_branch@2"
-        },
-        {
-          "command": "gitGraphPlus.renameBranch",
-          "when": "view == gitGraphPlus.branches && viewItem =~ /^branch(-current)?$/",
-          "group": "1_branch@3"
-        },
-        {
-          "command": "gitGraphPlus.deleteBranch",
-          "when": "view == gitGraphPlus.branches && viewItem == branch",
-          "group": "2_danger@1"
-        },
         {
           "command": "gitGraphPlus.checkoutRemoteBranch",
           "when": "view == gitGraphPlus.remotes && viewItem == remote-branch",
@@ -770,31 +625,6 @@
           "command": "gitGraphPlus.removeWorktree",
           "when": "view == gitGraphPlus.worktrees && viewItem == worktree",
           "group": "2_danger@1"
-        },
-        {
-          "command": "gitGraphPlus.openChangedFile",
-          "when": "view == gitGraphPlus.compare && viewItem == changedFile",
-          "group": "inline"
-        },
-        {
-          "command": "gitGraphPlus.openChange",
-          "when": "view == gitGraphPlus.compare && viewItem == changedFile",
-          "group": "1_open@1"
-        },
-        {
-          "command": "gitGraphPlus.openChangedFile",
-          "when": "view == gitGraphPlus.compare && viewItem == changedFile",
-          "group": "1_open@2"
-        },
-        {
-          "command": "gitGraphPlus.showChangedCommit",
-          "when": "view == gitGraphPlus.compare && viewItem == changedCommit",
-          "group": "1_open@1"
-        },
-        {
-          "command": "gitGraphPlus.compareWithCurrent",
-          "when": "view == gitGraphPlus.branches && viewItem == branch",
-          "group": "3_compare@1"
         },
         {
           "command": "gitGraphPlus.compareWithCurrent",
@@ -879,10 +709,6 @@
         {
           "command": "gitGraphPlus.showGraphView",
           "group": "1_views@0"
-        },
-        {
-          "command": "gitGraphPlus.showCompareView",
-          "group": "1_views@2"
         },
         {
           "command": "gitGraphPlus.showBranchesView",
@@ -1481,6 +1307,7 @@
     "watch:extension": "node esbuild.config.mjs --watch",
     "watch:webview": "cd webview-ui && npm run dev",
     "watch:sidebar": "cd webview-ui && npm run dev:sidebar",
+    "watch:branches": "cd webview-ui && npm run dev:branches",
     "dev": "concurrently \"npm:watch:*\"",
     "test": "vitest run",
     "test:watch": "vitest",

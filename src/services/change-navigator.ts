@@ -33,7 +33,7 @@ export interface ChangeList {
 }
 
 /** `git hash-object -t tree /dev/null`: the right side of a deleted file's diff. */
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 /** Folders before files at each level, then by name: the order of the file trees. */
 export function treeOrder(a: string, b: string): number {
