@@ -60,7 +60,10 @@ describe('GitService integration — basic queries', () => {
       commit(repo.path, 'second', { 'a.txt': '2\n' });
       const tip = commit(repo.path, 'third', { 'a.txt': '3\n' });
 
-      const commits = await svc.log();
+      // The Working Changes row is always on top, also on a clean tree.
+      const [wip, ...commits] = await svc.log();
+      expect(wip.hash).toBe('UNCOMMITTED');
+      expect(JSON.parse(wip.body).files).toBe(0);
       expect(commits.length).toBeGreaterThanOrEqual(3);
       expect(commits[0].hash).toBe(tip);
       expect(commits[0].subject).toBe('third');
@@ -93,7 +96,7 @@ describe('GitService integration — basic queries', () => {
     it('respects limit option', async () => {
       for (let i = 0; i < 5; i++) commit(repo.path, `c${i}`);
       const commits = await svc.log({ limit: 2 });
-      expect(commits.length).toBeLessThanOrEqual(2);
+      expect(commits.filter(c => c.hash !== 'UNCOMMITTED').length).toBeLessThanOrEqual(2);
     });
 
     it('does not prepend the UNCOMMITTED row on paginated (skip>0) pages', async () => {
@@ -113,7 +116,7 @@ describe('GitService integration — basic queries', () => {
       runGit(repo.path, ['merge', '--no-ff', '-m', 'merge feature', 'feature']);
 
       const commits = await svc.log();
-      const mergeCommit = commits[0];
+      const mergeCommit = commits[1];
       // Merge commit has two parents (main tip + feature tip)
       expect(mergeCommit.parents.length).toBe(2);
       expect(mergeCommit.parents).toContain(mainTip);
@@ -130,7 +133,7 @@ describe('GitService integration — basic queries', () => {
       const commits = await svc.log();
       expect(commits[0].hash).toBe('UNCOMMITTED');
       expect(commits[0].subject).toBe('Uncommitted changes (2)');
-      expect(JSON.parse(commits[0].body)).toEqual({ staged: 1, unstaged: 1 });
+      expect(JSON.parse(commits[0].body)).toEqual({ staged: 1, unstaged: 1, files: 2 });
     });
 
     it('filters by branch when a directory has the same name', async () => {
@@ -139,7 +142,7 @@ describe('GitService integration — basic queries', () => {
       commit(repo.path, 'main only');
 
       const commits = await svc.log({ branches: ['test'] });
-      expect(commits.map(c => c.hash)).toEqual([base]);
+      expect(commits.map(c => c.hash)).toEqual(['UNCOMMITTED', base]);
     });
 
     it('scopes history to the given branches filter', async () => {

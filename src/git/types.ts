@@ -105,6 +105,8 @@ export interface CommitGraphData {
    *  a commit outside the loaded window). Absent on normal log payloads, which
    *  tells the webview to clear any pin. */
   pinnedHash?: string;
+  /** The graph shows only this branch (a full ref) until Back; see getLog's `focusBranch`. */
+  focusBranch?: string;
   /** Simplify (#95) is on for this payload. */
   simplifyGraph?: boolean;
   /** Collapsed merge hash -> number of commits hidden under it. */

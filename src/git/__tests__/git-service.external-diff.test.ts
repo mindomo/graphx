@@ -66,6 +66,7 @@ describe('GitService.openExternalDiff', () => {
       return rest(args);
     });
     (service as any).exec = exec;
+    (service as any).lookupObject = async () => undefined;
     return exec;
   }
 

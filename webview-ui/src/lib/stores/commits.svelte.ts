@@ -2,6 +2,27 @@ import type { Commit, GraphNode, CommitGraphData, GraphPathData, GraphLinkData, 
 import { getVsCodeApi } from '../vscode-api';
 import { setAbbrevLength } from '../utils/hash-abbrev.svelte';
 
+export interface WorkingChangeCounts {
+  staged: number;
+  unstaged: number;
+  /** Changed paths (a file both staged and modified counts once). */
+  files: number;
+}
+
+/** A focus ref as people name it: `refs/heads/main` → `main`, `refs/remotes/origin/x` → `origin/x`. */
+export function branchRefLabel(ref: string): string {
+  return ref.replace(/^refs\/(heads|remotes)\//, '');
+}
+
+/** The counts carried in the UNCOMMITTED row's body (JSON). */
+export function workingChangeCounts(row: Commit): WorkingChangeCounts {
+  let parsed: Partial<WorkingChangeCounts> = {};
+  try { parsed = JSON.parse(row.body || '{}'); } catch { /* malformed: all 0 */ }
+  const staged = parsed.staged ?? 0;
+  const unstaged = parsed.unstaged ?? 0;
+  return { staged, unstaged, files: parsed.files ?? staged + unstaged };
+}
+
 class CommitStore {
   // $state.raw: these arrays hold the whole loaded log (often tens of thousands
   // of objects) and are only ever replaced wholesale by setData, never mutated
@@ -24,6 +45,8 @@ class CommitStore {
   simplifiedCount = $state<Record<string, number>>({});
   hiddenHashes = $state<Set<string>>(new Set());
   graphParents = $state<Record<string, string[]>>({});
+  /** The full ref the graph shows alone (a branch label was clicked); null shows all branches. */
+  focusBranch = $state<string | null>(null);
 
   /** Commits with parents as the graph draws them (across hidden commits).
    *  For topology walks only; git actions and details use `commits`. */
@@ -71,6 +94,7 @@ class CommitStore {
     this.simplifiedCount = data.simplifiedCount ?? {};
     this.hiddenHashes = new Set(data.hiddenHashes ?? []);
     this.graphParents = data.graphParents ?? {};
+    this.focusBranch = data.focusBranch ?? null;
     if (!data.viewOnly) {
       this.loading = false;
       this.loadingMore = false;
@@ -95,6 +119,14 @@ class CommitStore {
     if (!pending) return;
     this.pendingUnhide = null;
     if (!this.hiddenHashes.has(pending.hash) && this.getCommit(pending.hash)) pending.run();
+  }
+
+  /** Show only `ref`'s history (a full ref, or `HEAD` when detached), or every branch again with null.
+   *  The extension keeps the focus across refreshes and Load more, and leaves the filters alone. */
+  focusOnBranch(ref: string | null) {
+    if (ref === this.focusBranch) return;
+    this.loading = true;
+    getVsCodeApi().postMessage({ type: 'getLog', payload: { limit: this.currentLimit || undefined, focusBranch: ref, keepFilters: true } });
   }
 
   setLoading(value: boolean) {
@@ -124,6 +156,17 @@ class CommitStore {
     }
     return null;
   });
+
+  /** The top "Working Changes" row is always there (counts 0 when clean);
+   *  true when it lists at least one changed file. */
+  private _hasWorkingChanges = $derived.by<boolean>(() => {
+    const row = this.commits[0];
+    return row?.hash === 'UNCOMMITTED' && workingChangeCounts(row).files > 0;
+  });
+
+  get hasWorkingChanges(): boolean {
+    return this._hasWorkingChanges;
+  }
 
   /** Hash of the loaded commit currently at HEAD. */
   get headHash(): string | null {

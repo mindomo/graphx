@@ -5,6 +5,7 @@ import { GitService } from '../git-service';
 // git-service.test.ts).
 function mockExec(service: GitService, fn: (args: string[]) => Promise<string>) {
   (service as any).exec = fn;
+  (service as any).lookupObject = async () => undefined;
 }
 
 const HASH = 'abcdef1234567890abcdef1234567890abcdef12';

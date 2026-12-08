@@ -5,6 +5,8 @@ import type { BranchInfo } from '../types';
 // Access private exec method via prototype for mocking
 function mockExec(service: GitService, fn: (args: string[]) => Promise<string>) {
   (service as any).exec = fn;
+  // No long-lived cat-file reader: object reads take their one-off command path.
+  (service as any).lookupObject = async () => undefined;
 }
 
 function branch(name: string, over: Partial<BranchInfo> = {}): BranchInfo {
@@ -627,7 +629,7 @@ describe('GitService', () => {
       expect(commits[0].subject).toBe('Uncommitted changes (2)');
     });
 
-    it('does NOT prepend UNCOMMITTED when working tree is clean', async () => {
+    it('still prepends UNCOMMITTED (with no changed files) when the working tree is clean', async () => {
       mockExec(service, async (args) => {
         if (args.includes('--porcelain') && !args.includes('diff')) return '';
         if (args.includes('log') && !args.includes('--no-walk')) return logLine;
@@ -637,7 +639,8 @@ describe('GitService', () => {
       });
 
       const commits = await service.log();
-      expect(commits[0]?.hash).not.toBe('UNCOMMITTED');
+      expect(commits[0]?.hash).toBe('UNCOMMITTED');
+      expect(JSON.parse(commits[0].body).files).toBe(0);
     });
   });
 

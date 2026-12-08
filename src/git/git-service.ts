@@ -9,6 +9,14 @@ import { LruCache } from '../utils/lru-cache';
 import { decodeContent, resolveFallbackEncoding } from './text-decoding';
 import { resolveGitDirs } from '../services/file-watcher-helpers';
 import { mapLimit } from '../utils/map-limit';
+import { CatFileReader, CatFileUnavailableError, type CatFileObject } from './cat-file-batch';
+
+/** How long an unused `git cat-file` reader stays open. Short, because an
+ *  open reader holds pack files, which on Windows `git gc` can't delete. */
+const CAT_FILE_IDLE_MS = 5000;
+
+/** Largest image {@link GitService.getImageBase64} loads. */
+const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 
 /** Default max bytes per stdout/stderr stream for a single git invocation.
  *  Picked to comfortably hold large log/diff output (e.g. `git log --all`
@@ -180,6 +188,44 @@ export class GitService {
 
   constructor(private repoPath: string) {}
 
+  // Long-lived `git cat-file` processes for object reads (file snapshots,
+  // ref → commit, parents, does-this-path-exist): one spawn per burst of reads
+  // instead of one per read. See CatFileReader for which names are safe.
+  private contentsReader = this.createObjectReader('batch');
+  private infoReader = this.createObjectReader('batch-check');
+
+  private createObjectReader(mode: 'batch' | 'batch-check'): CatFileReader {
+    return new CatFileReader({
+      mode,
+      idleMs: CAT_FILE_IDLE_MS,
+      timeoutMs: () => this.defaultTimeoutMs,
+      spawn: () => spawn(getGitBinaryPath(), ['cat-file', `--${mode}`], { cwd: this.repoPath, env: this.spawnEnv() }),
+    });
+  }
+
+  /**
+   * Looks `spec` up through a long-lived cat-file reader: `batch` gives the
+   * object's contents (left out above `maxBytes`), `batch-check` only its
+   * oid/type/size. `null` = no such object; `undefined` = the reader can't
+   * answer, so the caller runs its one-off git command instead.
+   */
+  private async lookupObject(mode: 'batch' | 'batch-check', spec: string, maxBytes?: number): Promise<CatFileObject | null | undefined> {
+    const reader = mode === 'batch' ? this.contentsReader : this.infoReader;
+    if (reader.disabled || !CatFileReader.canSend(spec)) return undefined;
+    try {
+      return await reader.request(spec, maxBytes);
+    } catch (err) {
+      if (err instanceof CatFileUnavailableError) return undefined;
+      throw err;
+    }
+  }
+
+  /** Closes the long-lived cat-file processes. Not final: the next read starts them again. */
+  dispose(): void {
+    this.contentsReader.close();
+    this.infoReader.close();
+  }
+
   /**
    * Override the default per-command timeout (in milliseconds). Non-positive
    * or non-finite values are ignored, keeping the built-in fallback. Wired to
@@ -296,6 +342,8 @@ export class GitService {
 
   setExtraEnv(env: Record<string, string>): void {
     this.extraEnv = env;
+    // Running readers keep the environment they started with.
+    this.dispose();
   }
 
   /**
@@ -348,6 +396,9 @@ export class GitService {
    */
   async resolveDiffBaseRef(commitHash: string): Promise<string> {
     this.assertSafeRef(commitHash, 'resolveDiffBaseRef');
+    const parent = await this.lookupObject('batch-check', `${commitHash}~1`);
+    if (parent) return parent.oid;
+    if (parent === null) return this.getEmptyTreeRef();
     try {
       const parent = (await this.exec(['rev-parse', '--verify', '--quiet', `${commitHash}~1`], { silent: true })).trim();
       if (parent) return parent;
@@ -366,9 +417,14 @@ export class GitService {
    * the editor (a brand-new file has no HEAD/index version to diff against).
    */
   async getEmptyTreeRef(): Promise<string> {
-    const format = (await this.exec(['rev-parse', '--show-object-format'], { silent: true })).trim();
-    return GitService.EMPTY_TREE[format] ?? GitService.EMPTY_TREE.sha1;
+    // A repo's hash algorithm never changes: ask once (a failure is retried).
+    this.emptyTreeRef ??= this.exec(['rev-parse', '--show-object-format'], { silent: true })
+      .then(out => GitService.EMPTY_TREE[out.trim()] ?? GitService.EMPTY_TREE.sha1)
+      .catch(err => { this.emptyTreeRef = null; throw err; });
+    return this.emptyTreeRef;
   }
+
+  private emptyTreeRef: Promise<string> | null = null;
 
   /** Files changed and lines added/removed by a commit, against its first
    *  parent (the empty tree for a root commit), as `git diff --shortstat`. */
@@ -479,6 +535,11 @@ export class GitService {
   async fileExistsAtRef(ref: string, file: string): Promise<boolean> {
     if (ref !== '') this.assertSafeRef(ref, 'fileExistsAtRef');
     this.assertSafePath(file, 'fileExistsAtRef');
+    // `:<path>` reads the index, which a long-lived reader would see stale.
+    if (ref !== '') {
+      const obj = await this.lookupObject('batch-check', `${ref}:${file}`);
+      if (obj !== undefined) return obj !== null;
+    }
     try {
       await this.exec(['cat-file', '-e', `${ref}:${file}`], { silent: true });
       return true;
@@ -996,10 +1057,12 @@ export class GitService {
   }
 
   /**
-   * The synthetic "Uncommitted changes (N)" row shown at the top of the graph,
-   * or null when the working tree and index are clean (or status fails, which
-   * is reported as a warning). Used by log() and by the panel's status-only
-   * refresh, which swaps just this row into the last loaded log.
+   * The synthetic "Working Changes" row shown at the top of the graph, also
+   * when the working tree and index are clean (its counts are then 0); null
+   * only when status fails, which is reported as a warning. Its body is JSON:
+   * `{ staged, unstaged, files }` (files = changed paths). Used by log() and by
+   * the panel's status-only refresh, which swaps just this row into the last
+   * loaded log.
    */
   async uncommittedRow(): Promise<Commit | null> {
     try {
@@ -1011,7 +1074,6 @@ export class GitService {
       // only pathological case is a large *non-ignored* untracked tree, which
       // is rare and which we accept in exchange for accurate counts.
       const entries = parseStatusPorcelainZ(await this.exec(['status', '--porcelain', '-z', '-uall']));
-      if (entries.length === 0) return null;
       let staged = 0, unstaged = 0;
       for (const { x, y } of entries) {
         if (x !== ' ' && x !== '?') staged++;
@@ -1024,7 +1086,7 @@ export class GitService {
         parents: [],
         refs: [],
         subject: `Uncommitted changes (${entries.length})`,
-        body: JSON.stringify({ staged, unstaged }),
+        body: JSON.stringify({ staged, unstaged, files: entries.length }),
         author: { name: '', email: '', date: '' },
         committer: { name: '', email: '', date: '' },
       };
@@ -1293,7 +1355,16 @@ export class GitService {
         return decodeContent(await readFile(full), this.fallbackEncoding);
       }
       const spec = source.kind === 'index' ? `:${file}` : `${source.ref}:${file}`;
-      if (source.kind === 'ref') this.assertSafeRef(source.ref, 'read file content');
+      if (source.kind === 'ref') {
+        this.assertSafeRef(source.ref, 'read file content');
+        // Not the index side: a long-lived reader would see a stale index.
+        const obj = await this.lookupObject('batch', spec, MAX_DIFF_CONTENT_BYTES);
+        if (obj !== undefined) {
+          // Missing (one side of an add/delete) or not a file (a submodule): empty, as below.
+          if (obj === null || obj.type !== 'blob') return '';
+          return obj.data === undefined ? null : decodeContent(obj.data, this.fallbackEncoding);
+        }
+      }
       return await this.exec(['show', spec], { silent: true, decode: 'content', maxBufferBytes: MAX_DIFF_CONTENT_BYTES });
     } catch (err) {
       if (err instanceof GitError && err.exitCode === null && / exceeded \d+ bytes$/.test(err.stderr)) return null;
@@ -1659,7 +1730,16 @@ export class GitService {
   /** The commit each ref points at (full hashes, in order); throws if one does not resolve. */
   async resolveCommits(refs: string[]): Promise<string[]> {
     for (const ref of refs) this.assertSafeRef(ref, 'rev-parse');
-    const out = await this.exec(['rev-parse', ...refs.map(r => `${r}^{commit}`)], { silent: true });
+    // Runs on every file-watcher refresh (Compare Branches), so via the reader.
+    const objs = await Promise.all(refs.map(r => this.lookupObject('batch-check', `${r}^{commit}`)));
+    if (objs.every(o => o !== undefined)) {
+      const missing = refs.findIndex((_, i) => objs[i] === null);
+      if (missing !== -1) {
+        throw new GitError(`fatal: bad revision '${refs[missing]}^{commit}'`, 128, ['rev-parse', ...refs.map(r => `${r}^{commit}`)]);
+      }
+      return objs.map(o => (o as CatFileObject).oid);
+    }
+    const out =await this.exec(['rev-parse', ...refs.map(r => `${r}^{commit}`)], { silent: true });
     return out.split('\n').map(l => l.trim()).filter(Boolean);
   }
 
@@ -1740,6 +1820,12 @@ export class GitService {
       const hit = this.parentsCache.get(hash);
       if (hit) return hit;
     }
+    const viaReader = await this.commitParentsViaReader(hash);
+    if (viaReader !== undefined) {
+      if (viaReader === null) return [];
+      if (cacheable) this.parentsCache.set(hash, viaReader);
+      return viaReader;
+    }
     try {
       const raw = await this.exec(['log', '-1', '--format=%P', hash], { silent: true });
       const parents = raw.trim().split(/\s+/).filter(Boolean);
@@ -1749,6 +1835,29 @@ export class GitService {
       return parents;
     } catch {
       return [];
+    }
+  }
+
+  /**
+   * A commit's parents, `<hash>^1`, `^2`, … asked of the reader until one is
+   * missing. Revision syntax, not the raw commit's `parent` lines, so shallow
+   * boundaries and grafts count as `git log --format=%P` counts them.
+   * `null` = not a commit; `undefined` = reader unavailable.
+   */
+  private async commitParentsViaReader(hash: string): Promise<string[] | null | undefined> {
+    const parents: string[] = [];
+    // Most commits have one parent and merges two: ask for both up front,
+    // along with whether `hash` is a commit at all.
+    let specs = [`${hash}^{commit}`, `${hash}^1`, `${hash}^2`];
+    for (let first = true; ; first = false) {
+      const objs = await Promise.all(specs.map(s => this.lookupObject('batch-check', s)));
+      if (objs.some(o => o === undefined)) return undefined;
+      if (first && objs.shift() === null) return null;
+      for (const o of objs) {
+        if (!o) return parents;
+        parents.push(o.oid);
+      }
+      specs = [`${hash}^${parents.length + 1}`];
     }
   }
 
@@ -3514,7 +3623,14 @@ export class GitService {
     if (filePath.startsWith('/') || filePath.split(/[\\/]/).includes('..')) {
       throw new GitError(`Unsafe filePath: ${filePath}`, null, []);
     }
-    const MAX_IMAGE_SIZE = 50 * 1024 * 1024; // 50MB limit
+    const MAX_IMAGE_SIZE = MAX_IMAGE_BYTES;
+    const obj = await this.lookupObject('batch', `${ref}:${filePath}`, MAX_IMAGE_SIZE);
+    if (obj !== undefined) {
+      const args = ['show', `${ref}:${filePath}`];
+      if (obj === null || obj.type !== 'blob') throw new GitError(`fatal: path '${filePath}' does not exist in '${ref}'`, 128, args);
+      if (obj.data === undefined) throw new GitError('Image file too large', null, args);
+      return obj.data.toString('base64');
+    }
     return new Promise((resolve, reject) => {
       const proc = spawn(getGitBinaryPath(), ['show', `${ref}:${filePath}`], {
         cwd: this.repoPath,

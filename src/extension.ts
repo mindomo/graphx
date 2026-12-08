@@ -248,6 +248,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (repos.length > 0 && !repos.some(r => samePath(r.path, activeRepoPath))) {
       const firstRepo = repos[0].path;
       activeRepoPath = firstRepo;
+      activeGitService.dispose();
       activeGitService = new GitService(activeRepoPath);
       activeGitService.setDefaultTimeout(readTimeoutMs());
 
@@ -423,6 +424,7 @@ export function activate(context: vscode.ExtensionContext) {
   function switchToRepo(newPath: string) {
     if (samePath(newPath, activeRepoPath)) { return; }
     activeRepoPath = newPath;
+    activeGitService.dispose();
     activeGitService = new GitService(newPath);
     activeGitService.setDefaultTimeout(readTimeoutMs());
 

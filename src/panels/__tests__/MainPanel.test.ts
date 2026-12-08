@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } fr
 // assert the routing, refresh, sequence-guard, and error-handling behaviour.
 const H = vi.hoisted(() => {
   const git: Record<string, ReturnType<typeof vi.fn>> = {
+    dispose: vi.fn(),
     log: vi.fn(async () => []),
     logPinnedCommit: vi.fn(async () => []),
     getSignatureStatuses: vi.fn(async (_h: string[]) => ({} as Record<string, string>)),
@@ -171,7 +172,7 @@ vi.mock('../../services/file-icon-theme', () => ({
   loadFileIconTheme: vi.fn(async () => ({ theme: { iconUris: { file: 'uri:file' } }, resourceRoot: '/icons' })),
 }));
 
-import { MainPanel } from '../MainPanel';
+import { MainPanel, trimToLimit } from '../MainPanel';
 import { GitError } from '../../git/git-service';
 import { RepoDiscoveryService } from '../../services/repo-discovery';
 import { AvatarCache } from '../../services/avatar-cache';
@@ -347,6 +348,59 @@ it('getLog fetches log + branches and posts logData', async () => {
     const data = postedOfType('logData').at(-1)!;
     expect(data.payload!.hasMore).toBe(true);
     expect((data.payload!.commits as unknown[]).length).toBe(1);
+  });
+
+  it('a branch focus logs only that branch, keeps the filters, survives Load more and refreshes, and Back ends it', async () => {
+    H.git.log.mockResolvedValue([commit('aaaaaaa1')]);
+    const lastLogArgs = () => H.git.log.mock.calls.at(-1)![0] as { branches?: string[]; remoteFilter?: string[] };
+    await dispatch({ type: 'getLog', payload: { branches: ['main', 'dev'], remoteFilter: ['local'] } });
+
+    await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/heads/feature', keepFilters: true } });
+    expect(lastLogArgs().branches).toEqual(['refs/heads/feature']);
+    let data = postedOfType('logData').at(-1)!.payload!;
+    expect(data.focusBranch).toBe('refs/heads/feature');
+    // The filters the webview shows are still the user's own.
+    expect(data.branches).toEqual(['main', 'dev']);
+    expect(data.remoteFilter).toEqual(['local']);
+
+    // Load more names no focus: it stays, and so do the filters.
+    await dispatch({ type: 'getLog', payload: { limit: 500, keepFilters: true } });
+    expect(lastLogArgs().branches).toEqual(['refs/heads/feature']);
+    expect(postedOfType('logData').at(-1)!.payload!.focusBranch).toBe('refs/heads/feature');
+
+    await (MainPanel.currentPanel as unknown as { refreshAll(): Promise<void> }).refreshAll();
+    expect(lastLogArgs().branches).toEqual(['refs/heads/feature']);
+
+    await dispatch({ type: 'getLog', payload: { focusBranch: null, keepFilters: true } });
+    expect(lastLogArgs().branches).toEqual(['main', 'dev']);
+    data = postedOfType('logData').at(-1)!.payload!;
+    expect(data.focusBranch).toBeUndefined();
+    expect(data.branches).toEqual(['main', 'dev']);
+  });
+
+  it('picking branches in the filter ends a branch focus and applies the new filter', async () => {
+    H.git.log.mockResolvedValue([commit('aaaaaaa1')]);
+    await dispatch({ type: 'getLog', payload: { branches: ['main'] } });
+    await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/remotes/origin/x', keepFilters: true } });
+    await dispatch({ type: 'getLog', payload: { branches: undefined, focusBranch: null } });
+    const args = H.git.log.mock.calls.at(-1)![0] as { branches?: string[] };
+    expect(args.branches).toBeUndefined();
+    const data = postedOfType('logData').at(-1)!.payload!;
+    expect(data.focusBranch).toBeUndefined();
+    expect(data.branches).toBeUndefined();
+  });
+
+  it('a focused branch that no longer exists falls back to the full graph', async () => {
+    await dispatch({ type: 'getLog', payload: {} });
+    H.git.log.mockImplementation(async (opts?: { branches?: string[] }) => {
+      if (opts?.branches?.[0] === 'refs/heads/gone') throw new Error('unknown revision');
+      return [commit('aaaaaaa1')];
+    });
+    await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/heads/gone', keepFilters: true } });
+    const data = postedOfType('logData').at(-1)!.payload!;
+    expect(data.focusBranch).toBeUndefined();
+    expect((data.commits as unknown[]).length).toBe(1);
+    expect((H.git.log.mock.calls.at(-1)![0] as { branches?: string[] }).branches ?? []).toEqual([]);
   });
 
   it('openDiff for a commit builds the left URI from the resolved parent SHA, not the ~1 shorthand', async () => {
@@ -1466,14 +1520,14 @@ describe('MainPanel in the sidebar (webview view)', () => {
     (MainPanel as unknown as { sidebarView: unknown }).sidebarView = undefined;
   });
 
-  it('leaves the uncommitted row out of the sidebar graph', async () => {
+  it('keeps the uncommitted (Working Changes) row in the sidebar graph', async () => {
     const uncommitted = { ...commit('UNCOMMITTED'), hash: 'UNCOMMITTED', abbreviatedHash: 'UNCOMMITTED' };
     H.git.log.mockResolvedValue([uncommitted, commit('a1')]);
     const view = makeView();
     MainPanel.resolveSidebarView(view as never, extUri, '/repo');
     await dispatch({ type: 'getLog', payload: {} });
     const data = sidebarPosts(view).filter(m => m.type === 'logData').at(-1)!;
-    expect((data.payload!.commits as Array<{ hash: string }>).map(c => c.hash)).toEqual(['a1']);
+    expect((data.payload!.commits as Array<{ hash: string }>).map(c => c.hash)).toEqual(['UNCOMMITTED', 'a1']);
   });
 
   it('tells the sidebar which file the active diff shows, once per change', async () => {
@@ -1571,5 +1625,21 @@ describe('MainPanel in the sidebar (webview view)', () => {
     // Consumed: a later load does not reveal again.
     await dispatch({ type: 'getBranches' });
     expect(sidebarPosts(view).filter(m => m.type === 'revealCommit')).toHaveLength(1);
+  });
+});
+
+describe('trimToLimit', () => {
+  const rows = (...hashes: string[]) => hashes.map(hash => ({ hash }));
+
+  it('does not count the Working Changes row against the limit', () => {
+    // limit 2, fetched limit + 1 = 3 commits: there is more.
+    expect(trimToLimit(rows('UNCOMMITTED', 'a', 'b', 'c'), 2)).toEqual({ hasMore: true, commits: rows('UNCOMMITTED', 'a', 'b') });
+    // Exactly 2 commits: nothing more, and none dropped.
+    expect(trimToLimit(rows('UNCOMMITTED', 'a', 'b'), 2)).toEqual({ hasMore: false, commits: rows('UNCOMMITTED', 'a', 'b') });
+  });
+
+  it('works without the row', () => {
+    expect(trimToLimit(rows('a', 'b', 'c'), 2)).toEqual({ hasMore: true, commits: rows('a', 'b') });
+    expect(trimToLimit(rows('a', 'b'), 2)).toEqual({ hasMore: false, commits: rows('a', 'b') });
   });
 });

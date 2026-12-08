@@ -133,6 +133,7 @@ export const en: Record<string, string> = {
 
   // Graph
   'graph.uncommitted': 'Uncommitted ({staged} staged, {unstaged} unstaged)',
+  'graph.workingChanges': 'Working Changes',
   'graph.clickToOpenScm': 'Click to open Source Control',
   'graph.openLink': 'Open link',
   'graph.loading': 'Loading commits',
@@ -142,7 +143,6 @@ export const en: Record<string, string> = {
   'graph.loadMore': 'Load more commits',
   'graph.searchResults': 'Showing {count} search result{plural}',
   'graph.description': 'Description',
-  'graph.author': 'Author',
   'graph.date': 'Date',
   'graph.sha': 'SHA',
   'graph.notPushed': 'Not pushed',
@@ -165,6 +165,8 @@ export const en: Record<string, string> = {
   'amend.pushAfterWarning': 'Amending rewrites the commit, so this force-pushes and <span class="modal-emph modal-emph--danger">overwrites the remote branch</span>. --force-with-lease aborts if the remote has commits you haven\'t fetched.',
   'amend.amend': 'Amend',
   'graph.dblClickCheckout': 'Double-click to checkout: {ref}',
+  'graph.branchBadgeTooltip': 'Click to show only {ref}, double-click to checkout',
+  'graph.wipBranchTooltip': 'Click to show only {ref}',
 
   // Graph context menu
   'graph.checkoutHash': 'Checkout {hash}',
@@ -199,6 +201,8 @@ export const en: Record<string, string> = {
   'graph.copyCommitInfo': 'Copy Commit Info',
   'graph.collapseMerge': 'Collapse Merge',
   'graph.expandMerge': 'Expand Merge',
+  'graph.collapseBranch': 'Collapse Branch Commits',
+  'graph.expandBranch': 'Expand Branch Commits',
   'graph.collapseAllMerges': 'Collapse All Merges',
   'graph.expandAllMerges': 'Expand All Merges',
   'graph.hiddenCommits': '{count} commits hidden',
@@ -378,6 +382,9 @@ export const en: Record<string, string> = {
   'reflog.showInGraph': 'Show in Graph',
   'graph.pinnedBanner': 'Showing pinned commit {hash}',
   'graph.clearPinned': 'Clear',
+  'graph.focusBanner': 'Showing only {branch}',
+  'graph.focusBack': 'All Branches',
+  'graph.focusBackTooltip': 'Back to the graph of all branches',
   'reflog.dangling': 'Dangling commit - not reachable from any branch',
   'reflog.danglingTooltip': 'Dangling commit - not reachable from any branch.\nRight-click → Reset to recover it.',
   'reflog.searchPlaceholder': 'Search reflog (message, hash)',

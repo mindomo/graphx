@@ -228,6 +228,53 @@ describe('applyGraphFilters', () => {
     expect(elapsed).toBeLessThan(500);
   });
 
+  // feature (t <- f2 <- f1) forked from main at m1; main went on to m2.
+  const forked = () => [
+    c('t', ['f2'], [branch('feature')]),
+    c('f2', ['f1']),
+    c('f1', ['m1']),
+    c('m2', ['m1'], [branch('main')]),
+    c('m1'),
+  ];
+
+  it('a branch tip folds its own commits down to where it forked', () => {
+    const open = applyGraphFilters(forked(), { collapsed: none, simplify: false });
+    expect(open.foldState.get('t')).toBe('expanded');
+    expect(open.foldKind.get('t')).toBe('branch');
+    // m1 has two children, so folding main's tip would hide nothing.
+    expect(open.foldState.has('m2')).toBe(false);
+
+    const r = applyGraphFilters(forked(), { collapsed: new Set(['t']), simplify: false });
+    expect(hashes(r.commits)).toEqual(['t', 'm2', 'm1']);
+    expect(parentsOf(r.commits, 't')).toEqual(['m1']);
+    expect(r.collapsedCount.get('t')).toBe(2);
+    expect(r.hiddenBy.get('f1')).toBe('t');
+    expect(r.foldState.get('t')).toBe('collapsed');
+  });
+
+  it('a branch tip whose line reaches the root hangs from nothing when folded', () => {
+    const r = applyGraphFilters([c('t', ['a']), c('a', ['b']), c('b')], { collapsed: new Set(['t']), simplify: false });
+    expect(hashes(r.commits)).toEqual(['t']);
+    expect(parentsOf(r.commits, 't')).toEqual([]);
+    expect(r.collapsedCount.get('t')).toBe(2);
+  });
+
+  it('a merge at the top folds only what it merged, never its own line', () => {
+    const r = applyGraphFilters(merged(), { collapsed: none, simplify: false });
+    expect(r.foldKind.get('M')).toBe('merge');
+  });
+
+  it('expandableMerges leaves branch tips out (Collapse All Merges)', () => {
+    expect(expandableMerges(forked())).toEqual(new Set());
+    const raw = [
+      c('t', ['f2'], [branch('feature')]), c('f2', ['f1']), c('f1', ['m1']),
+      c('M', ['m1', 'x1']), c('x1', ['m1']), c('m1'),
+    ];
+    const r = applyGraphFilters(raw, { collapsed: none, simplify: false });
+    expect(r.foldKind).toEqual(new Map([['t', 'branch'], ['M', 'merge']]));
+    expect(expandableMerges(raw)).toEqual(new Set(['M']));
+  });
+
   it('expandableMerges matches foldState keys when nothing is collapsed', () => {
     const raw = nested();
     const r = applyGraphFilters(raw, { collapsed: none, simplify: false });

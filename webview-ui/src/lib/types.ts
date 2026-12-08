@@ -78,8 +78,10 @@ export interface GraphDotData {
   type: 'default' | 'head' | 'merge';
   localOnly: boolean;
   remoteTip: boolean;
-  /** Set on merges that can be folded. */
+  /** Set on merges and branch tips that can be folded. */
   fold?: 'collapsed' | 'expanded';
+  /** What folding hides: a merge's merged-in commits, or a branch tip's own. */
+  foldKind?: 'merge' | 'branch';
   /** Reflog-only commit (#64): drawn as a dashed hollow gray node. */
   unreachable?: boolean;
 }
@@ -96,6 +98,8 @@ export interface CommitGraphData {
   /** Full hash the graph is pinned to (reflog "Show in Graph" on a commit
    *  outside the loaded window). Absent on normal log payloads. */
   pinnedHash?: string;
+  /** The graph shows only this branch (a full ref) until Back; see getLog's `focusBranch`. */
+  focusBranch?: string;
   /** Simplify (#95) is on. Absent on pinned payloads. */
   simplifyGraph?: boolean;
   /** Collapsed merge hash -> number of commits hidden under it. */

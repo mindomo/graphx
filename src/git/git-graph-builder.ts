@@ -2,7 +2,7 @@
 // Copyright (c) SourceGit contributors, licensed under MIT License.
 
 import type { BranchInfo, Commit, GraphNode, ParentConnection } from './types';
-import type { FoldState } from './commit-filter';
+import type { FoldKind, FoldState } from './commit-filter';
 
 const COLOR_PALETTE = [
   '#63b0f4', '#73d13d', '#ff7a45', '#b37feb',
@@ -37,14 +37,17 @@ export interface GraphDot {
   type: 'default' | 'head' | 'merge';
   localOnly: boolean;
   remoteTip: boolean;
-  /** Set on merges that can be folded. */
+  /** Set on merges and branch tips that can be folded. */
   fold?: FoldState;
+  /** What folding it hides (set with fold). */
+  foldKind?: FoldKind;
   /** Reflog-only commit (#64): drawn as a dashed hollow gray node. */
   unreachable?: boolean;
 }
 
 export interface BuildGraphOptions {
   foldState?: ReadonlyMap<string, FoldState>;
+  foldKind?: ReadonlyMap<string, FoldKind>;
 }
 
 export interface FullGraphData {
@@ -484,7 +487,10 @@ export function buildFullGraph(
     else if (commit.parents.length > 1) dotType = 'merge';
     const dot: GraphDot = { center: position, color: dotColor, colorOverride: dotColorOverride, type: dotType, localOnly: isLocalOnly, remoteTip: isRemoteOnly };
     const fold = options.foldState?.get(commit.hash);
-    if (fold) dot.fold = fold;
+    if (fold) {
+      dot.fold = fold;
+      dot.foldKind = options.foldKind?.get(commit.hash) ?? 'merge';
+    }
     if (commit.unreachable) dot.unreachable = true;
     result.dots.push(dot);
     dotPaths.push(major);

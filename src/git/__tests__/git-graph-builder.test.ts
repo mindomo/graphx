@@ -471,7 +471,17 @@ describe('buildFullGraph fold flags', () => {
     const commits = [makeCommit('M', ['m1']), makeCommit('m1')];
     const full = buildFullGraph(commits, [], undefined, { foldState: new Map([['M', 'collapsed' as const]]) });
     expect(full.dots[0].fold).toBe('collapsed');
+    expect(full.dots[0].foldKind).toBe('merge');
     expect(full.dots[1].fold).toBeUndefined();
+  });
+
+  it('sets dot.foldKind from foldKind', () => {
+    const commits = [makeCommit('t', ['a']), makeCommit('a')];
+    const full = buildFullGraph(commits, [], undefined, {
+      foldState: new Map([['t', 'expanded' as const]]),
+      foldKind: new Map([['t', 'branch' as const]]),
+    });
+    expect(full.dots[0].foldKind).toBe('branch');
   });
 
   it('output is unchanged when options are omitted', () => {

@@ -785,7 +785,7 @@ describe('GitService — log() uncommitted porcelain branches', () => {
     expect(body.unstaged).toBe(2); // 1 unstaged + 1 untracked
   });
 
-  it('omits the UNCOMMITTED entry when porcelain is empty', async () => {
+  it('keeps the UNCOMMITTED (Working Changes) entry, with zero counts, when porcelain is empty', async () => {
     mockExec(service, async (args) => {
       if (args[0] === 'log') return record();
       if (args[0] === 'stash') return '';
@@ -793,7 +793,8 @@ describe('GitService — log() uncommitted porcelain branches', () => {
       return '';
     });
     const commits = await service.log();
-    expect(commits[0].hash).toBe('c1');
+    expect(commits.map(c => c.hash)).toEqual(['UNCOMMITTED', 'c1']);
+    expect(JSON.parse(commits[0].body)).toEqual({ staged: 0, unstaged: 0, files: 0 });
   });
 
   it('warns when porcelain exec fails (and still returns commits)', async () => {

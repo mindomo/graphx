@@ -85,8 +85,9 @@ describe('Graph pipeline integration', () => {
     const branches = await svc.branches();
     const g = buildFullGraph(commits, branches);
 
-    // Newest commit should be the head.
-    expect(g.dots[0].type).toBe('head');
+    // Newest commit should be the head (row 0 is the Working Changes row).
+    expect(commits[0].hash).toBe('UNCOMMITTED');
+    expect(g.dots[1].type).toBe('head');
   });
 
   it('handles diamond topology (two branches that re-converge)', async () => {

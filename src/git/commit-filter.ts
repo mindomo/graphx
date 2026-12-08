@@ -10,6 +10,14 @@ import type { Commit } from './types';
 
 export type FoldState = 'collapsed' | 'expanded';
 
+/**
+ * What folding a commit hides:
+ * - `merge`: the commits a merge brought in (its non-first parents' side);
+ * - `branch`: a branch tip's own commits (every parent's side), down to where
+ *   they join a line that stays visible.
+ */
+export type FoldKind = 'merge' | 'branch';
+
 /** hiddenBy value for commits hidden by Simplify (not by a collapsed merge). */
 export const SIMPLIFIED = '__simplified__';
 
@@ -23,8 +31,10 @@ export interface GraphFilterResult {
   commits: Commit[];
   /** Kept commit -> number of Simplify-hidden commits directly beneath it. */
   simplifiedCount: Map<string, number>;
-  /** Every visible merge that can be folded, with its current state. */
+  /** Every visible merge or branch tip that can be folded, with its current state. */
   foldState: Map<string, FoldState>;
+  /** The kind of every entry in foldState. */
+  foldKind: Map<string, FoldKind>;
   /** Collapsed visible merge -> number of commits hidden under it. */
   collapsedCount: Map<string, number>;
   /** Hidden hash -> outermost collapsed merge hiding it, or SIMPLIFIED. */
@@ -51,17 +61,23 @@ function childrenOf(commits: readonly Commit[], inWindow: ReadonlySet<string>): 
   return children;
 }
 
-function expandableIn(commits: readonly Commit[], inWindow: ReadonlySet<string>, children: Map<string, string[]>): Set<string> {
-  // M can fold iff some non-first parent P is loaded and M is P's only child:
-  // any other child of P either reaches P from M's first parent or keeps P
-  // visible, so folding through P would hide nothing.
-  const result = new Set<string>();
+function expandableIn(commits: readonly Commit[], inWindow: ReadonlySet<string>, children: Map<string, string[]>): Map<string, FoldKind> {
+  // A commit can fold iff some parent P it would drop is loaded and the commit
+  // is P's only child: any other child of P keeps P visible (or reaches it
+  // through a parent that stays), so folding through P would hide nothing.
+  // A merge drops its non-first parents (also when it is a tip: folding a
+  // merge never hides its own line); a non-merge branch tip (no loaded child)
+  // drops its parent. git log prints children before parents, so a commit
+  // with no loaded child really is a tip.
+  const result = new Map<string, FoldKind>();
   for (const commit of commits) {
-    if (commit.parents.length < 2 || isPinnedRow(commit)) continue;
-    for (let j = 1; j < commit.parents.length; j++) {
+    if (commit.parents.length === 0 || isPinnedRow(commit)) continue;
+    const merge = commit.parents.length > 1;
+    if (!merge && children.has(commit.hash)) continue;
+    for (let j = merge ? 1 : 0; j < commit.parents.length; j++) {
       const p = commit.parents[j];
       if (inWindow.has(p) && children.get(p)?.length === 1) {
-        result.add(commit.hash);
+        result.set(commit.hash, merge ? 'merge' : 'branch');
         break;
       }
     }
@@ -69,10 +85,14 @@ function expandableIn(commits: readonly Commit[], inWindow: ReadonlySet<string>,
   return result;
 }
 
-/** Merges in the loaded window that collapsing would actually shrink. */
+/** Merges (not branch tips) in the loaded window that collapsing would actually shrink. */
 export function expandableMerges(raw: readonly Commit[]): Set<string> {
   const inWindow = new Set(raw.map(c => c.hash));
-  return expandableIn(raw, inWindow, childrenOf(raw, inWindow));
+  const result = new Set<string>();
+  for (const [hash, kind] of expandableIn(raw, inWindow, childrenOf(raw, inWindow))) {
+    if (kind === 'merge') result.add(hash);
+  }
+  return result;
 }
 
 export function applyGraphFilters(raw: readonly Commit[], opts: GraphFilterOptions): GraphFilterResult {
@@ -84,11 +104,13 @@ export function applyGraphFilters(raw: readonly Commit[], opts: GraphFilterOptio
   const hiddenBy = new Map<string, string>();
   const simplifiedCount = new Map<string, number>();
   const foldState = new Map<string, FoldState>();
+  const foldKind = new Map<string, FoldKind>();
   const collapsedCount = new Map<string, number>();
 
   // ── Collapse ──
   // A commit is hidden once every child edge into it is either dropped (a
-  // collapsed merge's non-first parent) or comes from a hidden child.
+  // collapsed merge's non-first parent, any parent of a collapsed branch tip)
+  // or comes from a hidden child.
   const folding = [...opts.collapsed].filter(h => expandable.has(h));
   const collapsedSet = new Set(folding);
   if (folding.length > 0) {
@@ -104,8 +126,10 @@ export function applyGraphFilters(raw: readonly Commit[], opts: GraphFilterOptio
       }
     };
     for (const m of folding) {
-      const seen = new Set<string>([byHash.get(m)!.parents[0]]);
-      for (const p of byHash.get(m)!.parents.slice(1)) {
+      const tip = expandable.get(m) === 'branch';
+      const parents = byHash.get(m)!.parents;
+      const seen = new Set<string>(tip ? [] : [parents[0]]);
+      for (const p of tip ? parents : parents.slice(1)) {
         if (!inWindow.has(p) || seen.has(p)) continue;
         seen.add(p);
         settle(p, m);
@@ -137,12 +161,27 @@ export function applyGraphFilters(raw: readonly Commit[], opts: GraphFilterOptio
     for (const [h, by] of hiddenBy) hiddenBy.set(h, outermost(by));
   }
 
+  // A collapsed branch tip hangs from the first commit of its first-parent
+  // line that stays visible (none when the whole line down to the root folded).
+  const firstShownAncestor = (tip: Commit): string[] => {
+    let p: string | undefined = tip.parents[0];
+    while (p !== undefined && hiddenBy.has(p)) p = byHash.get(p)!.parents[0];
+    return p === undefined ? [] : [p];
+  };
+
   let visible: Commit[] = [];
   for (const commit of raw) {
     if (hiddenBy.has(commit.hash)) continue;
-    visible.push(collapsedSet.has(commit.hash) ? { ...commit, parents: [commit.parents[0]] } : commit);
-    if (expandable.has(commit.hash)) {
+    const kind = expandable.get(commit.hash);
+    if (collapsedSet.has(commit.hash)) {
+      const parents = kind === 'branch' ? firstShownAncestor(commit) : [commit.parents[0]];
+      visible.push({ ...commit, parents });
+    } else {
+      visible.push(commit);
+    }
+    if (kind) {
       foldState.set(commit.hash, collapsedSet.has(commit.hash) ? 'collapsed' : 'expanded');
+      foldKind.set(commit.hash, kind);
     }
   }
   for (const by of hiddenBy.values()) {
@@ -155,9 +194,9 @@ export function applyGraphFilters(raw: readonly Commit[], opts: GraphFilterOptio
   }
 
   if (hiddenBy.size === 0 && !opts.simplify) {
-    return { commits: raw as Commit[], simplifiedCount, foldState, collapsedCount, hiddenBy };
+    return { commits: raw as Commit[], simplifiedCount, foldState, foldKind, collapsedCount, hiddenBy };
   }
-  return { commits: visible, simplifiedCount, foldState, collapsedCount, hiddenBy };
+  return { commits: visible, simplifiedCount, foldState, foldKind, collapsedCount, hiddenBy };
 }
 
 function simplify(

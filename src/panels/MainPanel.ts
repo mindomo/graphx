@@ -9,7 +9,7 @@ import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAut
 import { buildClassicRebaseCommand } from '../git/classic-rebase';
 import { buildFullGraph, type FullGraphData } from '../git/git-graph-builder';
 import { applyGraphFilters, expandableMerges, SIMPLIFIED } from '../git/commit-filter';
-import type { BranchInfo, Commit, CommitGraphData } from '../git/types';
+import type { BranchInfo, Commit, CommitGraphData, LogOptions } from '../git/types';
 import { compileBranchColorRules, makeBranchColorResolver } from '../git/branch-color-resolver';
 import { resolveGraphColors } from '../git/graph-colors';
 import { triggerVSCodeGitAuth } from '../git/vscode-git-bridge';
@@ -79,6 +79,17 @@ function viewHost(view: vscode.WebviewView): GraphHost {
   };
 }
 
+/**
+ * A log fetched with `limit + 1` commits, cut to `limit`: hasMore when git
+ * returned more. The Working Changes row on top isn't a commit, so it doesn't
+ * count against the limit.
+ */
+export function trimToLimit<T extends { hash: string }>(fetched: T[], limit: number): { hasMore: boolean; commits: T[] } {
+  const extra = fetched[0]?.hash === 'UNCOMMITTED' ? 1 : 0;
+  const hasMore = fetched.length - extra > limit;
+  return { hasMore, commits: hasMore ? fetched.slice(0, limit + extra) : fetched };
+}
+
 /** "Compare with current branch" from a graph; base undefined = the current branch. */
 export interface CompareRequest {
   repoPath: string;
@@ -115,12 +126,15 @@ export class MainPanel {
   private currentLimit = 1000;
   private currentRemoteFilter: string[] | undefined = undefined;
   private currentBranchFilter: string[] | undefined = undefined;
+  /** A branch label was clicked: the log shows only this full ref until Back.
+   *  Overrides the branch filter without replacing it, and is never saved. */
+  private focusedBranch: string | undefined = undefined;
   private isFirstGetLog = true;
   private graphStateRestored = false;
   private simplifyGraph = false;
   private collapsedMerges = new Set<string>();
   /** Last normal (unpinned) log, so view toggles re-render without git log. */
-  private rawLog: { commits: Commit[]; branches: BranchInfo[]; hasMore: boolean; remoteFilter: string[] | undefined; branchFilter: string[] | undefined; limit: number } | null = null;
+  private rawLog: { commits: Commit[]; branches: BranchInfo[]; hasMore: boolean; remoteFilter: string[] | undefined; branchFilter: string[] | undefined; focus: string | undefined; limit: number } | null = null;
   /** Layout of the unfiltered rawLog, reused when every view filter is off. */
   private fullGraphCache: { raw: Commit[]; data: FullGraphData } | null = null;
   private logSequence = 0;
@@ -610,12 +624,14 @@ export class MainPanel {
     this.multiCommitSectionsSequence.issue();
 
     this.repoPath = newPath;
+    this.gitService.dispose();
     this.gitService = this.createGitService(newPath);
 
     this.allConflictFiles = [];
     this.isFirstGetLog = true;
     this.currentRemoteFilter = undefined;
     this.currentBranchFilter = undefined;
+    this.focusedBranch = undefined;
     // Collapsed merges are hashes of the old repo; Simplify is a view mode and stays.
     this.collapsedMerges.clear();
     this.rawLog = null;
@@ -842,12 +858,18 @@ export class MainPanel {
           const requestedLimit = message.payload.limit ?? readInitialCommitCount();
           this.currentLimit = requestedLimit;
           // On first load, apply saved filter if the webview didn't specify one.
-          const effectiveFilter = this.isFirstGetLog && message.payload.remoteFilter === undefined
-            ? MainPanel.savedRemoteFilter
-            : message.payload.remoteFilter;
-          const effectiveBranchFilter = this.isFirstGetLog && message.payload.branches === undefined
-            ? MainPanel.savedBranchFilter
-            : message.payload.branches;
+          if (message.payload.focusBranch !== undefined) this.focusedBranch = message.payload.focusBranch ?? undefined;
+          const keepFilters = message.payload.keepFilters === true && !this.isFirstGetLog;
+          const effectiveFilter = keepFilters
+            ? this.currentRemoteFilter
+            : this.isFirstGetLog && message.payload.remoteFilter === undefined
+              ? MainPanel.savedRemoteFilter
+              : message.payload.remoteFilter;
+          const effectiveBranchFilter = keepFilters
+            ? this.currentBranchFilter
+            : this.isFirstGetLog && message.payload.branches === undefined
+              ? MainPanel.savedBranchFilter
+              : message.payload.branches;
           this.isFirstGetLog = false;
           this.restoreGraphState();
           this.currentRemoteFilter = effectiveFilter;
@@ -855,12 +877,11 @@ export class MainPanel {
           const logPayload = { ...message.payload, remoteFilter: effectiveFilter, branches: effectiveBranchFilter, limit: requestedLimit + 1, sortOrder, includeReflog: readShowReflogCommits() };
           const seq = ++this.logSequence;
           const [allFetched, logBranches] = await Promise.all([
-            this.gitService.log(logPayload),
+            this.focusedLog(logPayload),
             this.gitService.branches(),
           ]);
           if (seq !== this.logSequence) break;
-          const hasMore = allFetched.length > requestedLimit;
-          const commits = hasMore ? allFetched.slice(0, requestedLimit) : allFetched;
+          const { hasMore, commits } = trimToLimit(allFetched, requestedLimit);
           this.post({
             type: 'logData',
             payload: this.buildLogPayload(commits, logBranches, hasMore, effectiveFilter, effectiveBranchFilter, requestedLimit),
@@ -932,6 +953,8 @@ export class MainPanel {
             this.gitService.branches(),
           ]);
           if (pinnedSeq !== this.logSequence) break;
+          // A pinned slice replaces the branch focus; the pin's Clear returns to all branches.
+          this.focusedBranch = undefined;
           const pinnedColorResolver = this.makeBranchColorResolver();
           const pinnedGraph = pinnedCommits.length > 0
             ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver)
@@ -2448,10 +2471,7 @@ export class MainPanel {
     limit: number,
     viewOnly = false,
   ): CommitGraphData {
-    // The sidebar graph has no "Uncommitted changes" row: Source Control,
-    // right above it, already lists those changes.
-    if (this.panel.kind === 'sidebar' && commits[0]?.hash === 'UNCOMMITTED') commits = commits.slice(1);
-    this.rawLog = { commits, branches, hasMore, remoteFilter, branchFilter, limit };
+    this.rawLog = { commits, branches, hasMore, remoteFilter, branchFilter, focus: this.focusedBranch, limit };
     const filtered = applyGraphFilters(commits, { collapsed: this.collapsedMerges, simplify: this.simplifyGraph });
     let layout: FullGraphData;
     if (filtered.commits.length === 0) {
@@ -2461,6 +2481,7 @@ export class MainPanel {
     } else {
       layout = buildFullGraph(filtered.commits, branches, this.makeBranchColorResolver(), {
         foldState: filtered.foldState,
+        foldKind: filtered.foldKind,
       });
       if (filtered.commits === commits) this.fullGraphCache = { raw: commits, data: layout };
     }
@@ -2494,12 +2515,30 @@ export class MainPanel {
       branches: branchFilter,
       simplifyGraph: this.simplifyGraph,
     };
+    if (this.focusedBranch) payload.focusBranch = this.focusedBranch;
     if (filtered.collapsedCount.size > 0) payload.collapsedCount = Object.fromEntries(filtered.collapsedCount);
     if (filtered.simplifiedCount.size > 0) payload.simplifiedCount = Object.fromEntries(filtered.simplifiedCount);
     if (filtered.hiddenBy.size > 0) payload.hiddenHashes = [...filtered.hiddenBy.keys()];
     if (graphParents) payload.graphParents = graphParents;
     if (viewOnly) payload.viewOnly = true;
     return payload;
+  }
+
+  /**
+   * `git log` for the graph: only the focused branch while one is focused.
+   * When that log fails (the branch was deleted or renamed) the focus ends
+   * and the normal log runs, so the graph never gets stuck on an error.
+   */
+  private async focusedLog(options: LogOptions): Promise<Commit[]> {
+    const focus = this.focusedBranch;
+    if (!focus) return this.gitService.log(options);
+    try {
+      return await this.gitService.log({ ...options, branches: [focus] });
+    } catch (err) {
+      if (this.focusedBranch !== focus) throw err;
+      this.focusedBranch = undefined;
+      return this.gitService.log(options);
+    }
   }
 
   /** Re-render the last log with the current view state (no git call). */
@@ -2565,8 +2604,7 @@ export class MainPanel {
       const logArgs = { limit: refreshLimit + 1, sortOrder, remoteFilter, branches: branchFilter, includeReflog: readShowReflogCommits() };
 
       const buildLogData = (allFetched: Awaited<ReturnType<typeof this.gitService.log>>, branches: Awaited<ReturnType<typeof this.gitService.branches>>) => {
-        const hasMore = allFetched.length > refreshLimit;
-        const allCommits = hasMore ? allFetched.slice(0, refreshLimit) : allFetched;
+        const { hasMore, commits: allCommits } = trimToLimit(allFetched, refreshLimit);
         // Until the first getLog, mirror the graph view state it will restore.
         if (this.isFirstGetLog) this.restoreGraphState();
         return this.buildLogPayload(allCommits, branches, hasMore, remoteFilter, branchFilter, this.currentLimit);
@@ -2575,22 +2613,20 @@ export class MainPanel {
       const raw = this.rawLog;
       const sameFilter = (a: string[] | undefined, b: string[] | undefined) =>
         JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
-      if (scope === 'status' && this.panel.kind === 'sidebar' && raw && !this.isFirstGetLog) {
-        // A working-tree/index edit only changes the uncommitted row, which the
-        // sidebar graph doesn't show.
-      } else if (
+      if (
         scope === 'status' && raw && !this.isFirstGetLog
         && raw.limit === this.currentLimit
         && sameFilter(raw.remoteFilter, remoteFilter) && sameFilter(raw.branchFilter, branchFilter)
+        && raw.focus === this.focusedBranch
       ) {
         // A working-tree/index edit can't move any commit or ref: only the
-        // "Uncommitted changes" row can appear, disappear or change its count.
-        // Swap that row into the last loaded log instead of re-running a
-        // `git log` over the whole loaded window on every save.
+        // "Working Changes" row can change its counts. Swap that row into the
+        // last loaded log instead of re-running a `git log` over the whole
+        // loaded window on every save.
         const row = await this.gitService.uncommittedRow();
         if (repoGeneration !== this.repoGeneration || this.rawLog !== raw) return;
         const real = raw.commits[0]?.hash === 'UNCOMMITTED' ? raw.commits.slice(1) : raw.commits;
-        const commits = row ? [row, ...real] : real;
+        const commits = row && real.length > 0 ? [row, ...real] : real;
         this.post({
           type: 'logData',
           payload: this.buildLogPayload(commits, raw.branches, raw.hasMore, raw.remoteFilter, raw.branchFilter, raw.limit),
@@ -2599,14 +2635,14 @@ export class MainPanel {
         // branches is still needed to colour the graph, but the rest of the ref
         // data and the sidebar can't have changed from a working-tree edit.
         const [allFetched, branches] = await Promise.all([
-          this.gitService.log(logArgs),
+          this.focusedLog(logArgs),
           this.gitService.branches(),
         ]);
         if (repoGeneration !== this.repoGeneration) return;
         this.post({ type: 'logData', payload: buildLogData(allFetched, branches) });
       } else {
         const [allFetched, head, branches, tags, remotes, stashes, worktrees, bisect] = await Promise.all([
-          this.gitService.log(logArgs),
+          this.focusedLog(logArgs),
           this.gitService.head(),
           this.gitService.branches(),
           this.gitService.tags(),
@@ -2801,6 +2837,7 @@ export class MainPanel {
   private dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.gitService.dispose();
     if (this.panel.kind === 'sidebar') {
       if (MainPanel.sidebarView === this) MainPanel.sidebarView = undefined;
       while (this.disposables.length) this.disposables.pop()?.dispose();

@@ -47,7 +47,7 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 | Feature                 | Description                                                                                                           |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | **Graph Visualization** | Interactive commit graph with color-coded branch rails and merge lines, drawn with rounded curves or angular elbows (`gitGraphPlus.graphStyle`) |
-| **Simplify & Collapse Merges** | Simplify hides linear runs and keeps branch tips, merges, and fork points; fold any merge (click its dot or press ←/→) or all of them at once, with a `+N` badge for hidden commits |
+| **Simplify & Collapse Merges** | Simplify hides linear runs and keeps branch tips, merges, and fork points; fold any merge or branch tip (click the chevron in front of the graph or press ←/→), or all merges at once, with a `+N` badge for hidden commits |
 | **Reflog Commits**      | Optionally show reflog-only commits (e.g. pre-rebase originals) in the graph, drawn with gray lines and dashed nodes |
 | **Commit Ordering**     | Topological ordering like Fork for clear branch history                                                               |
 | **Three Views**         | **Graph** for visual history, **Reflog** for git reference log history, **Statistics** for analytics                  |
@@ -59,9 +59,10 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 | **Jump to HEAD**        | A button beside the search box scrolls to the current HEAD commit (emphasized when off-screen); search also matches the `HEAD` keyword |
 | **Keyboard Navigation** | Move the graph selection with arrow keys; Ctrl/Cmd jumps to the first parent or newest child, remembering the path back. Ctrl/Cmd+1/2/3 switch views, Ctrl/Cmd+F searches, Ctrl/Cmd+R refreshes |
 | **Branch Filter**       | Show only commits reachable from one or more selected branches, or filter by local/remote source                     |
-| **Uncommitted Changes** | The editor graph shows pending uncommitted changes as a virtual node. Clicking it opens the VS Code SCM view for staging/committing. |
+| **Show One Branch**     | Click a branch label in the graph to see only that branch's history; **← All Branches** above the graph brings the full graph back |
+| **Working Changes** | The top row of both graphs shows the number of changed files and the current branch. Clicking it opens the VS Code SCM view for staging/committing. |
 | **Push Status**         | Blue dot for local-only commits (not pushed), gray dot for remote-only commits (remote ahead)                         |
-| **Avatars & Dates**     | Your own pictures from `~/.config/git/avatars`, Gravatar/GitHub avatars, locally generated ones for offline use, or names only; absolute, relative, or custom-format dates |
+| **Avatars & Dates**     | Each commit's node is its author's picture. Your own pictures from `~/.config/git/avatars`, Gravatar/GitHub avatars, locally generated ones for offline use, or names only; absolute, relative, or custom-format dates |
 | **Themes**              | Full support for light, dark, and high-contrast VS Code themes                                                        |
 
 ### Branch & Tag Management
@@ -180,7 +181,7 @@ Git Graph Next adds its views to VS Code's own Source Control panel, next to Cha
 
 | Feature                 | Description                                                                              |
 | ----------------------- | ---------------------------------------------------------------------------------------- |
-| **Graph View**          | A compact graph with each commit's message, author avatar and age (`1h`, `2d`, `3w`, `1y`), loaded without the syntax highlighter so it opens quickly. Rest the pointer on a commit for a second to see its author, age, short hash, files changed, lines added/removed and full message in a panel below it; right-click for the full commit menu, or open it in the editor graph |
+| **Graph View**          | A compact graph with each commit's author avatar on its node, message and age (`1h`, `2d`, `3w`, `1y`), loaded without the syntax highlighter so it opens quickly. Rest the pointer on a commit for a second to see its author, age, short hash, files changed, lines added/removed and full message in a panel below it; right-click for the full commit menu, or open it in the editor graph |
 | **Changed Files**       | Double-click a commit (or press Enter) to replace the graph with the files it changed, as a tree or a list with your file icon theme (Seti, the default, included) and each file's lines added and removed (`+12 -3`); click a file to open VS Code's diff editor. Back (or Esc) returns to the same place in the graph |
 | **Commit Message & Details** | Above the file list: the commit message with clickable links, the author, the age and the refs. Show or hide it with the info button |
 | **Follows the Diff Editor** | The file whose diff is open stays selected, also when Next/Previous Change (`Alt+F5`) or a tab switch moves to another file |

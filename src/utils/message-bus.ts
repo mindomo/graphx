@@ -28,7 +28,13 @@ export interface ModalDefaults {
 // Messages from Webview → Extension
 export type WebviewMessage =
   | { type: 'webviewReady' }
-  | { type: 'getLog'; payload: { branch?: string; branches?: string[]; limit?: number; skip?: number; remoteFilter?: string[] } }
+  | { type: 'getLog'; payload: { branch?: string; branches?: string[]; limit?: number; skip?: number; remoteFilter?: string[];
+    /** A branch label click: a full ref (`refs/heads/x`, `refs/remotes/o/x`) shows only that
+     *  branch, null goes back to all. Absent keeps the focus. */
+    focusBranch?: string | null;
+    /** Keep the current branch/remote filters (`branches`/`remoteFilter` are ignored):
+     *  Load more and branch focus, whose senders don't know the filters. */
+    keepFilters?: boolean } }
   | { type: 'getBranches' }
   | { type: 'getRepoList' }
   | { type: 'checkDirty'; payload?: { requestId?: string } }

@@ -9,6 +9,7 @@
   import { uiStore, BOTTOM_PANEL_MIN_RATIO, BOTTOM_PANEL_MAX_RATIO } from './lib/stores/ui.svelte';
   import { t } from './lib/i18n/index.svelte';
   import CommitGraph from './components/graph/CommitGraph.svelte';
+  import BranchFocusBar from './components/graph/BranchFocusBar.svelte';
   import BottomPanel from './components/layout/BottomPanel.svelte';
   import Toolbar from './components/layout/Toolbar.svelte';
   import SearchBar from './components/common/SearchBar.svelte';
@@ -407,6 +408,8 @@
         limit: commitStore.currentLimit || undefined,
         branches: branches.length > 0 ? [...branches] : undefined,
         remoteFilter: remoteFilter.length > 0 ? [...remoteFilter] : undefined,
+        // Picking branches in the filter ends a branch focus (a label click).
+        focusBranch: null,
       },
     });
   }
@@ -555,6 +558,7 @@
           <button class="banner-btn pinned-clear" onclick={clearPinnedGraph}>{t('graph.clearPinned')}</button>
         </div>
       {/if}
+      <BranchFocusBar />
       {#if !bisectMessage}
         <SearchBar
           onResults={handleSearchResults}

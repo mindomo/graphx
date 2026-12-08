@@ -19,6 +19,7 @@
   import { uiPrefs } from './lib/stores/uiPrefs.svelte';
   import { fileIconStore } from './lib/stores/fileIcons.svelte';
   import CommitGraph from './components/graph/CommitGraph.svelte';
+  import BranchFocusBar from './components/graph/BranchFocusBar.svelte';
   import CommitFilesPanel, { type ChangedFile } from './components/sidebar/CommitFilesPanel.svelte';
   import SharedModals from './components/layout/SharedModals.svelte';
 
@@ -204,6 +205,7 @@
       <button class="pinned-clear" onclick={clearPinned}>{t('graph.clearPinned')}</button>
     </div>
   {/if}
+  {#if filesView === null}<BranchFocusBar compact />{/if}
   <!-- Hidden, not unmounted, so Back returns to the same scroll position. -->
   <div class="graph-area" class:hidden={filesView !== null}>
     <CommitGraph compact {revealRequest} {remoteFilter} onCommitOpen={showFiles} />

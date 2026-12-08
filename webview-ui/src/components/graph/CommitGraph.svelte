@@ -1,8 +1,8 @@
 <script lang="ts">
   import { shortHash } from '../../lib/utils/hash-abbrev.svelte';
   import { dateFormatStore } from '../../lib/stores/date-format.svelte';
-  import { onMount, tick } from 'svelte';
-  import { commitStore } from '../../lib/stores/commits.svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { commitStore, workingChangeCounts } from '../../lib/stores/commits.svelte';
   import { branchStore } from '../../lib/stores/branches.svelte';
   import { uiStore } from '../../lib/stores/ui.svelte';
   import { getVsCodeApi } from '../../lib/vscode-api';
@@ -411,8 +411,24 @@
   // Rows of breathing room kept between the selection and the viewport edge when
   // stepping with the arrow keys, so context above/below the selection stays visible.
   const KEYBOARD_NAV_SCROLL_MARGIN_ROWS = 3;
-  // SourceGit uses unitWidth=12 for X coordinates, we scale them up for display
-  const X_SCALE = 1.05; // multiply SourceGit X coords by this for pixel positions
+  // Commit nodes are the author's picture (GitLens-style) unless avatars are
+  // off, then plain dots. AVATAR_R is the picture's radius; its ring adds ~1px.
+  const nodeAvatars = $derived(avatarStore.enabled);
+  const AVATAR_R = $derived(compact ? 6.5 : 8);
+  // SourceGit uses unitWidth=12 for X coordinates, we scale them up for display:
+  // with pictures, far enough apart that neighbouring lanes' rings don't touch.
+  // (the builder's lanes are 12 units apart).
+  const X_SCALE = $derived(nodeAvatars ? (2 * AVATAR_R + 3) / 12 : 1.05);
+  // The builder puts the first lane at x = 10; on screen it sits just far
+  // enough in for its node (10.5px for plain dots, as before).
+  const LANE0_UNITS = 10;
+  const LANE0_PX = $derived(nodeAvatars ? AVATAR_R + 2 : LANE0_UNITS * 1.05);
+  // Pixel shift that lands lane 0 there (exactly 0 for plain dots).
+  const LANE_SHIFT = $derived(LANE0_PX - LANE0_UNITS * X_SCALE);
+  // Expand/collapse chevrons sit in a gutter in front of the graph, reserved
+  // only when some row can fold.
+  const hasFolds = $derived(displayDots.some(d => d.fold));
+  const GUTTER_W = $derived(hasFolds ? 14 : 0);
   const BUFFER_ROWS = 20; // Larger buffer to keep lines visible during scroll
 
   let container: HTMLDivElement | undefined = $state();
@@ -449,14 +465,15 @@
     return Math.min(DATE_COL_MAX, Math.max(DATE_COL_MIN, Math.ceil(widest) + DATE_COL_PADDING));
   });
 
-  // Right-side columns (author + sha + date) and the minimum width we always
-  // reserve for the commit message. Author/sha mirror the fixed CSS widths.
-  // The compact (sidebar) layout has just an avatar and a short age (`2d`).
-  const COMPACT_AVATAR_COL = 26;
+  // Right-side columns (signature slot + sha + date) and the minimum width we
+  // always reserve for the commit message. They mirror the fixed CSS widths.
+  // The compact (sidebar) layout has just a short age (`2d`). There is no
+  // author column: the author is the picture on the commit's node.
+  const SIG_SLOT_COL = 16;
   const COMPACT_AGE_COL = 48;
   let RIGHT_COLS_WIDTH = $derived(compact
-    ? (avatarStore.enabled ? COMPACT_AVATAR_COL : 0) + COMPACT_AGE_COL
-    : 120 + 75 + dateColWidth);
+    ? COMPACT_AGE_COL
+    : SIG_SLOT_COL + 75 + dateColWidth);
   let MIN_MESSAGE_WIDTH = $derived(compact ? 80 : 120);
 
   // In huge repos (e.g. nixpkgs) hundreds of concurrent branches make the graph
@@ -518,6 +535,16 @@
     return headHash ? displayCommits.findIndex(c => c.hash === headHash) : -1;
   });
 
+  // A dashed line from the Working Changes node to HEAD's node, only when HEAD
+  // is the next row in the same lane: any other route would cross the row's
+  // text or other lanes, so then the dotted circle stands alone.
+  const wipLinkD = $derived.by(() => {
+    if (displayCommits[0]?.hash !== 'UNCOMMITTED' || headRowIndex !== 1) return '';
+    const from = displayDots[0]?.center;
+    const to = displayDots[1]?.center;
+    return from && to && from.x === to.x ? buildPathD([from, to], uiStore.graphStyle) : '';
+  });
+
   // Tell the toolbar's "jump to HEAD" button whether HEAD is currently off-screen,
   // so it emphasizes itself only when scrolling is actually needed. Recomputed on
   // scroll (scrollTop), resize (viewportHeight) and data changes (headRowIndex).
@@ -569,10 +596,10 @@
   // Full lane span, ignoring the clip cap. Used to decide whether the graph has
   // grown wide enough to switch from clipping to horizontal scrolling.
   let naturalGraphWidth = $derived.by(() => {
-    if (displayLeftMargin.length === 0) return 30;
+    if (displayLeftMargin.length === 0) return laneX(0) + 30;
     let maxMargin = 0;
     for (const m of displayLeftMargin) if (m > maxMargin) maxMargin = m;
-    return Math.ceil(maxMargin * X_SCALE) + 4;
+    return Math.ceil(laneX(maxMargin)) + 4;
   });
 
   // Switch to horizontal scrolling only once the graph is wide enough that the
@@ -770,6 +797,40 @@
     return i >= 0 ? displayDots[i]?.fold : undefined;
   }
 
+  function foldKindOf(hash: string): 'merge' | 'branch' | undefined {
+    const i = displayCommits.findIndex(c => c.hash === hash);
+    return i >= 0 ? displayDots[i]?.foldKind : undefined;
+  }
+
+  /** "Expand/Collapse Merge" or "Expand/Collapse Branch" for a foldable row. */
+  function foldLabel(fold: 'collapsed' | 'expanded', kind: 'merge' | 'branch' | undefined): string {
+    if (kind === 'branch') return fold === 'collapsed' ? t('graph.expandBranch') : t('graph.collapseBranch');
+    return fold === 'collapsed' ? t('graph.expandMerge') : t('graph.collapseMerge');
+  }
+
+  // Unique per graph instance: clipPath ids are document-wide.
+  const avatarClipId = `avatar-clip-${Math.random().toString(36).slice(2, 10)}`;
+
+  function initialOf(name: string): string {
+    const ch = name.trim().match(/\p{L}|\p{N}/u)?.[0];
+    return ch ? ch.toUpperCase() : '?';
+  }
+
+  // The current branch shown on the Working Changes row (short SHA when detached).
+  const wipBranch = $derived(
+    branchStore.head.detached ? shortHash(branchStore.head.hash) : (branchStore.currentBranch?.name ?? ''),
+  );
+
+  function wipTooltip(row: Commit): string {
+    const { staged, unstaged } = workingChangeCounts(row);
+    return `${t('graph.uncommitted', { staged, unstaged })} · ${t('graph.clickToOpenScm')}`;
+  }
+
+  function authorLabel(commit: Commit): string {
+    const name = displayName(commit.author.name, commit.author.email);
+    return commit.author.email ? `${name} <${commit.author.email}>` : name;
+  }
+
   // Commits hidden beneath a row: folded under a collapsed merge plus any
   // Simplify-hidden run right below it, shown as one +N badge (#95).
   function hiddenTotal(hash: string): number {
@@ -785,8 +846,9 @@
       : t('graph.hiddenCommits', { count });
   }
 
+  // Builder X (lanes, margins) → pixels from the graph's left edge.
   function laneX(col: number): number {
-    return col * X_SCALE;
+    return GUTTER_W + LANE_SHIFT + col * X_SCALE;
   }
 
   // Same action as the "Load more commits" button, shared so auto-load sends an
@@ -796,7 +858,8 @@
   function loadMore() {
     if (!commitStore.hasMore || commitStore.loadingMore) return;
     commitStore.setLoadingMore(true);
-    vscode.postMessage({ type: 'getLog', payload: { limit: commitStore.currentLimit + uiStore.loadMoreCount } });
+    // keepFilters: this component doesn't know the host's branch/remote filters.
+    vscode.postMessage({ type: 'getLog', payload: { limit: commitStore.currentLimit + uiStore.loadMoreCount, keepFilters: true } });
   }
 
   // Issue #61: with the opt-in setting on, fetch the next chunk as soon as the
@@ -849,7 +912,7 @@
     const t = Math.max(0, Math.min(1, f - i0));
     const m0 = displayLeftMargin[i0] ?? 0;
     const m1 = displayLeftMargin[i1] ?? 0;
-    const messageStartX = (m0 + (m1 - m0) * t) * X_SCALE + 4;
+    const messageStartX = laneX(m0 + (m1 - m0) * t) + 4;
     const maxLeft = Math.max(0, contentWidth - viewportWidth);
     const target = Math.max(0, Math.min(messageStartX - viewportWidth / 4, maxLeft));
     if (Math.abs(container.scrollLeft - target) > 0.5) container.scrollLeft = target;
@@ -914,6 +977,31 @@
   function handleRefBadgeClick(e: MouseEvent) {
     if (bisectBadCommit || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.stopPropagation();
+  }
+
+  /** The full ref a branch label stands for, for `commitStore.focusOnBranch`. */
+  function focusRefOf(ref: { type: string; name: string; remote?: string }): string | null {
+    if (ref.type === 'remote-branch') return `refs/remotes/${ref.remote}/${ref.name}`;
+    if (ref.type === 'branch' || ref.type === 'head') return ref.name === 'HEAD' ? 'HEAD' : `refs/heads/${ref.name}`;
+    return null;
+  }
+
+  // One click on a branch label shows only that branch; a double-click checks
+  // it out, so the single click waits until a second one can't come any more.
+  const FOCUS_CLICK_DELAY_MS = 250;
+  let focusClickTimer: ReturnType<typeof setTimeout> | null = null;
+  onDestroy(() => { if (focusClickTimer) clearTimeout(focusClickTimer); });
+
+  function handleBranchBadgeClick(e: MouseEvent, focusRef: string | null) {
+    handleRefBadgeClick(e);
+    if (bisectBadCommit || e.ctrlKey || e.metaKey || e.shiftKey || !focusRef) return;
+    if (focusClickTimer) clearTimeout(focusClickTimer);
+    focusClickTimer = null;
+    if (e.detail > 1) return;
+    focusClickTimer = setTimeout(() => {
+      focusClickTimer = null;
+      commitStore.focusOnBranch(focusRef);
+    }, FOCUS_CLICK_DELAY_MS);
   }
 
   // Derive the hovered row from the pointer's Y position over the whole scroll
@@ -1024,7 +1112,7 @@
     const localNames = new Set(localBranchMap.keys());
     const res = resolveDrop(source, targetBranch, localNames);
     if (res.kind === 'ignore') return;
-    const hasUncommitted = commitStore.commits.some(c => c.hash === 'UNCOMMITTED');
+    const hasUncommitted = commitStore.hasWorkingChanges;
     contextMenu = {
       x: e.clientX,
       y: e.clientY,
@@ -1067,7 +1155,7 @@
       // No branch switch needed. Clean → open the editor directly. Dirty → let the
       // user stash/keep/discard first (checkout to the current branch applies the
       // stash before a no-op switch).
-      const hasUncommitted = commitStore.commits.some(c => c.hash === 'UNCOMMITTED');
+      const hasUncommitted = commitStore.hasWorkingChanges;
       if (!hasUncommitted) {
         openInteractiveRebase(base);
         contextMenuHash = null;
@@ -1556,7 +1644,7 @@
       const fold = foldOf(commit.hash);
       if (fold) {
         foldGroup.push({
-          label: fold === 'collapsed' ? t('graph.expandMerge') : t('graph.collapseMerge'),
+          label: foldLabel(fold, foldKindOf(commit.hash)),
           action: () => setMergeCollapsed(commit.hash, fold !== 'collapsed'),
         });
       }
@@ -1602,15 +1690,16 @@
     e.preventDefault();
     const items: MenuItem[] = [];
 
-    // Stash is always available: the row only renders when there are uncommitted
-    // changes to stash.
-    items.push({
-      label: t('graph.stash'),
-      action: () => {
-        contextMenu = null;
-        modalStore.openStashSave();
-      },
-    });
+    // The row is always shown; Stash only when there is something to stash.
+    if (commitStore.hasWorkingChanges) {
+      items.push({
+        label: t('graph.stash'),
+        action: () => {
+          contextMenu = null;
+          modalStore.openStashSave();
+        },
+      });
+    }
 
     const headCommit = commitStore.commits.find(c => c.refs.some(r => r.type === 'head'));
     if (headCommit) { // amend needs a HEAD commit (skip on empty repo / no HEAD loaded)
@@ -1629,7 +1718,7 @@
       });
     }
 
-    contextMenu = { x: e.clientX, y: e.clientY, items };
+    if (items.length > 0) contextMenu = { x: e.clientX, y: e.clientY, items };
   }
 
   // Keep the viewport size in sync with the actual container. Its height changes
@@ -1757,40 +1846,24 @@
   {:else}
     {#if false}{/if}
 
-    <!-- Author / hash / date cells, shared by the in-row meta (normal mode) and the
-         pinned overlay (horizontal-scroll mode). -->
+    <!-- Hash / date cells, shared by the in-row meta (normal mode) and the
+         pinned overlay (horizontal-scroll mode). The author is the picture on
+         the commit's node in the graph. -->
     {#snippet metaCells(commit: typeof displayCommits[0])}
-      <div class="col-author">
-        {#if commit.hash !== 'UNCOMMITTED'}
-          <span class="author-id" use:tooltip={commit.author.email ? `${displayName(commit.author.name, commit.author.email)} <${commit.author.email}>` : commit.author.name}>
-            {#if avatarStore.enabled}
-              <img class="avatar-sm" src={avatarStore.url(commit.author.email)} alt="" />
-            {/if}
-            <span class="author-name truncate">{displayName(commit.author.name, commit.author.email)}</span>
-          </span>
-          {@const sig = uiStore.showSignatureStatus ? signatureStore.status(commit.hash) : undefined}
-          {#if sig && sig !== 'none'}
-            <i
-              class="codicon codicon-{sig === 'good' ? 'pass' : 'question'} sig-icon sig-icon-{sig}"
-              use:tooltip={sig === 'good' ? t('signature.verified') : t('signature.unverified')}
-            ></i>
-          {/if}
-        {/if}
-      </div>
+      {@const sig = uiStore.showSignatureStatus && commit.hash !== 'UNCOMMITTED' ? signatureStore.status(commit.hash) : undefined}
+      {#if sig && sig !== 'none'}
+        <i
+          class="codicon codicon-{sig === 'good' ? 'pass' : 'question'} sig-icon sig-icon-{sig}"
+          use:tooltip={sig === 'good' ? t('signature.verified') : t('signature.unverified')}
+        ></i>
+      {:else}
+        <span class="sig-slot"></span>
+      {/if}
       <div class="col-hash" use:tooltip={commit.hash !== 'UNCOMMITTED' ? commit.hash : ''}>{commit.hash !== 'UNCOMMITTED' ? commit.abbreviatedHash : ''}</div>
       <div class="col-date" use:tooltip={commit.hash !== 'UNCOMMITTED' ? dateFormatStore.tooltip(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.short(commit.author.date) : ''}</div>
     {/snippet}
 
     {#snippet compactMetaCells(commit: typeof displayCommits[0])}
-      {#if avatarStore.enabled}
-        <div class="col-avatar">
-          {#if commit.hash !== 'UNCOMMITTED'}
-            <span class="avatar-wrap" use:tooltip={commit.author.email ? `${displayName(commit.author.name, commit.author.email)} <${commit.author.email}>` : commit.author.name}>
-              <img class="avatar-sm" src={avatarStore.url(commit.author.email)} alt="" />
-            </span>
-          {/if}
-        </div>
-      {/if}
       <div class="col-age" use:tooltip={commit.hash !== 'UNCOMMITTED' ? dateFormatStore.long(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.age(commit.author.date) : ''}</div>
     {/snippet}
 
@@ -1799,7 +1872,7 @@
     <div class="graph-header" style={contentWidth ? `width: ${contentWidth}px;` : ''}>
       <div class="col-message">{t('graph.description')}</div>
       <div class="col-meta">
-        <div class="col-author">{t('graph.author')}</div>
+        <span class="sig-slot"></span>
         <div class="col-hash">{t('graph.sha')}</div>
         <div class="col-date">{t('graph.date')}</div>
       </div>
@@ -1822,6 +1895,14 @@
         width={graphWidth}
         style="position: absolute; top: 0; height: {totalHeight}px; overflow: hidden;"
       >
+        {#if nodeAvatars}
+          <defs>
+            <!-- One circle in each picture's own box, shared by every avatar node. -->
+            <clipPath id={avatarClipId} clipPathUnits="objectBoundingBox">
+              <circle cx="0.5" cy="0.5" r="0.5" />
+            </clipPath>
+          </defs>
+        {/if}
         <!-- Paths: continuous branch lines -->
         {#each visiblePaths as path}
           {@const pathColor = resolveGraphColor(graphColorsStore.palette, path.color, path.colorOverride)}
@@ -1863,6 +1944,11 @@
           {/if}
         {/each}
 
+        <!-- Working Changes → HEAD: a dashed line (the row has no parent of its own) -->
+        {#if wipLinkD}
+          <path class="wip-link" d={wipLinkD} fill="none" stroke={UNREACHABLE_COLOR} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} stroke-linejoin={lineJoin} />
+        {/if}
+
         <!-- Dots: commit nodes -->
         {#each visibleDots as dot, i}
           {@const dotColor = dot.unreachable ? UNREACHABLE_COLOR : resolveGraphColor(graphColorsStore.palette, dot.color, dot.colorOverride)}
@@ -1870,17 +1956,25 @@
           {@const dy = dot.center.y * ROW_HEIGHT}
           {@const dotCommit = displayCommits[startIndex + i]}
           {#if dotCommit?.hash === 'UNCOMMITTED'}
-            <circle cx={dx} cy={dy} r={5} fill="var(--bg-primary, #1e1e1e)" stroke={UNREACHABLE_COLOR} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} />
-          {:else if dot.fold}
-            <!-- Foldable merge (#95): chevron in the circle, › collapsed / ⌄ expanded -->
-            <circle cx={dx} cy={dy} r={5.5} fill="var(--bg-primary, #1e1e1e)" stroke={dotColor} stroke-width="1.5" />
-            <path
-              class="fold-chevron"
-              d={dot.fold === 'collapsed'
-                ? `M ${dx - 1.25} ${dy - 2.5} L ${dx + 1.25} ${dy} L ${dx - 1.25} ${dy + 2.5}`
-                : `M ${dx - 2.5} ${dy - 1.25} L ${dx} ${dy + 1.25} L ${dx + 2.5} ${dy - 1.25}`}
-              fill="none" stroke={dotColor} stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
-            />
+            <circle cx={dx} cy={dy} r={nodeAvatars ? AVATAR_R - 2 : 5} fill="var(--bg-primary, #1e1e1e)" stroke={UNREACHABLE_COLOR} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} />
+          {:else if nodeAvatars && dotCommit}
+            <!-- The author's picture in a ring of the lane colour; the initial on a
+                 tinted disc shows until (or unless) the picture arrives. -->
+            <g class="avatar-node" class:unreachable={dot.unreachable}>
+              <circle cx={dx} cy={dy} r={AVATAR_R + 1} fill="var(--bg-primary, #1e1e1e)" />
+              <circle cx={dx} cy={dy} r={AVATAR_R} fill={dotColor} opacity="0.35" />
+              <text class="avatar-initial" x={dx} y={dy} font-size={AVATAR_R * 1.15}>{initialOf(dotCommit.author.name)}</text>
+              <image
+                href={avatarStore.url(dotCommit.author.email)}
+                x={dx - AVATAR_R} y={dy - AVATAR_R} width={2 * AVATAR_R} height={2 * AVATAR_R}
+                clip-path="url(#{avatarClipId})" preserveAspectRatio="xMidYMid slice"
+              />
+              <circle
+                cx={dx} cy={dy} r={AVATAR_R + 1} fill="none" stroke={dotColor}
+                stroke-width={dot.type === 'head' ? 2.25 : 1.5}
+                stroke-dasharray={dot.unreachable ? UNREACHABLE_DASH : undefined}
+              />
+            </g>
           {:else if dot.unreachable}
             <!-- Reflog-only commit (#64): same dashed gray ring as the uncommitted node -->
             <circle cx={dx} cy={dy} r={5} fill="var(--bg-primary, #1e1e1e)" stroke={dotColor} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} />
@@ -1895,25 +1989,53 @@
         {/each}
       </svg>
 
-      <!-- Fold hit targets: the SVG ignores pointer events (rows sit beneath it),
-           so foldable merge dots get their own small buttons on top. -->
-      <div class="fold-hits" style="width: {graphWidth}px; height: {totalHeight}px;">
+      <!-- Node hit targets: the SVG ignores pointer events (rows sit beneath it),
+           so each node gets a target on top that names its author (there is no
+           author column); clicks on it act on the row. -->
+      <div class="node-hits" style="width: {graphWidth}px; height: {totalHeight}px;">
         {#each visibleDots as dot, i}
           {@const hitCommit = displayCommits[startIndex + i]}
-          {#if dot.fold && hitCommit}
-            <button
-              class="fold-hit"
-              style="left: {laneX(dot.center.x) - 7}px; top: {dot.center.y * ROW_HEIGHT - 7}px;"
-              aria-label={dot.fold === 'collapsed' ? t('graph.expandMerge') : t('graph.collapseMerge')}
-              use:tooltip={dot.fold === 'collapsed' ? t('graph.expandMerge') : t('graph.collapseMerge')}
-              onpointerdown={(e) => e.stopPropagation()}
-              onmousedown={(e) => e.stopPropagation()}
-              onclick={(e) => { e.stopPropagation(); setMergeCollapsed(hitCommit.hash, dot.fold !== 'collapsed'); }}
-              oncontextmenu={(e) => { e.stopPropagation(); onCommitContextMenu(e, hitCommit); }}
-            ></button>
+          {#if hitCommit && hitCommit.hash !== 'UNCOMMITTED'}
+            {@const r = nodeAvatars ? AVATAR_R + 1 : 5}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <span
+              class="node-hit"
+              style="left: {laneX(dot.center.x) - r}px; top: {dot.center.y * ROW_HEIGHT - r}px; width: {2 * r}px; height: {2 * r}px;"
+              use:tooltip={authorLabel(hitCommit)}
+              onclick={(e) => handleRowClick(hitCommit, e)}
+              ondblclick={() => handleRowDblClick(hitCommit)}
+              oncontextmenu={(e) => onCommitContextMenu(e, hitCommit)}
+            ></span>
           {/if}
         {/each}
       </div>
+
+      <!-- Expand/collapse chevrons in the gutter in front of the graph: a merge
+           folds the commits it brought in, a branch tip its own commits (#95). -->
+      {#if hasFolds}
+        <div class="fold-gutter" style="width: {GUTTER_W}px; height: {totalHeight}px;">
+          {#each visibleDots as dot, i}
+            {@const foldCommit = displayCommits[startIndex + i]}
+            {#if dot.fold && foldCommit}
+              {@const label = foldLabel(dot.fold, dot.foldKind)}
+              <button
+                class="fold-toggle"
+                class:collapsed={dot.fold === 'collapsed'}
+                style="top: {(startIndex + i) * ROW_HEIGHT}px; height: {ROW_HEIGHT}px;"
+                aria-label={label}
+                aria-expanded={dot.fold !== 'collapsed'}
+                use:tooltip={label}
+                onpointerdown={(e) => e.stopPropagation()}
+                onmousedown={(e) => e.stopPropagation()}
+                onclick={(e) => { e.stopPropagation(); setMergeCollapsed(foldCommit.hash, dot.fold !== 'collapsed'); }}
+                oncontextmenu={(e) => { e.stopPropagation(); onCommitContextMenu(e, foldCommit); }}
+              >
+                <i class="codicon codicon-chevron-{dot.fold === 'collapsed' ? 'right' : 'down'}"></i>
+              </button>
+            {/if}
+          {/each}
+        </div>
+      {/if}
 
       <!-- Commit rows -->
       <div
@@ -1950,7 +2072,7 @@
             onclick={(e) => handleRowClick(commit, e)}
             ondblclick={() => handleRowDblClick(commit)}
             oncontextmenu={(e) => { if (commit.hash === 'UNCOMMITTED') onUncommittedContextMenu(e); else onCommitContextMenu(e, commit); }}
-            use:tooltip={commit.hash === 'UNCOMMITTED' ? t('graph.clickToOpenScm') : ''}
+            use:tooltip={commit.hash === 'UNCOMMITTED' ? wipTooltip(commit) : ''}
             role="row"
             tabindex={tabStopHash === commit.hash ? 0 : -1}
             onfocus={() => handleRowFocus(commit.hash)}
@@ -1966,7 +2088,7 @@
               }
             }}
           >
-            <div class="col-message" style="padding-left: {(displayLeftMargin[index] ?? 0) * X_SCALE + 4}px;">
+            <div class="col-message" style="padding-left: {laneX(displayLeftMargin[index] ?? LANE0_UNITS) + 4}px;">
               {#if currentBranchLocalOnly.has(commit.hash)}
                 <span class="local-dot" use:tooltip={t('graph.notPushed')}></span>
               {:else if currentBranchRemoteAhead.has(commit.hash)}
@@ -2010,8 +2132,8 @@
                       style="--badge-color: {badgeColor};"
                       class:badge-head={ref.type === 'head'}
                       class:badge-fixed={isWtBranch}
-                      use:tooltip={trackedUpstream ?? ''}
-                      onclick={handleRefBadgeClick}
+                      use:tooltip={t('graph.branchBadgeTooltip', { ref: trackedUpstream ?? '' })}
+                      onclick={(e) => handleBranchBadgeClick(e, trackedUpstream ? `refs/remotes/${trackedUpstream}` : null)}
                       ondblclick={(e) => {
                         e.stopPropagation();
                         doCheckout(ref.name, false, {}, true);
@@ -2049,8 +2171,10 @@
                     ondragleave={() => { if (dragOverBranch === ref.name) dragOverBranch = null; }}
                     ondrop={(e) => { if (ref.type === 'branch' || ref.type === 'head') onBranchDrop(e, ref.name); }}
                     ondragend={() => { dragSourceBranch = null; dragOverBranch = null; }}
-                    use:tooltip={t('graph.dblClickCheckout', { ref: ref.type === 'remote-branch' ? ref.remote + '/' + ref.name : ref.name })}
-                    onclick={handleRefBadgeClick}
+                    use:tooltip={focusRefOf(ref)
+                      ? t('graph.branchBadgeTooltip', { ref: ref.type === 'remote-branch' ? ref.remote + '/' + ref.name : ref.name })
+                      : t('graph.dblClickCheckout', { ref: ref.name })}
+                    onclick={(e) => handleBranchBadgeClick(e, focusRefOf(ref))}
                     ondblclick={(e) => {
                       e.stopPropagation();
                       if (ref.type === 'remote-branch') {
@@ -2109,9 +2233,34 @@
                   </span>
                 {/each}
                 {#if commit.hash === 'UNCOMMITTED'}
-                  {@const counts = JSON.parse(commit.body || '{}')}
-                  {@const label = t('graph.uncommitted', { staged: counts.staged ?? 0, unstaged: counts.unstaged ?? 0 })}
-                  <span class="commit-subject truncate" use:tooltip={t('graph.clickToOpenScm')}>{label}</span>
+                  <!-- Working Changes: changed-file count, label, current branch. -->
+                  {@const counts = workingChangeCounts(commit)}
+                  <span class="wip-count" class:wip-clean={counts.files === 0}>
+                    <i class="codicon codicon-edit"></i>{counts.files}
+                  </span>
+                  <span class="wip-label truncate">{t('graph.workingChanges')}</span>
+                  {#if wipBranch}
+                    {@const wipRef = branchStore.head.detached ? 'HEAD' : `refs/heads/${wipBranch}`}
+                    <span
+                      class="ref-badge wip-branch"
+                      style="--badge-color: {nodeColor};"
+                      role="button"
+                      tabindex={0}
+                      use:tooltip={t('graph.wipBranchTooltip', { ref: wipBranch })}
+                      onclick={(e) => {
+                        if (bisectBadCommit || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                        e.stopPropagation();
+                        commitStore.focusOnBranch(wipRef);
+                      }}
+                      onkeydown={(e) => { if (e.key === 'Enter') commitStore.focusOnBranch(wipRef); }}
+                    >
+                      <i class="codicon codicon-{branchStore.head.detached ? 'git-commit' : 'git-branch'} ref-icon"></i>
+                      {wipBranch}
+                      {#if !branchStore.head.detached && branchStore.currentBranch?.upstream}
+                        <i class="codicon codicon-cloud ref-icon wip-upstream"></i>
+                      {/if}
+                    </span>
+                  {/if}
                 {:else}
                   <span class="commit-subject truncate" use:tooltip={commit.subject}><LinkifiedText text={commit.subject} /></span>
                   {#if hiddenTotal(commit.hash) > 0}
@@ -2421,14 +2570,9 @@
     position: relative;
   }
 
-  /* Sidebar: 22px rows with a smaller font, avatar and ref badges to match. */
+  /* Sidebar: 22px rows with a smaller font, ref badges to match. */
   .commit-graph.compact {
     font-size: 12px;
-  }
-
-  .commit-graph.compact .avatar-sm {
-    width: 16px;
-    height: 16px;
   }
 
   .commit-graph.compact .ref-badge,
@@ -2509,29 +2653,114 @@
     z-index: 3;
   }
 
-  .fold-hits {
+  /* Avatar commit nodes: initial on a tinted disc under the picture. */
+  .avatar-initial {
+    fill: var(--vscode-foreground, #ccc);
+    font-weight: 600;
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+
+  .avatar-node.unreachable {
+    opacity: 0.5;
+    filter: grayscale(1);
+  }
+
+  .node-hits {
     position: absolute;
     top: 0;
-    /* Clip like the SVG so a marker on a clipped lane can't cover the message column. */
+    /* Clip like the SVG so a target on a clipped lane can't cover the message column. */
     overflow: hidden;
     pointer-events: none;
     z-index: 4;
   }
 
-  .fold-hit {
+  .node-hit {
     position: absolute;
-    width: 14px;
-    height: 14px;
-    padding: 0;
-    border: none;
     border-radius: 50%;
-    background: transparent;
     cursor: pointer;
     pointer-events: auto;
   }
 
-  .fold-hit:focus-visible {
+  /* Expand/collapse chevrons in front of the graph. */
+  .fold-gutter {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    z-index: 4;
+  }
+
+  .fold-toggle {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    opacity: 0.55;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .fold-toggle.collapsed {
+    opacity: 1;
+    color: var(--text-primary);
+  }
+
+  .fold-toggle:hover {
+    opacity: 1;
+    background: var(--bg-hover);
+  }
+
+  .fold-toggle:focus-visible {
     outline: 1px solid var(--vscode-focusBorder, #007fd4);
+    outline-offset: -1px;
+  }
+
+  .fold-toggle .codicon {
+    font-size: 12px;
+  }
+
+  /* Working Changes row: changed-file count, label, current branch. */
+  .wip-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--vscode-badge-background, #4d4d4d);
+    color: var(--vscode-badge-foreground, #fff);
+    font-size: 0.9em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wip-count .codicon {
+    font-size: 0.95em;
+  }
+
+  .wip-count.wip-clean {
+    opacity: 0.6;
+  }
+
+  .wip-label {
+    flex-shrink: 1;
+    min-width: 0;
+    font-weight: 600;
+    font-style: italic;
+  }
+
+  .wip-branch {
+    flex-shrink: 0;
+  }
+
+  .wip-upstream {
+    margin-left: 3px;
   }
 
   /* Sits after the subject in .col-message (a flex row with a 5px gap): the
@@ -2611,7 +2840,6 @@
   }
 
   .commit-row.other-branch .commit-subject,
-  .commit-row.other-branch .col-author,
   .commit-row.other-branch .col-hash,
   .commit-row.other-branch .col-date {
     opacity: 0.6;
@@ -2624,7 +2852,6 @@
   /* Reflog-only commits (#64): nothing but the reflog reaches them. Italic +
      faded so they read as "history that no longer exists on any ref". */
   .commit-row.unreachable .commit-subject,
-  .commit-row.unreachable .col-author,
   .commit-row.unreachable .col-hash,
   .commit-row.unreachable .col-date,
   .meta-row.unreachable {
@@ -2746,10 +2973,8 @@
 
   .meta-row.hovered { background-color: var(--bg-hover); }
   .meta-row.selected { background-color: var(--bg-selected); }
-  .meta-row.selected .col-author,
   .meta-row.selected .col-hash,
   .meta-row.selected .col-date { color: var(--text-selected); opacity: 0.8; }
-  .meta-row.other-branch .col-author,
   .meta-row.other-branch .col-hash,
   .meta-row.other-branch .col-date { opacity: 0.6; }
   .meta-row.search-dim { opacity: 0.3; }
@@ -2780,59 +3005,13 @@
     opacity: 0.8;
   }
 
-  .col-author {
-    width: 120px;
-    flex-shrink: 0;
-    padding: 0 10px;
-    color: var(--text-secondary);
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  /* Wraps avatar + name so the author-name tooltip is scoped to them only;
-     the signature icon sits outside as a sibling so hovering it doesn't also
-     trigger this tooltip (which would overlap two tooltips). min-width:0 lets
-     the name truncate while the icon (flex-shrink:0) stays visible. */
-  .author-id {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-  }
-
-  .avatar-sm {
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  /* Flex item must allow shrinking below content size for ellipsis to engage. */
-  .author-name {
-    min-width: 0;
-  }
-
-  .commit-row.selected .col-author,
   .commit-row.selected .col-date,
   .commit-row.selected .col-hash {
     color: var(--text-selected);
     opacity: 0.8;
   }
 
-  /* Compact (sidebar) layout: graph | message | avatar | age. */
-  .col-avatar {
-    width: 26px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .avatar-wrap {
-    display: flex;
-  }
-
+  /* Compact (sidebar) layout: graph | message | age. */
   .col-age {
     width: 48px;
     flex-shrink: 0;
@@ -2884,11 +3063,17 @@
     min-width: 0;
   }
 
-  /* Signature status icon, shown right after the author name (with the
-     col-author flex gap as the single space) when gitGraphPlus.showSignatureStatus
-     is on. Statuses load lazily per visible row via signatureStore (#73). */
-  .sig-icon {
+  /* Signature status icon, in a fixed slot before the SHA when
+     gitGraphPlus.showSignatureStatus is on (an empty slot otherwise, so the
+     columns line up). Statuses load lazily per visible row via signatureStore (#73). */
+  .sig-icon,
+  .sig-slot {
+    width: 16px;
     flex-shrink: 0;
+    text-align: right;
+  }
+
+  .sig-icon {
     font-size: 0.95em;
     vertical-align: middle;
   }

@@ -169,7 +169,7 @@
   const createStartPoint = $derived(
     isDetached || !currentBranchName ? (branchStore.head.hash || 'HEAD') : currentBranchName,
   );
-  const hasUncommitted = $derived(commitStore.commits.some(c => c.hash === 'UNCOMMITTED'));
+  const hasUncommitted = $derived(commitStore.hasWorkingChanges);
   // Lean Sync/Finish need a real default branch that isn't the current one.
   const leanEnabled = $derived(
     !!defaultBranch && !isDetached && !!currentBranchName && currentBranchName !== defaultBranch,
