@@ -34,6 +34,26 @@ describe('tooltip action', () => {
     document.body.innerHTML = '';
   });
 
+  it('makes text given as a function only when it shows, and shows nothing when it gives none', () => {
+    const node = makeNode();
+    const text = vi.fn(() => 'made late');
+    const action = tooltip(node, text);
+    expect(text).not.toHaveBeenCalled();
+    node.dispatchEvent(mouseEvent('mouseenter'));
+    vi.advanceTimersByTime(500);
+    expect(text).toHaveBeenCalledTimes(1);
+    expect(getTooltipEl()?.textContent).toBe('made late');
+    action.update(() => 'updated');
+    expect(getTooltipEl()?.textContent).toBe('updated');
+    node.dispatchEvent(mouseEvent('mouseleave'));
+
+    action.update(() => undefined);
+    node.dispatchEvent(mouseEvent('mouseenter'));
+    vi.advanceTimersByTime(500);
+    expect(getTooltipEl()).toBeNull();
+    action.destroy();
+  });
+
   it('does nothing on hover when text is undefined', () => {
     const node = makeNode();
     tooltip(node, undefined);

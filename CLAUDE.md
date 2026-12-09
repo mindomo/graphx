@@ -38,6 +38,11 @@ npx vitest run --project backend   # only extension-host tests
 npx vitest run --project webview   # only Svelte/webview tests
 npx vitest run src/git/__tests__/git-service.test.ts  # single test file
 
+# Benchmarks (results in bench/results/<label>.json)
+npm run bench -- --label x --sizes 10000,100000 --repo .   # extension host: git, layout, payloads
+npm run build:webview && node bench/webview.mjs --size 100000 --label x   # webview in headless Chrome: load, scroll work per frame, Load more
+node bench/webview.mjs --profile --dist webview-ui/dist-bench   # + CPU profile of a scroll (build dist-bench with: cd webview-ui && npx vite build --minify false --outDir dist-bench)
+
 # Package for marketplace
 npm run package            # vsce package → .vsix file
 ```
@@ -87,7 +92,7 @@ npm run package            # vsce package → .vsix file
 - **`src/components/layout/`** — Toolbar and BottomPanel layout components.
 - **`src/components/common/`** — Shared UI: context menus, search bar, image diff, stats view, bisect banner.
 - **`src/components/rebase/`** — Interactive rebase UI with drag-to-reorder.
-- **`src/lib/stores/`** — Svelte stores for shared state management.
+- **`src/lib/stores/`** — Svelte stores for shared state management. Anything run per rendered row (the date cells: `utils/date-format.ts`) must stay cheap: Intl formatters are cached per locale/options, and a row's costly, rarely shown tooltip text is passed to `use:tooltip` as a function (made on hover).
 - **`src/lib/actions/`** — Svelte `use:` actions (e.g. drag-to-rebase/merge interactions).
 - **`src/lib/i18n/`** — Webview UI strings (`en.ts`) and the `t()` lookup.
 - **`src/lib/vscode-api.ts`** — `acquireVsCodeApi()`; `postMessage` takes only the protocol's message types.

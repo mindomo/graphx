@@ -239,3 +239,36 @@ export async function runSuite(
   }
   return samples;
 }
+
+/**
+ * Graph payloads as MainPanel posts them, for the webview bench
+ * (bench/webview.mjs): `logData` for each window size, and the `logAppend`
+ * a Load more of `appendRows` after the largest window sends.
+ */
+export async function webviewPayloads(repoPath: string, windows: number[], appendRows: number) {
+  const git = new GitService(repoPath);
+  try {
+    const state = new RepoState({ git, ...resolveGitDirs(repoPath) });
+    const branchData = await state.snapshot();
+    const branches = branchData.branches;
+    const largest = Math.max(...windows);
+    const page = await logPageWithRepoState(git, state, { limit: largest, sortOrder: 'topological' });
+    const more = page.cursor ? (await page.cursor.take(appendRows)).commits : [];
+    page.cursor?.close();
+    const logData: Record<number, CommitGraphData> = {};
+    let version = 0;
+    for (const w of windows) {
+      // Rows past the window: the Working Changes row isn't counted.
+      const rows = w === largest ? page.commits : page.commits.slice(0, w + (page.commits[0]?.hash === 'UNCOMMITTED' ? 1 : 0));
+      logData[w] = { ...layoutAndPayload(rows, branches, w), hasMore: true, version: ++version };
+    }
+    const base = logData[largest];
+    const layout = new GraphLayout();
+    layoutAndPayload(page.commits, branches, largest, layout);
+    const next = layoutAndPayload([...page.commits, ...more], branches, largest + appendRows, layout);
+    const append = more.length > 0 ? diffGraph(base, { ...next, hasMore: true }, base.version!, base.version! + 100) : null;
+    return { branchData, logData, append };
+  } finally {
+    git.dispose();
+  }
+}

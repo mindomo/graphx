@@ -1,0 +1,63 @@
+{
+  "label": "phase5-dates",
+  "date": "2026-12-09T15:24:12.084Z",
+  "repo": "synthetic-100000",
+  "browser": "chrome.exe",
+  "runs": 5,
+  "results": [
+    {
+      "window": 200,
+      "rows": 48,
+      "nodes": 818,
+      "heapMB": 48.6,
+      "loadMs": 26.9,
+      "loadScriptMs": 14.9,
+      "loadLayoutMs": 3.1,
+      "loadStyleMs": 2.5,
+      "scrollTaskMsPerFrame": 4.7,
+      "scrollScriptMsPerFrame": 1.9,
+      "scrollLayoutMsPerFrame": 0.3,
+      "scrollStyleMsPerFrame": 0.5,
+      "frameP50": 16.7,
+      "frameP95": 30,
+      "frameMax": 299.1
+    },
+    {
+      "window": 1000,
+      "rows": 48,
+      "nodes": 818,
+      "heapMB": 36.5,
+      "loadMs": 34.1,
+      "loadScriptMs": 19.6,
+      "loadLayoutMs": 2.7,
+      "loadStyleMs": 2.5,
+      "scrollTaskMsPerFrame": 14.4,
+      "scrollScriptMsPerFrame": 7,
+      "scrollLayoutMsPerFrame": 1.4,
+      "scrollStyleMsPerFrame": 1.3,
+      "frameP50": 16.7,
+      "frameP95": 23.4,
+      "frameMax": 57.4
+    },
+    {
+      "window": 5000,
+      "rows": 48,
+      "nodes": 818,
+      "heapMB": 33.8,
+      "loadMs": 47,
+      "loadScriptMs": 35.1,
+      "loadLayoutMs": 3,
+      "loadStyleMs": 3,
+      "scrollTaskMsPerFrame": 15.3,
+      "scrollScriptMsPerFrame": 7.2,
+      "scrollLayoutMsPerFrame": 1.4,
+      "scrollStyleMsPerFrame": 1.5,
+      "frameP50": 17.2,
+      "frameP95": 24,
+      "frameMax": 39.1,
+      "appendMs": 26.3,
+      "appendScriptMs": 8.8,
+      "appendLayoutMs": 1.1
+    }
+  ]
+}

@@ -22,6 +22,34 @@ export function resolveLocale(locale: string | undefined): string | undefined {
   }
 }
 
+// Building an Intl formatter costs far more than formatting with one (tens
+// of microseconds each, for every date cell of every rendered row), so they
+// are made once per locale and options. `toLocaleString(locale, options)` is
+// `new Intl.DateTimeFormat(locale, options).format(date)` when the options
+// name a field, as all of these do.
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+const relativeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+
+function dateFormatter(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale ?? ''}|${JSON.stringify(options)}`;
+  let f = dateFormatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, options);
+    dateFormatters.set(key, f);
+  }
+  return f;
+}
+
+function relativeFormatter(locale: string | undefined, style: Intl.RelativeTimeFormatStyle): Intl.RelativeTimeFormat {
+  const key = `${locale ?? ''}|${style}`;
+  let f = relativeFormatters.get(key);
+  if (!f) {
+    f = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style });
+    relativeFormatters.set(key, f);
+  }
+  return f;
+}
+
 function parse(dateStr: string): Date | null {
   if (!dateStr) return null;
   const d = new Date(dateStr);
@@ -32,14 +60,14 @@ function parse(dateStr: string): Date | null {
 export function formatLocaleDate(dateStr: string, locale?: string): string {
   const d = parse(dateStr);
   if (!d) return dateStr;
-  return d.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+  return dateFormatter(locale, { dateStyle: 'short', timeStyle: 'short' }).format(d);
 }
 
 /** Long locale date + time with time zone, e.g. `October 30, 2026 at 7:02:22 p.m. PDT`. */
 export function formatLongDate(dateStr: string, locale?: string): string {
   const d = parse(dateStr);
   if (!d) return dateStr;
-  return d.toLocaleString(locale, { dateStyle: 'long', timeStyle: 'long' });
+  return dateFormatter(locale, { dateStyle: 'long', timeStyle: 'long' }).format(d);
 }
 
 const SECOND = 1000;
@@ -62,7 +90,7 @@ export function formatRelativeDate(
   if (!d) return dateStr;
   const diff = d.getTime() - now; // negative for the past
   const abs = Math.abs(diff);
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style });
+  const rtf = relativeFormatter(locale, style);
   const value = (unit: number) => Math.trunc(diff / unit);
   if (abs < MINUTE) return rtf.format(value(SECOND), 'second');
   if (abs < HOUR) return rtf.format(value(MINUTE), 'minute');
@@ -111,9 +139,9 @@ function zone(d: Date, colon: boolean): string {
 export function formatPatternDate(dateStr: string, pattern: string, locale?: string): string {
   const d = parse(dateStr);
   if (!d) return dateStr;
-  const name = (opts: Intl.DateTimeFormatOptions) => d.toLocaleString(locale, opts);
+  const name = (opts: Intl.DateTimeFormatOptions) => dateFormatter(locale, opts).format(d);
   const dayPeriod = () =>
-    new Intl.DateTimeFormat(locale, { hour: 'numeric', hour12: true })
+    dateFormatter(locale, { hour: 'numeric', hour12: true })
       .formatToParts(d)
       .find(p => p.type === 'dayPeriod')?.value ?? (d.getHours() < 12 ? 'AM' : 'PM');
   const h = d.getHours();
@@ -172,7 +200,7 @@ export function dateWidthSamples(
   locale?: string,
 ): string[] {
   if (type === 'relative') {
-    const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    const rtf = relativeFormatter(locale, 'long');
     return WIDE_RELATIVE.map(([n, unit]) => rtf.format(n, unit));
   }
   return WIDE_DATES.map(d =>

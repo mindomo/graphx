@@ -1889,11 +1889,11 @@
         <span class="sig-slot"></span>
       {/if}
       <div class="col-hash" use:tooltip={commit.hash !== 'UNCOMMITTED' ? commit.hash : ''}>{commit.hash !== 'UNCOMMITTED' ? commit.abbreviatedHash : ''}</div>
-      <div class="col-date" use:tooltip={commit.hash !== 'UNCOMMITTED' ? dateFormatStore.tooltip(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.short(commit.author.date) : ''}</div>
+      <div class="col-date" use:tooltip={commit.hash !== 'UNCOMMITTED' ? () => dateFormatStore.tooltip(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.short(commit.author.date) : ''}</div>
     {/snippet}
 
     {#snippet compactMetaCells(commit: typeof displayCommits[0])}
-      <div class="col-age" use:tooltip={commit.hash !== 'UNCOMMITTED' ? dateFormatStore.long(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.age(commit.author.date) : ''}</div>
+      <div class="col-age" use:tooltip={commit.hash !== 'UNCOMMITTED' ? () => dateFormatStore.long(commit.author.date) : ''}>{commit.hash !== 'UNCOMMITTED' ? dateFormatStore.age(commit.author.date) : ''}</div>
     {/snippet}
 
     <!-- Column headers (the narrow sidebar layout has none) -->

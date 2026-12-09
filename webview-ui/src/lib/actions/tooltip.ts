@@ -49,7 +49,16 @@ function bindGlobals() {
   window.addEventListener('dragstart', hideAll);
 }
 
-export function tooltip(node: HTMLElement, text: string | undefined) {
+/**
+ * The text, or a function giving it when the tooltip is about to show: for
+ * text that is costly to make and rarely shown (a date column's full date on
+ * every rendered row).
+ */
+export type TooltipText = string | undefined | (() => string | undefined);
+
+const resolve = (t: TooltipText): string | undefined => (typeof t === 'function' ? t() : t);
+
+export function tooltip(node: HTMLElement, text: TooltipText) {
   bindGlobals();
 
   let el: HTMLDivElement | null = null;
@@ -100,9 +109,11 @@ export function tooltip(node: HTMLElement, text: string | undefined) {
     timer = setTimeout(() => {
       // A suppression (e.g. context menu) may have opened while we waited.
       if (suppressDepth > 0) { hide(); return; }
+      const shown = resolve(text);
+      if (!shown) { hide(); return; }
       el = document.createElement('div');
       el.className = 'vsg-tooltip';
-      el.textContent = text ?? null;
+      el.textContent = shown;
       document.body.appendChild(el);
       position();
     }, 500);
@@ -131,9 +142,9 @@ export function tooltip(node: HTMLElement, text: string | undefined) {
   node.addEventListener('mouseleave', hide);
 
   return {
-    update(t: string | undefined) {
+    update(t: TooltipText) {
       text = t;
-      if (el) { el.textContent = t ?? null; position(); }
+      if (el) { el.textContent = resolve(t) ?? null; position(); }
     },
     destroy() {
       hide();

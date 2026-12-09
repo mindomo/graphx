@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Git Graph Next webview bench</title>
+  <link rel="stylesheet" href="/codicon.css">
+  <link rel="stylesheet" href="/dist/main.css">
+  <style>
+    /* A few of the theme variables VS Code injects, so the layout is realistic. */
+    :root {
+      --vscode-font-family: "Segoe UI", system-ui, sans-serif;
+      --vscode-font-size: 13px;
+      --vscode-editor-font-family: Consolas, monospace;
+      --vscode-editor-background: #1e1e1e;
+      --vscode-foreground: #cccccc;
+      --vscode-list-hoverBackground: #2a2d2e;
+      --vscode-list-activeSelectionBackground: #04395e;
+      --vscode-panel-border: #2b2b2b;
+    }
+    html, body { margin: 0; height: 100%; background: #1e1e1e; color: #ccc; font: 13px "Segoe UI", sans-serif; }
+    #app { height: 100%; }
+  </style>
+  <script>
+    // The VS Code API the webview expects, recording what it posts. The bench
+    // (bench/webview.mjs) answers through window.__bench.
+    window.__posted = [];
+    const state = { value: undefined };
+    window.acquireVsCodeApi = () => ({
+      postMessage(msg) { window.__posted.push(msg); },
+      getState() { return state.value; },
+      setState(v) { state.value = v; },
+    });
+    const send = data => window.dispatchEvent(new MessageEvent('message', { data }));
+    const frame = () => new Promise(r => requestAnimationFrame(() => r()));
+    const painted = async () => { await frame(); await frame(); };
+    const payloads = {};
+    const fetchJson = async name => (payloads[name] ??= await (await fetch(`/payload/${name}.json`)).json());
+    // RPC calls (bodies, search): answered empty, as fast as possible.
+    setInterval(() => {
+      for (const m of window.__posted.splice(0)) {
+        if (m?.type === 'rpc') send({ type: 'rpcResult', id: m.id, ok: true, result: m.method === 'commitBodies' ? {} : m.method === 'searchBodies' ? [] : null });
+      }
+    }, 5);
+
+    window.__bench = {
+      async init(branchData) {
+        send({ type: 'branchData', payload: await fetchJson(branchData) });
+        await painted();
+      },
+      async prefetch(names) { for (const n of names) await fetchJson(n); },
+      /** Time from logData to the next painted frame (ms). */
+      async load(name) {
+        const payload = await fetchJson(name);
+        const data = structuredClone(payload); // as postMessage would hand it over
+        const t0 = performance.now();
+        send({ type: 'logData', payload: data });
+        await painted();
+        return performance.now() - t0;
+      },
+      async append(name) {
+        const payload = structuredClone(await fetchJson(name));
+        const t0 = performance.now();
+        send({ type: 'logAppend', payload });
+        await painted();
+        return performance.now() - t0;
+      },
+      rows() { return document.querySelectorAll('.commit-row').length; },
+      nodes() { return document.getElementsByTagName('*').length; },
+      scroller() { return document.querySelector('.commit-graph'); },
+      /** Scrolls `steps` frames by `px` each (down, then back up); returns rAF intervals. */
+      async scroll(steps, px) {
+        const el = this.scroller();
+        el.scrollTop = 0;
+        await painted();
+        const intervals = [];
+        let last = performance.now();
+        for (let i = 0; i < steps; i++) {
+          el.scrollTop += i < steps / 2 ? px : -px;
+          await frame();
+          const now = performance.now();
+          intervals.push(now - last);
+          last = now;
+        }
+        return intervals;
+      },
+    };
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/dist/main.js"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 webview-ui/dist/
+webview-ui/dist-bench/
 webview-ui/node_modules/
 *.vsix
 .vscode/

@@ -149,3 +149,22 @@ describe('formatShortAge', () => {
     expect(formatShortAge('not a date', now)).toBe('');
   });
 });
+
+describe('cached formatters', () => {
+  it('give exactly what toLocaleString / a fresh RelativeTimeFormat give, across locales and calls', () => {
+    const dates = ['2026-09-30T22:58:58+02:00', '2024-02-29T00:00:01Z', '1999-12-31T23:59:59-08:00'];
+    for (const locale of [undefined, 'en-US', 'de-DE', 'ja-JP', 'en-CA']) {
+      for (const iso of dates) {
+        const d = new Date(iso);
+        for (let i = 0; i < 2; i++) {
+          expect(formatLocaleDate(iso, locale)).toBe(d.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }));
+          expect(formatLongDate(iso, locale)).toBe(d.toLocaleString(locale, { dateStyle: 'long', timeStyle: 'long' }));
+          expect(formatPatternDate(iso, 'dddd MMMM A', locale)).toBe(
+            `${d.toLocaleString(locale, { weekday: 'long' })} ${d.toLocaleString(locale, { month: 'long' })} ${
+              (new Intl.DateTimeFormat(locale, { hour: 'numeric', hour12: true }).formatToParts(d).find(p => p.type === 'dayPeriod')?.value ?? (d.getHours() < 12 ? 'AM' : 'PM')).toUpperCase()}`,
+          );
+        }
+      }
+    }
+  });
+});
