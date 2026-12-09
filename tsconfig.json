@@ -1,8 +1,10 @@
 {
   "compilerOptions": {
     "module": "commonjs",
-    "target": "ES2022",
-    "lib": ["ES2022"],
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    // TypeScript 6 no longer loads every installed @types package by default.
+    "types": ["node"],
     "outDir": "dist",
     "rootDir": "src",
     "strict": true,

@@ -14,7 +14,7 @@ export default defineConfig({
       output: {
         entryFileNames: 'branches.js',
         assetFileNames: 'branches.css',
-        inlineDynamicImports: true,
+        codeSplitting: false,
       },
     },
     assetsInlineLimit: 100000,

@@ -1,0 +1,116 @@
+{
+  "label": "phase0-toolchain",
+  "date": "2026-12-08T17:19:01.655Z",
+  "env": {
+    "node": "v26.13.1",
+    "git": "git version 2.54.0.windows.1",
+    "os": "win32 10.0.26300",
+    "cpu": "Intel(R) Core(TM) Ultra 7 265H",
+    "cores": 16,
+    "memGB": 63,
+    "code": "f0b0445+dirty"
+  },
+  "runs": 5,
+  "windows": [
+    200,
+    250,
+    1000,
+    5000,
+    20000
+  ],
+  "results": [
+    {
+      "repo": "synthetic-100000",
+      "samples": [
+        {
+          "scenario": "first load (200)",
+          "rows": 200,
+          "totalMs": 150.78630000000004,
+          "totalMinMs": 143.39639999999997,
+          "gitMs": 148.79009999999994,
+          "layoutMs": 1.3136000000001786,
+          "serializeMs": 0.5311000000000377,
+          "payloadBytes": 97866,
+          "spawns": 4
+        },
+        {
+          "scenario": "load window (250)",
+          "rows": 250,
+          "totalMs": 184.2944,
+          "totalMinMs": 156.23090000000002,
+          "gitMs": 181.91800000000012,
+          "layoutMs": 1.033600000000206,
+          "serializeMs": 0.4859000000001288,
+          "payloadBytes": 122252,
+          "spawns": 4
+        },
+        {
+          "scenario": "load window (1000)",
+          "rows": 1000,
+          "totalMs": 199.60559999999987,
+          "totalMinMs": 178.54970000000003,
+          "gitMs": 186.92429999999968,
+          "layoutMs": 3.092899999999645,
+          "serializeMs": 1.269800000000032,
+          "payloadBytes": 492926,
+          "spawns": 4
+        },
+        {
+          "scenario": "load window (5000)",
+          "rows": 5000,
+          "totalMs": 253.78359999999975,
+          "totalMinMs": 228.73369999999977,
+          "gitMs": 231.1181999999999,
+          "layoutMs": 16.818900000000212,
+          "serializeMs": 6.2348000000001775,
+          "payloadBytes": 2468110,
+          "spawns": 4
+        },
+        {
+          "scenario": "load window (20000)",
+          "rows": 20000,
+          "totalMs": 506.1387000000004,
+          "totalMinMs": 482.2583000000004,
+          "gitMs": 399.15530000000035,
+          "layoutMs": 83.28759999999966,
+          "serializeMs": 23.321500000000015,
+          "payloadBytes": 9843112,
+          "spawns": 4
+        },
+        {
+          "scenario": "save refresh (200)",
+          "rows": 200,
+          "totalMs": 48.036699999998746,
+          "totalMinMs": 39.17309999999998,
+          "gitMs": 47.30539999999928,
+          "layoutMs": 0.8398999999990338,
+          "serializeMs": 0.3386000000009517,
+          "payloadBytes": 97866,
+          "spawns": 1
+        },
+        {
+          "scenario": "save refresh (20000)",
+          "rows": 20000,
+          "totalMs": 130.47940000000017,
+          "totalMinMs": 98.61409999999887,
+          "gitMs": 44.2411000000011,
+          "layoutMs": 51.902399999999034,
+          "serializeMs": 24.195400000000518,
+          "payloadBytes": 9843112,
+          "spawns": 1
+        },
+        {
+          "scenario": "full refresh (200)",
+          "rows": 200,
+          "totalMs": 168.79190000000017,
+          "totalMinMs": 152.5645000000004,
+          "gitMs": 167.70659999999953,
+          "layoutMs": 0.624100000000908,
+          "serializeMs": 0.42990000000099826,
+          "payloadBytes": 124788,
+          "spawns": 8
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { join } from 'path';
 
 // Shared registry of the fake watchers created during a test, so we can fire
 // filesystem events by hand. vi.hoisted keeps it available inside the hoisted
@@ -51,13 +52,13 @@ function fireOn(patternStr: string, fsPath: string, kind: 'change' | 'create' | 
 }
 
 describe('FileWatcher debounce / cooldown / suppress state machine', () => {
-  let onChange: ReturnType<typeof vi.fn>;
+  let onChange: ReturnType<typeof vi.fn<(what: string) => void>>;
   let fw: FileWatcher;
 
   beforeEach(() => {
     vi.useFakeTimers();
     h.watchers.length = 0;
-    onChange = vi.fn();
+    onChange = vi.fn<(what: string) => void>();
     fw = new FileWatcher(REPO, onChange);
   });
 
@@ -86,7 +87,7 @@ describe('FileWatcher debounce / cooldown / suppress state machine', () => {
   });
 
   it('ignores working-tree changes inside IGNORE_DIRS (e.g. node_modules)', () => {
-    fireOn('**', `${REPO}/node_modules/pkg/index.js`);
+    fireOn('**', join(REPO, 'node_modules', 'pkg', 'index.js'));
     vi.advanceTimersByTime(500);
     expect(onChange).not.toHaveBeenCalled();
   });

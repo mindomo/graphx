@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { join } from 'path';
 import { findColorTheme, loadColorTheme } from '../color-theme';
 
 const ext = (root: string, themes: unknown[]) => ({ extensionPath: root, packageJSON: { contributes: { themes } } });
@@ -11,12 +12,12 @@ describe('findColorTheme', () => {
   ];
 
   it('matches workbench.colorTheme by id, then by label', () => {
-    expect(findColorTheme('Dark Modern', exts)).toEqual({ manifest: '/b/themes/dark_modern.json', type: 'dark' });
-    expect(findColorTheme('Dark Charcoal Theme', exts)).toEqual({ manifest: '/u/charcoal.json', type: 'dark' });
+    expect(findColorTheme('Dark Modern', exts)).toEqual({ manifest: join('/b/themes/dark_modern.json'), type: 'dark' });
+    expect(findColorTheme('Dark Charcoal Theme', exts)).toEqual({ manifest: join('/u/charcoal.json'), type: 'dark' });
   });
 
   it('accepts legacy "Default ..." setting values for built-in themes', () => {
-    expect(findColorTheme('Default Dark Modern', exts)!.manifest).toBe('/b/themes/dark_modern.json');
+    expect(findColorTheme('Default Dark Modern', exts)!.manifest).toBe(join('/b/themes/dark_modern.json'));
   });
 
   it('maps uiTheme to light/dark and returns null when not found', () => {
@@ -43,7 +44,9 @@ describe('loadColorTheme', () => {
     '/t/split.json': JSON.stringify({ name: 'Split', tokenColors: './tokens.json' }),
     '/t/tokens.json': JSON.stringify({ tokenColors: [{ scope: 'comment', settings: { foreground: '#888888' } }] }),
   };
-  const read = async (p: string) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]; };
+  // The loader resolves paths, which on Windows adds a drive and backslashes.
+  const key = (p: string) => p.replace(/^[A-Za-z]:/, '').replace(/\\/g, '/');
+  const read = async (p: string) => { const k = key(p); if (!(k in files)) throw new Error('ENOENT'); return files[k]; };
 
   it('merges included themes, child last, and parses JSONC', async () => {
     const t = (await loadColorTheme('/t/child.json', 'dark', read))!;

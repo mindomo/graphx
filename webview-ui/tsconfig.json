@@ -13,7 +13,10 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // TypeScript 6 no longer loads every installed @types package by default:
+    // vite/client declares asset/CSS imports; node is for the tests' node:fs.
+    "types": ["vite/client", "node"]
   },
   "include": ["src/**/*", "src/**/*.svelte"]
 }

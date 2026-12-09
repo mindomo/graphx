@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+// Writes THIRD_PARTY_NOTICES.md: the licence texts of everything we ship that
+// someone else wrote — code ported into our sources (SourceGit's graph layout),
+// npm packages bundled into dist/ and webview-ui/dist/, and packaged assets.
+//
+// Bundled packages are found by walking `dependencies` from the entry packages
+// below (over-inclusive at worst, never missing a runtime dependency). Re-run
+// after changing dependencies: `npm run notices`. `--check` exits 1 when the
+// file is out of date (CI).
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Entry packages per npm project; their runtime dependency closure ships. */
+const BUNDLED = [
+  { project: '.', why: 'bundled into dist/extension.js', entries: ['jsonc-parser'] },
+  { project: 'webview-ui', why: 'bundled into the webview', entries: ['shiki', 'marked'] },
+  // Svelte's `dependencies` are mostly its compiler's; the client runtime that
+  // ends up in the bundle imports only these two.
+  { project: 'webview-ui', why: 'bundled into the webview', entries: ['svelte', 'esm-env', 'clsx'], noDeps: true },
+  { project: '.', why: 'shipped as assets', entries: ['@vscode/codicons', 'material-icon-theme'], noDeps: true },
+];
+
+/** Code ported into our own sources (not an npm dependency). */
+const PORTED = [
+  {
+    name: 'SourceGit',
+    url: 'https://github.com/sourcegit-scm/sourcegit',
+    usedIn: 'The commit graph lane layout (`src/git/git-graph-builder.ts`) is ported from SourceGit.',
+    license: 'MIT',
+    text: `The MIT License (MIT)
+
+Copyright (c) 2026 sourcegit
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`,
+  },
+];
+
+/** node_modules lookup the way Node resolves it: nearest first, then upward. */
+function findPackageDir(fromDir, name) {
+  let dir = fromDir;
+  for (;;) {
+    const candidate = join(dir, 'node_modules', name);
+    if (existsSync(join(candidate, 'package.json'))) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir || !parent.startsWith(root)) return null;
+    dir = parent;
+  }
+}
+
+function licenseFiles(pkgDir) {
+  return readdirSync(pkgDir)
+    .filter(f => /^(licen[cs]e|notice|copying)(\b|[-._])/i.test(f))
+    .sort()
+    .map(f => readFileSync(join(pkgDir, f), 'utf8').replace(/\r\n/g, '\n').trim());
+}
+
+function repoUrl(pkg) {
+  const r = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
+  if (!r) return pkg.homepage ?? '';
+  return r.replace(/^git\+/, '').replace(/\.git$/, '').replace(/^github:/, 'https://github.com/');
+}
+
+const packages = new Map(); // name@version -> entry
+for (const { project, why, entries, noDeps } of BUNDLED) {
+  const projectDir = join(root, project);
+  const queue = entries.map(name => ({ name, from: projectDir }));
+  while (queue.length) {
+    const { name, from } = queue.shift();
+    const dir = findPackageDir(from, name);
+    if (!dir) throw new Error(`third-party-notices: ${name} not installed under ${project} (run npm install)`);
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    const key = `${pkg.name}@${pkg.version}`;
+    if (packages.has(key)) continue;
+    const texts = licenseFiles(dir);
+    if (texts.length === 0) throw new Error(`third-party-notices: ${key} ships no LICENSE file; add its text by hand`);
+    packages.set(key, { name: pkg.name, version: pkg.version, license: pkg.license ?? 'see text', url: repoUrl(pkg), why, texts });
+    if (!noDeps) for (const dep of Object.keys(pkg.dependencies ?? {})) queue.push({ name: dep, from: dir });
+  }
+}
+
+const sorted = [...packages.values()].sort((a, b) => a.name.localeCompare(b.name));
+const out = [
+  '# Third-party notices',
+  '',
+  'Git Graph Next includes software written by others. Their licence and copyright',
+  'notices follow. Generated by `scripts/third-party-notices.mjs`; do not edit by hand.',
+  '',
+  'Git Graph Next itself is a modified version of Git Graph+ (Apache-2.0); see `NOTICE`',
+  'and `LICENSE`.',
+  '',
+  '## Ported source code',
+  '',
+  ...PORTED.flatMap(p => [`### ${p.name} (${p.license})`, '', p.url, '', p.usedIn, '', '```text', p.text, '```', '']),
+  '## Packages',
+  '',
+  '| Package | Version | Licence | Shipped |',
+  '|---|---|---|---|',
+  ...sorted.map(p => `| ${p.name} | ${p.version} | ${p.license} | ${p.why} |`),
+  '',
+  ...sorted.flatMap(p => [
+    `### ${p.name}@${p.version} (${p.license})`,
+    '',
+    ...(p.url ? [p.url, ''] : []),
+    ...p.texts.flatMap(t => ['```text', t, '```', '']),
+  ]),
+].join('\n');
+
+const target = join(root, 'THIRD_PARTY_NOTICES.md');
+if (process.argv.includes('--check')) {
+  const current = existsSync(target) ? readFileSync(target, 'utf8').replace(/\r\n/g, '\n') : '';
+  if (current !== out) {
+    console.error('THIRD_PARTY_NOTICES.md is out of date: run `npm run notices`.');
+    process.exit(1);
+  }
+  console.log(`THIRD_PARTY_NOTICES.md is up to date (${sorted.length} packages).`);
+} else {
+  writeFileSync(target, out);
+  console.log(`Wrote THIRD_PARTY_NOTICES.md (${sorted.length} packages).`);
+}

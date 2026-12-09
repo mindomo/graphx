@@ -280,7 +280,7 @@ Preset the default options for each operation dialog under `gitGraphPlus.default
 
 ## Requirements
 
-- VS Code 1.85.0 or later
+- VS Code 1.101.0 or later
 - Git installed and available in PATH (or configured via the `git.path` setting) - Git Graph Next shows a guidance message if it can't be found
 
 ## Acknowledgements

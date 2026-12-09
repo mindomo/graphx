@@ -220,7 +220,7 @@ export function registerBranchCompare(deps: BranchCompareDeps): BranchCompare {
   /** The branch to compare from: the clicked item, else the one selected in the view, else the current branch. */
   async function baseFor(item: unknown, git: GitService): Promise<string> {
     return itemRef(item)
-      ?? (state ? undefined : branches.selectedBranch ?? undefined)
+      ?? (state ? undefined : branches.selectedBranch)
       ?? state?.base
       ?? await currentBranchOrHead(git);
   }

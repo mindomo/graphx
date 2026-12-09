@@ -9,6 +9,8 @@ export default tseslint.config(
       'dist/**', 'coverage/**', 'test-repo/**', 'docs/**',
       '.vscode-test/**', '.claude/**', '.superpowers/**', '_workspace/**',
       'webview-ui/dist/**', '**/node_modules/**',
+      // Benchmark build output and generated repositories.
+      'bench/.out/**', 'bench/.repos/**',
     ],
   },
   js.configs.recommended,

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
+import { resolve } from 'path';
 
 // MainPanel hosts the webview and routes ~80 message types to GitService. We
 // can't run a real WebviewPanel, but with a vscode mock (panel + webview) and a
@@ -163,7 +164,9 @@ vi.mock('vscode', () => {
 
 vi.mock('../../git/git-service', async (orig) => {
   const actual = await orig<typeof import('../../git/git-service')>();
-  return { ...actual, GitService: vi.fn(() => H.git) };
+  // A `function`, not an arrow: MainPanel calls `new GitService()`, and Vitest 4+
+  // constructs mocks with their implementation, which an arrow can't be.
+  return { ...actual, GitService: vi.fn(function () { return H.git; }) };
 });
 vi.mock('../../services/file-watcher', () => ({ FileWatcher: class { enabled = true; suppress() {} dispose() {} } }));
 vi.mock('../../services/repo-discovery', () => ({ RepoDiscoveryService: { discoverRepos: vi.fn(async () => H.repos), clearCache: vi.fn() } }));
@@ -537,7 +540,7 @@ it('getLog fetches log + branches and posts logData', async () => {
     const call = (vscode.commands.executeCommand as ReturnType<typeof vi.fn>).mock.calls
       .find(c => c[0] === 'revealFileInOS')!;
     expect(call).toBeDefined();
-    expect((call[1] as { fsPath: string }).fsPath).toBe('/repo/src/app.ts');
+    expect((call[1] as { fsPath: string }).fsPath).toBe(resolve('/repo', 'src/app.ts'));
   });
 
   it('copyFilePath copies the absolute path to the clipboard', async () => {
@@ -545,7 +548,7 @@ it('getLog fetches log + branches and posts logData', async () => {
 
     await dispatch({ type: 'copyFilePath', payload: { file: 'src/app.ts' } });
 
-    expect(vscode.env.clipboard.writeText).toHaveBeenCalledWith('/repo/src/app.ts');
+    expect(vscode.env.clipboard.writeText).toHaveBeenCalledWith(resolve('/repo', 'src/app.ts'));
     expect(postedOfType('operationComplete').some(m => m.payload?.operation === 'copied')).toBe(true);
   });
 

@@ -1,7 +1,7 @@
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 
 /**
  * Spins up a fresh git repository in a temp directory for one test, plus a
@@ -29,7 +29,9 @@ const NOISY_ENV_OVERRIDES = {
 };
 
 export function runGit(cwd: string, args: string[], input?: string): string {
-  return execSync(`git ${args.map(a => `'${a.replace(/'/g, "'\\''")}'`).join(' ')}`, {
+  // execFileSync, not execSync: no shell, so no quoting (cmd.exe on Windows
+  // does not understand POSIX single quotes).
+  return execFileSync('git', args, {
     cwd,
     encoding: 'utf-8',
     input,
@@ -59,7 +61,7 @@ export function createTempRepo(opts: { bare?: boolean } = {}): TempRepo {
 
 export function writeFile(repoPath: string, relPath: string, content: string): void {
   const full = join(repoPath, relPath);
-  const dir = full.substring(0, full.lastIndexOf('/'));
+  const dir = dirname(full);
   if (dir && dir !== repoPath) mkdirSync(dir, { recursive: true });
   writeFileSync(full, content);
 }

@@ -226,7 +226,7 @@ describe('activate', () => {
     const { MainPanel } = await import('../panels/MainPanel');
     expect(MainPanel.showModalWithPanel).toHaveBeenCalledWith(ctx.extensionUri, {
       modal: 'addWorktree',
-      defaultPath: '/repos/project-worktrees',
+      defaultPath: nodePath.join('/repos/project-worktrees'),
     });
   });
 });

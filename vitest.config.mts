@@ -47,6 +47,8 @@ export default defineConfig({
         test: {
           name: 'backend',
           include: ['src/**/*.test.ts'],
+          // Isolates git from the machine's system/global config (see file).
+          setupFiles: ['src/__tests__/setup-backend.ts'],
           environment: 'node',
           // Integration tests spawn real git/git-flow/git-lfs processes and
           // can exceed the default 5s budget on slower runners (CI). Raise

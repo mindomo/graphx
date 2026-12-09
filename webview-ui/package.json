@@ -11,18 +11,18 @@
     "dev:branches": "vite build --watch -c vite.branches.config.ts"
   },
   "dependencies": {
-    "marked": "^12.0.2",
-    "shiki": "^1.0.0"
+    "marked": "^18.4.1",
+    "shiki": "^4.6.1"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^5.0.0",
-    "@testing-library/svelte": "^5.3.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@testing-library/svelte": "^5.4.2",
     "@testing-library/user-event": "^14.6.1",
-    "happy-dom": "^20.9.0",
-    "svelte": "^5.0.0",
-    "svelte-check": "^4.0.0",
-    "typescript": "^5.5.0",
-    "vite": "^6.0.0",
-    "vitest": "^3.2.4"
+    "happy-dom": "^21.0.4",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }

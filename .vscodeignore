@@ -21,6 +21,8 @@ node_modules/**
 !node_modules/material-icon-theme/dist/material-icons.json
 !node_modules/material-icon-theme/LICENSE
 test-repo/**
+bench/**
+scripts/**
 _workspace/**
 esbuild.config.mjs
 eslint.config.mjs

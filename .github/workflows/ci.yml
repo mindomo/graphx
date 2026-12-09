@@ -31,9 +31,9 @@ jobs:
       - name: Install git-flow
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends git-flow
 
-      # The extension runs on VS Code's bundled Node (esbuild targets node18 for
-      # older VS Code), so CI Node only hosts the toolchain and tests: use the
-      # version current VS Code ships.
+      # The extension runs on VS Code's bundled Node (esbuild targets node22,
+      # the oldest our minimum VS Code 1.101 ships), so CI Node only hosts the
+      # toolchain and tests: use the version current VS Code ships.
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -48,6 +48,9 @@ jobs:
 
       - name: Install webview dependencies
         run: cd webview-ui && npm ci
+
+      - name: Third-party notices up to date
+        run: node scripts/third-party-notices.mjs --check
 
       - name: Lint
         run: npm run lint

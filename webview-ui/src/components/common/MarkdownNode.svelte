@@ -25,9 +25,10 @@
     return /^https?:\/\//i.test(href) ? href : undefined;
   }
 
-  // Marked escapes display text for insertion into an HTML string. This
-  // renderer uses Svelte text nodes instead, so reverse exactly that one
-  // escaping pass; Svelte still keeps the resulting text inert in the DOM.
+  // Text nodes, not HTML: Svelte keeps whatever we insert inert. Entity
+  // references written in prose (`&amp;`, `&lt;`) are decoded as Markdown
+  // renders them; code spans are not decoded (CommonMark shows entities in
+  // code literally), and marked (v13+) hands both over unescaped.
   const MARKED_ENTITIES: Record<string, string> = {
     '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'",
   };
@@ -35,9 +36,9 @@
     return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => MARKED_ENTITIES[entity]);
   }
 
-  // `<https://...>` autolinks are the one link form whose href marked also
-  // escapes (`&` -> `&amp;`), so the click would open the wrong URL. Regular
-  // `[text](url)` hrefs arrive unescaped and must be left as written.
+  // `<https://...>` autolinks take entity references in the URL as written
+  // (`&amp;` -> `&`), as rendered Markdown would; marked before v13 also
+  // escaped them. Regular `[text](url)` hrefs are left exactly as written.
   function linkHref(l: Tokens.Link): string {
     return l.raw.startsWith('<') ? decodeMarkedText(l.href) : l.href;
   }
@@ -106,7 +107,7 @@
     <del><Self tokens={d.tokens} /></del>
   {:else if tok.type === 'codespan'}
     {@const cs = tok as Tokens.Codespan}
-    <code class="md-codespan">{decodeMarkedText(cs.text)}</code>
+    <code class="md-codespan">{cs.text}</code>
   {:else if tok.type === 'br'}
     <br />
   {:else if tok.type === 'link'}

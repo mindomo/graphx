@@ -27,7 +27,12 @@ export function getNonce(): string {
   return text;
 }
 
-/** The page that loads one of the webview bundles (`<bundle>.js` / `.css`). */
+/**
+ * The page that loads one of the webview bundles (`<bundle>.js` / `.css`).
+ * The bundles are ES modules: Vite 8's lazy-chunk loader (Shiki languages in
+ * main.js) uses `import.meta`, a syntax error in a classic script, so without
+ * `type="module"` the whole bundle fails to parse and the page stays blank.
+ */
 export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, bundle: WebviewBundle): string {
   const distUri = vscode.Uri.joinPath(extensionUri, 'webview-ui', 'dist');
   const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, `${bundle}.js`));
@@ -49,7 +54,7 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, b
 </head>
 <body>
   <div id="app"></div>
-  <script nonce="${nonce}" src="${scriptUri}"></script>
+  <script type="module" nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
 }

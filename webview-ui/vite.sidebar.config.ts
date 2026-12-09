@@ -15,7 +15,7 @@ export default defineConfig({
       output: {
         entryFileNames: 'sidebar.js',
         assetFileNames: 'sidebar.css',
-        inlineDynamicImports: true,
+        codeSplitting: false,
       },
     },
     assetsInlineLimit: 100000,

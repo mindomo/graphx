@@ -1,5 +1,6 @@
 // Graph layout algorithm ported from SourceGit (https://github.com/sourcegit-scm/sourcegit)
-// Copyright (c) SourceGit contributors, licensed under MIT License.
+// Copyright (c) sourcegit, licensed under the MIT License; the full licence text
+// ships in THIRD_PARTY_NOTICES.md.
 
 import type { BranchInfo, Commit, GraphNode, ParentConnection } from './types';
 import type { FoldKind, FoldState } from './commit-filter';

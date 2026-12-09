@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { join } from 'path';
 import { resolveDefaultWorktreePath } from '../worktree-path';
 
 describe('resolveDefaultWorktreePath', () => {
@@ -10,18 +11,18 @@ describe('resolveDefaultWorktreePath', () => {
       ] as any),
     };
     const result = await resolveDefaultWorktreePath(gitService, '/repos/project-worktrees/feature');
-    expect(result).toBe('/repos/project-worktrees');
+    expect(result).toBe(join('/repos/project-worktrees'));
   });
 
   it('falls back to the given path when worktreeList throws', async () => {
     const gitService = { worktreeList: () => Promise.reject(new Error('boom')) };
     const result = await resolveDefaultWorktreePath(gitService, '/repos/project');
-    expect(result).toBe('/repos/project-worktrees');
+    expect(result).toBe(join('/repos/project-worktrees'));
   });
 
   it('falls back to the given path when there is no main worktree', async () => {
     const gitService = { worktreeList: () => Promise.resolve([] as any) };
     const result = await resolveDefaultWorktreePath(gitService, '/repos/project');
-    expect(result).toBe('/repos/project-worktrees');
+    expect(result).toBe(join('/repos/project-worktrees'));
   });
 });

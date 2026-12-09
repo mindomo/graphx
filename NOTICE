@@ -1,0 +1,11 @@
+Git Graph Next
+https://github.com/zoltanlorincz/git-graph-next
+
+This product is a modified version of Git Graph+
+(https://github.com/the0807/git-graph-plus), Copyright 2026 the0807, bkk21,
+licensed under the Apache License, Version 2.0 (see LICENSE). It has been
+changed substantially since it was forked; the git history and CHANGELOG.md
+record the changes.
+
+Third-party software included in this product, with its licence terms, is
+listed in THIRD_PARTY_NOTICES.md.

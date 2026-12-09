@@ -53,6 +53,9 @@ jobs:
       - name: Install webview dependencies
         run: cd webview-ui && npm ci
 
+      - name: Third-party notices up to date
+        run: node scripts/third-party-notices.mjs --check
+
       - name: Lint
         run: npm run lint
 

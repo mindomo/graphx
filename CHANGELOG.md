@@ -4,6 +4,7 @@
 
 ### Changes
 - **Initials Instead of Generated Avatars** - People without a picture (no Gravatar/GitHub avatar, no custom avatar, and everyone with `gitGraphPlus.avatars` set to `local`) are shown as two-letter initials on a coloured disc instead of a generated pixel face: the first letters of the first and last word of the name ("Ada Lovelace" → AL), the first two letters of a one-word name, or, without a name, the email's user part split at `.`, `_`, `-` and the like ("ada.lovelace@…" → AL). In the graph, hover cards, commit details, stats and the user details dialog.
+- **Requires VS Code 1.101 or Later** - The minimum supported version rose from 1.85 to 1.101 (May 2025), the first whose extension host runs Node.js 22; editors built on an older VS Code base can no longer install new versions.
 - **English Only** - The Korean and Chinese translations and the `gitGraphPlus.locale` setting were removed; the interface is in English.
 - **Renamed to Git Graph Next** - The title shown everywhere ("Git Graph+" before) is now "Git Graph Next", and the extension is published as `mindomo.git-graph-next` from https://github.com/zoltanlorincz/git-graph-next. Command and setting IDs (`gitGraphPlus.*`) are unchanged.
 

@@ -15,3 +15,7 @@ docs
 .claude/
 test-repo/
 _workspace/
+
+# Benchmarks: generated repositories and build output (results/ is kept)
+bench/.repos/
+bench/.out/
