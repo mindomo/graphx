@@ -6,7 +6,7 @@ import * as path from 'path';
  * Profile pictures the user keeps on disk, one file per email:
  * `~/.config/git/avatars/<email>.<png|jpg|jpeg|gif|webp|svg>` (following git's
  * own config dir, so `$XDG_CONFIG_HOME/git/avatars` when that is set). They win
- * over Gravatar/GitHub and over the generated avatar, and never touch the network.
+ * over Gravatar/GitHub and over the initials, and never touch the network.
  *
  * Commit emails are attacker-controlled (anyone can author a commit as
  * `../../x`), so no path is ever built from one: the folder is listed, and an

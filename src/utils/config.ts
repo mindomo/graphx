@@ -51,6 +51,12 @@ export function readAutoLoadHistory(): boolean {
   return typeof raw === 'boolean' ? raw : DEFAULT_AUTO_LOAD_HISTORY;
 }
 
+/** `gitGraphPlus.bundleParallelLines` — squeeze idle parallel graph lines (lane-bundling.ts). Default on. */
+export function readBundleParallelLines(): boolean {
+  const raw = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('bundleParallelLines', true);
+  return typeof raw === 'boolean' ? raw : true;
+}
+
 export type CommitDetailsTab = 'commit' | 'changes';
 
 /**

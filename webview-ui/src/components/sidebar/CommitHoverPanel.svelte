@@ -2,6 +2,7 @@
   import { shortHash } from '../../lib/utils/hash-abbrev.svelte';
   import { dateFormatStore } from '../../lib/stores/date-format.svelte';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import Avatar from '../common/Avatar.svelte';
   import { commitStatsStore } from '../../lib/stores/commit-stats.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import { t } from '../../lib/i18n/index.svelte';
@@ -66,7 +67,7 @@
 >
   <div class="head">
     {#if avatarStore.enabled}
-      <img class="avatar" src={avatarStore.url(commit.author.email)} alt="" />
+      <span class="avatar"><Avatar email={commit.author.email} name={commit.author.name} /></span>
     {/if}
     <div class="meta">
       <div class="line">
@@ -120,6 +121,7 @@
   }
 
   .avatar {
+    display: inline-block;
     width: 32px;
     height: 32px;
     border-radius: 50%;

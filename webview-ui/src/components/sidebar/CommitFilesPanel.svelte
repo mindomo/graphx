@@ -18,6 +18,7 @@
   import { tooltip } from '../../lib/actions/tooltip';
   import { dateFormatStore } from '../../lib/stores/date-format.svelte';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import Avatar from '../common/Avatar.svelte';
   import { commitStatsStore } from '../../lib/stores/commit-stats.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import type { Commit } from '../../lib/types';
@@ -144,7 +145,7 @@
         <div class="info-body"><LinkifiedText text={commit.body.trim()} /></div>
       {/if}
       <div class="info-person">
-        {#if avatarStore.enabled}<img class="info-avatar" src={avatarStore.url(commit.author.email)} alt="" />{/if}
+        {#if avatarStore.enabled}<span class="info-avatar"><Avatar email={commit.author.email} name={commit.author.name} /></span>{/if}
         <div class="info-person-text">
           <div class="info-name" use:tooltip={commit.author.email}>{displayName(commit.author.name, commit.author.email)}</div>
           <div class="info-meta">{dateFormatStore.age(commit.author.date)}</div>
@@ -265,6 +266,7 @@
   }
 
   .info-avatar {
+    display: inline-block;
     width: 24px;
     height: 24px;
     border-radius: 50%;

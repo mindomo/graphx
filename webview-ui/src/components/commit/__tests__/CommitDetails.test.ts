@@ -2019,7 +2019,10 @@ describe('CommitDetails — avatars', () => {
       }),
     });
     await waitFor(() => expect(container.querySelector('.person-name')).toBeTruthy());
-    expect(container.querySelectorAll('img.avatar-lg').length).toBe(2);
+    // Initials until (or unless) a picture arrives.
+    const avatars = Array.from(container.querySelectorAll('.avatar-lg'));
+    expect(avatars.length).toBe(2);
+    expect(avatars.map(a => a.querySelector('text')?.textContent)).toEqual(['AL', 'BO']);
   });
 
   it('hides avatars but keeps author and committer names when avatars are off', async () => {
@@ -2031,7 +2034,7 @@ describe('CommitDetails — avatars', () => {
       }),
     });
     await waitFor(() => expect(container.querySelector('.person-name')).toBeTruthy());
-    expect(container.querySelector('img.avatar-lg')).toBeFalsy();
+    expect(container.querySelector('.avatar-lg')).toBeFalsy();
     const names = Array.from(container.querySelectorAll('.person-name')).map(el => el.textContent ?? '');
     expect(names.some(n => n.includes('Alice'))).toBe(true);
     expect(names.some(n => n.includes('Bob'))).toBe(true);

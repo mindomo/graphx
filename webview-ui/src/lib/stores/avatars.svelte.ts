@@ -59,6 +59,13 @@ class AvatarStore {
     return hit || TRANSPARENT_PIXEL;
   }
 
+  /** Like `url()`, but null while pending or when the person has no picture
+   *  (then callers draw their initials, see `Avatar.svelte`). */
+  picture(email: string): string | null {
+    const url = this.url(email);
+    return url === TRANSPARENT_PIXEL ? null : url;
+  }
+
   /** Asks again for every avatar already shown (a picture in the avatar
    *  folder changed). The old images stay up until the new ones arrive. */
   refreshAll(): void {

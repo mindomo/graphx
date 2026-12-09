@@ -95,7 +95,7 @@ describe('AvatarCache default https fetcher', () => {
     expect(res.resume).toHaveBeenCalled();
   });
 
-  it('falls back to the generated avatar on a 404 (no Gravatar)', async () => {
+  it('returns null on a 404 (no Gravatar: the webview draws initials)', async () => {
     const res = fakeRes(404);
     h.getImpl = (_url, cb) => {
       const req = fakeReq();
@@ -105,7 +105,7 @@ describe('AvatarCache default https fetcher', () => {
 
     const uri = await new AvatarCache(null).get('a@b.com');
 
-    expect(uri).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(uri).toBeNull();
     expect(res.resume).toHaveBeenCalled();
   });
 

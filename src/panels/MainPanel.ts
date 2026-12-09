@@ -5,7 +5,7 @@ import { GitService, GitError } from '../git/git-service';
 import { formatGitError, isAuthFailure, transportFromRemoteUrl } from '../git/git-error-formatter';
 import { splitUpstreamRef } from '../git/git-parser';
 import { samePath } from '../utils/path';
-import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readInteractiveRebaseMode, readShowReflogCommits, readShowSignatureStatus, readAvatarMode, readDateFormat, readCommitDetailsDefaultTab, readDiffEncoding, readGraphStyle, readAutoWriteCommitGraph } from '../utils/config';
+import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readInteractiveRebaseMode, readShowReflogCommits, readShowSignatureStatus, readAvatarMode, readDateFormat, readCommitDetailsDefaultTab, readDiffEncoding, readGraphStyle, readAutoWriteCommitGraph, readBundleParallelLines } from '../utils/config';
 import { buildClassicRebaseCommand } from '../git/classic-rebase';
 import { buildFullGraph, type FullGraphData } from '../git/git-graph-builder';
 import { applyGraphFilters, expandableMerges, SIMPLIFIED } from '../git/commit-filter';
@@ -14,9 +14,8 @@ import { compileBranchColorRules, makeBranchColorResolver } from '../git/branch-
 import { resolveGraphColors } from '../git/graph-colors';
 import { triggerVSCodeGitAuth } from '../git/vscode-git-bridge';
 import { FileWatcher } from '../services/file-watcher';
-import { AvatarCache, AVATAR_SIZE } from '../services/avatar-cache';
+import { AvatarCache } from '../services/avatar-cache';
 import { AvatarFolder } from '../services/avatar-folder';
-import { localAvatar } from '../services/local-avatar';
 import { resolveGitDirs, shouldRefreshGraph } from '../services/file-watcher-helpers';
 import { RepoDiscoveryService, RepoInfo } from '../services/repo-discovery';
 import type { WebviewMessage, ModalDefaults } from '../utils/message-bus';
@@ -391,6 +390,11 @@ export class MainPanel {
         }
         if (e.affectsConfiguration('gitGraphPlus.graphStyle')) {
           this.post({ type: 'setGraphStyle', payload: { style: readGraphStyle() } });
+        }
+        if (e.affectsConfiguration('gitGraphPlus.bundleParallelLines')) {
+          // Re-lay out the loaded log; the cached layout was built with the old value.
+          this.fullGraphCache = null;
+          this.postFilteredLog();
         }
         if (e.affectsConfiguration('gitGraphPlus.autoLoadHistory')) {
           this.post({ type: 'setAutoLoadHistory', payload: { enabled: readAutoLoadHistory() } });
@@ -957,7 +961,7 @@ export class MainPanel {
           this.focusedBranch = undefined;
           const pinnedColorResolver = this.makeBranchColorResolver();
           const pinnedGraph = pinnedCommits.length > 0
-            ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver)
+            ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver, { bundleIdleLanes: readBundleParallelLines() })
             : { paths: [], links: [], dots: [], commitLeftMargin: [] };
           this.post({
             type: 'logData',
@@ -2134,10 +2138,10 @@ export class MainPanel {
           const { email } = message.payload;
           const mode = readAvatarMode();
           // A picture in ~/.config/git/avatars wins in both modes (no network).
+          // null = no picture: the webview draws the person's initials.
           const fromFolder = mode === 'off' ? null : await MainPanel.getAvatarFolder().get(email);
           const dataUri = fromFolder
-            ?? (mode === 'online' ? await MainPanel.getAvatarCache().get(email)
-              : mode === 'local' ? localAvatar(email, AVATAR_SIZE) : null);
+            ?? (mode === 'online' ? await MainPanel.getAvatarCache().get(email) : null);
           this.post({ type: 'avatarData', payload: { email, mode, dataUri } });
           break;
         }
@@ -2482,6 +2486,7 @@ export class MainPanel {
       layout = buildFullGraph(filtered.commits, branches, this.makeBranchColorResolver(), {
         foldState: filtered.foldState,
         foldKind: filtered.foldKind,
+        bundleIdleLanes: readBundleParallelLines(),
       });
       if (filtered.commits === commits) this.fullGraphCache = { raw: commits, data: layout };
     }

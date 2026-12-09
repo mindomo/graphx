@@ -254,7 +254,7 @@
         "command": "gitGraphPlus.showGraphView",
         "title": "%command.showGraphView%",
         "category": "Git Graph Next",
-        "icon": "$(git-commit)"
+        "icon": "$(git-merge)"
       },
       {
         "command": "gitGraphPlus.showBranchesView",
@@ -458,7 +458,7 @@
       ],
       "scm/title": [
         {
-          "command": "gitGraphPlus.open",
+          "command": "gitGraphPlus.showGraphView",
           "group": "navigation",
           "when": "scmProvider == git"
         },
@@ -848,6 +848,12 @@
             "markdownDescription": "Line style of the commit graph: `rounded` draws smooth `Q`/`C` beziers, `angular` draws straight lines with right-angled elbows.",
             "order": 1
           },
+          "gitGraphPlus.bundleParallelLines": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Squeeze parallel branch lines that have no commits on them closer together (3 or more side by side, for at least 4 rows), so the commit messages in those rows start further left. A squeezed line stays squeezed past an occasional commit, its avatar drawn over the lines beside it.",
+            "order": 2
+          },
           "gitGraphPlus.graphColors": {
             "type": "array",
             "items": {
@@ -917,8 +923,8 @@
               "off"
             ],
             "enumDescriptions": [
-              "Fetch each author's Gravatar (or GitHub avatar for GitHub noreply emails) and cache it locally; authors without one get the generated avatar",
-              "Generate a pixel avatar from each email locally; nothing is sent over the network",
+              "Fetch each author's Gravatar (or GitHub avatar for GitHub noreply emails) and cache it locally; authors without one get their initials",
+              "Show each author's initials (from the name, else the email); nothing is sent over the network",
               "Show names only, without avatars"
             ],
             "default": "online",

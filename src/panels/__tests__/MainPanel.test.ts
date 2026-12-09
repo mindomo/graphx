@@ -1137,7 +1137,7 @@ describe('MainPanel avatars setting', () => {
   beforeEach(() => { folderGet = vi.spyOn(AvatarFolder.prototype, 'get').mockResolvedValue(null); });
   afterEach(() => { folderGet.mockRestore(); });
 
-  it('a picture in the avatar folder wins over Gravatar and the generated avatar', async () => {
+  it('a picture in the avatar folder wins over Gravatar and the initials', async () => {
     const get = vi.spyOn(AvatarCache.prototype, 'get');
     folderGet.mockResolvedValue('data:image/png;base64,FOLDER');
     await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
@@ -1176,14 +1176,14 @@ describe('MainPanel avatars setting', () => {
     get.mockRestore();
   });
 
-  it('generates local avatars without touching the AvatarCache', async () => {
+  it('answers local mode with no picture (initials) without touching the AvatarCache', async () => {
     const get = vi.spyOn(AvatarCache.prototype, 'get');
     H.config.avatars = 'local';
     await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
     expect(get).not.toHaveBeenCalled();
     const payload = postedOfType('avatarData').at(-1)!.payload!;
     expect(payload.mode).toBe('local');
-    expect(payload.dataUri).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(payload.dataUri).toBeNull();
     get.mockRestore();
   });
 

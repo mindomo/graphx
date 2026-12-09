@@ -4,6 +4,7 @@
   import type { Commit } from '../../lib/types';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import Avatar from './Avatar.svelte';
 
   interface Props {
     commit: Commit;
@@ -70,7 +71,7 @@
   <div class="card-header">
     <div class="author-row">
       {#if avatarStore.enabled}
-        <img class="avatar" src={avatarStore.url(commit.author.email)} alt="" />
+        <span class="avatar"><Avatar email={commit.author.email} name={commit.author.name} /></span>
       {/if}
       <div class="author-meta">
         <div class="name-line">
@@ -141,6 +142,8 @@
   }
 
   .avatar {
+    display: inline-block;
+    flex-shrink: 0;
     width: 28px;
     height: 28px;
     border-radius: 50%;

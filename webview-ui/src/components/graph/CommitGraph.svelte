@@ -9,6 +9,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import { initials, fitInitials } from '../../lib/utils/initials';
   import { signatureStore } from '../../lib/stores/signatures.svelte';
   import { requestDirtyState } from '../../lib/utils/dirty-check';
   import { resolveGraphColor } from '../../lib/utils/graph-color';
@@ -48,7 +49,7 @@
    * Rounded (default) exactly mirrors SourceGit's DrawCurves rendering (Q/C
    * beziers); angular draws straight lines with right-angled elbows.
    */
-  function buildPathD(points: Array<{ x: number; y: number }>, style: GraphStyle): string {
+  function buildPathD(points: Array<{ x: number; y: number; ease?: boolean }>, style: GraphStyle): string {
     if (points.length < 2) return '';
 
     const parts: string[] = [];
@@ -58,7 +59,14 @@
     for (let i = 1; i < points.length; i++) {
       const cur = { x: laneX(points[i].x), y: points[i].y * ROW_HEIGHT };
 
-      if (style === 'angular') {
+      if (points[i].ease && cur.x !== last.x) {
+        // A squeezed bundle of idle lines narrowing or widening (lane-bundling.ts):
+        // symmetric either way, so it is exactly halfway at the row boundary.
+        const midY = (last.y + cur.y) / 2;
+        parts.push(style === 'angular'
+          ? `L ${last.x} ${midY} L ${cur.x} ${midY} L ${cur.x} ${cur.y}`
+          : `C ${last.x} ${midY}, ${cur.x} ${midY}, ${cur.x} ${cur.y}`);
+      } else if (style === 'angular') {
         // Elbows sit where the rounded curves bend, so both styles trace the
         // same route: right turns at the start row, a final left turn at the
         // end row (vertical first, so it never runs along the target lane's
@@ -810,11 +818,6 @@
 
   // Unique per graph instance: clipPath ids are document-wide.
   const avatarClipId = `avatar-clip-${Math.random().toString(36).slice(2, 10)}`;
-
-  function initialOf(name: string): string {
-    const ch = name.trim().match(/\p{L}|\p{N}/u)?.[0];
-    return ch ? ch.toUpperCase() : '?';
-  }
 
   // The current branch shown on the Working Changes row (short SHA when detached).
   const wipBranch = $derived(
@@ -1958,12 +1961,13 @@
           {#if dotCommit?.hash === 'UNCOMMITTED'}
             <circle cx={dx} cy={dy} r={nodeAvatars ? AVATAR_R - 2 : 5} fill="var(--bg-primary, #1e1e1e)" stroke={UNREACHABLE_COLOR} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} />
           {:else if nodeAvatars && dotCommit}
-            <!-- The author's picture in a ring of the lane colour; the initial on a
-                 tinted disc shows until (or unless) the picture arrives. -->
+            {@const letters = initials(dotCommit.author.name, dotCommit.author.email)}
+            <!-- The author's picture in a ring of the lane colour; their initials on a
+                 tinted disc show until (or unless) the picture arrives. -->
             <g class="avatar-node" class:unreachable={dot.unreachable}>
               <circle cx={dx} cy={dy} r={AVATAR_R + 1} fill="var(--bg-primary, #1e1e1e)" />
               <circle cx={dx} cy={dy} r={AVATAR_R} fill={dotColor} opacity="0.35" />
-              <text class="avatar-initial" x={dx} y={dy} font-size={AVATAR_R * 1.15}>{initialOf(dotCommit.author.name)}</text>
+              <text class="avatar-initial" x={dx} y={dy} font-size={fitInitials(letters, AVATAR_R * 1.05, AVATAR_R * 1.6)}>{letters}</text>
               <image
                 href={avatarStore.url(dotCommit.author.email)}
                 x={dx - AVATAR_R} y={dy - AVATAR_R} width={2 * AVATAR_R} height={2 * AVATAR_R}

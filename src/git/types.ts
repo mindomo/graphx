@@ -67,7 +67,8 @@ export interface ParentConnection {
 }
 
 export interface GraphPathData {
-  points: Array<{ x: number; y: number }>;
+  /** `ease`: the segment into this point is a lane-squeeze transition (lane-bundling.ts), drawn as a symmetric S-curve. */
+  points: Array<{ x: number; y: number; ease?: boolean }>;
   color: number;
   colorOverride?: string;
   unreachable?: boolean;

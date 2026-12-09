@@ -88,6 +88,7 @@ import { activate, resolveConfiguredGitPath, isInsideGitCheckout } from '../exte
 import { existsSync } from 'fs';
 import * as vscode from 'vscode';
 import * as nodePath from 'path';
+import { MainPanel } from '../panels/MainPanel';
 
 function makeContext() {
   return { subscriptions: [] as Array<{ dispose(): void }>, extensionUri: {} } as unknown as import('vscode').ExtensionContext;
@@ -152,6 +153,23 @@ describe('activate', () => {
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
     await H.commandHandlers['gitGraphPlus.openSettings']();
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('workbench.action.openSettings', '@ext:mindomo.git-graph-next');
+  });
+
+  it('the graph button in the Source Control title bar shows the sidebar graph, for that repository', async () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    activate(makeContext());
+    const sidebar = { switchRepo: vi.fn() };
+    const panel = MainPanel as unknown as { sidebarView?: unknown };
+    panel.sidebarView = sidebar;
+    try {
+      const other = nodePath.resolve('/other');
+      await H.commandHandlers['gitGraphPlus.showGraphView']({ rootUri: { fsPath: other } });
+      expect(sidebar.switchRepo).toHaveBeenCalledWith(other);
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
+      expect(MainPanel.createOrShow).not.toHaveBeenCalled();
+    } finally {
+      delete panel.sidebarView;
+    }
   });
 
   it('with a workspace folder, registers the full command set, the four tree views and the webview views', () => {

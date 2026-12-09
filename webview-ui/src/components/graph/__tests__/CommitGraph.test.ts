@@ -1293,7 +1293,7 @@ describe('CommitGraph avatars', () => {
     expect(node).not.toBeNull();
     const image = node.querySelector('image')!;
     expect(image.getAttribute('clip-path')).toMatch(/^url\(#avatar-clip-/);
-    // The initial shows until the picture arrives.
+    // The initials show until the picture arrives.
     expect(node.querySelector('.avatar-initial')?.textContent).toBe('A');
     expect(
       globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')

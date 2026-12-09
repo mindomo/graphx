@@ -3,6 +3,7 @@
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import Avatar from './Avatar.svelte';
   import { t, i18n } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
 
@@ -87,7 +88,7 @@
           <div class="author-row">
             <span class="author-rank">#{i + 1}</span>
             {#if avatarStore.enabled}
-              <img class="author-avatar" src={avatarStore.url(author.email)} alt="" />
+              <span class="author-avatar"><Avatar email={author.email} name={author.author} /></span>
             {/if}
             <div class="author-info">
               <span class="author-name truncate">{displayName(author.author, author.email)}</span>
@@ -217,6 +218,7 @@
   }
 
   .author-avatar {
+    display: inline-block;
     width: 22px;
     height: 22px;
     border-radius: 50%;

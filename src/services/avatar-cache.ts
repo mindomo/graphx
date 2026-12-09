@@ -2,7 +2,6 @@ import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as https from 'https';
-import { localAvatar } from './local-avatar';
 
 /** Fetches the raw bytes for an avatar URL. Resolves to `'missing'` when the
  *  server says there is no avatar (404), and to null on any other failure so
@@ -28,8 +27,12 @@ export const AVATAR_SIZE = 96;
 // Suffix of every on-disk cache file. Bump it whenever what gets cached
 // changes, so files written by an older version are ignored and pruned rather
 // than served for another TTL (v2: Gravatar's d=retro image replaced by the
-// generated avatar for people without a Gravatar).
-const DISK_SUFFIX = `-${AVATAR_SIZE}-v2`;
+// generated avatar for people without a Gravatar; v3: no picture is stored as
+// an empty file, and the webview draws the person's initials).
+const DISK_SUFFIX = `-${AVATAR_SIZE}-v3`;
+
+// What the memory and disk caches hold for "the server has no picture".
+const NO_PICTURE = '';
 
 // GitHub's private-email addresses (`12345+name@users.noreply.github.com`, or
 // the older `name@users.noreply.github.com`) never have a Gravatar; GitHub
@@ -45,8 +48,8 @@ export function avatarUrl(normEmail: string): string {
       ? `https://avatars.githubusercontent.com/u/${id}?s=${AVATAR_SIZE}&v=4`
       : `https://avatars.githubusercontent.com/${encodeURIComponent(login)}?s=${AVATAR_SIZE}&v=4`;
   }
-  // d=404: people without a Gravatar get the same locally generated avatar
-  // as `gitGraphPlus.avatars: "local"`, not Gravatar's own default image.
+  // d=404: people without a Gravatar get their initials (drawn by the
+  // webview), not Gravatar's own default image.
   return `https://www.gravatar.com/avatar/${md5(normEmail)}?s=${AVATAR_SIZE}&d=404`;
 }
 
@@ -77,8 +80,14 @@ export class AvatarCache {
     this.ttlMs = opts?.ttlMs ?? DEFAULT_TTL_MS;
   }
 
-  /** Returns a base64 data URI for the avatar, or null if it cannot be loaded. */
+  /** Returns a base64 data URI for the avatar, or null when there is none
+   *  (no picture on the server) or it cannot be loaded. */
   async get(email: string): Promise<string | null> {
+    return (await this.getEntry(email)) || null;
+  }
+
+  /** The cached entry: a data URI, NO_PICTURE, or null when loading failed. */
+  private async getEntry(email: string): Promise<string | null> {
     const norm = normalizeEmail(email);
     const key = norm;
 
@@ -128,11 +137,11 @@ export class AvatarCache {
       return staleDataUri;
     }
 
-    // No avatar on the server: use the generated one. It goes to disk like a
-    // fetched avatar, so the server is asked again only once the TTL runs out
-    // (someone who signs up for Gravatar shows up within a day).
+    // No avatar on the server: remembered (on disk too) like a fetched one, so
+    // the server is asked again only once the TTL runs out (someone who signs
+    // up for Gravatar shows up within a day).
     const dataUri = res === 'missing'
-      ? localAvatar(normEmail, AVATAR_SIZE)
+      ? NO_PICTURE
       : `data:${res.contentType || 'image/png'};base64,${res.data.toString('base64')}`;
     this.remember(key, dataUri);
 

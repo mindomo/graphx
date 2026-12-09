@@ -5,6 +5,7 @@
   import { tooltip } from '../../lib/actions/tooltip';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import Avatar from '../common/Avatar.svelte';
   import type { UserDetails, UserIdentity, UserConfigScope } from '../../lib/types';
 
   interface Props {
@@ -121,7 +122,7 @@
   {:else}
     <div class="ud-identity" class:unset={!hasAny(effective)}>
       {#if avatarStore.enabled && effective.email}
-        <img class="ud-avatar" src={avatarStore.url(effective.email)} alt="" />
+        <span class="ud-avatar"><Avatar email={effective.email} name={effective.name ?? ''} /></span>
       {:else}
         <span class="ud-avatar ud-avatar--icon"><i class="codicon codicon-account"></i></span>
       {/if}
@@ -255,6 +256,7 @@
   }
 
   .ud-avatar {
+    display: inline-block;
     width: 36px;
     height: 36px;
     border-radius: 50%;

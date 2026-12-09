@@ -3,6 +3,7 @@
 
 import type { BranchInfo, Commit, GraphNode, ParentConnection } from './types';
 import type { FoldKind, FoldState } from './commit-filter';
+import { bundleIdleLanes } from './lane-bundling';
 
 const COLOR_PALETTE = [
   '#63b0f4', '#73d13d', '#ff7a45', '#b37feb',
@@ -13,7 +14,8 @@ const COLOR_PALETTE = [
 // ── SourceGit-faithful data structures ──
 
 export interface GraphPath {
-  points: Array<{ x: number; y: number }>;
+  /** `ease`: see lane-bundling.ts (the segment into this point is drawn as a symmetric S-curve). */
+  points: Array<{ x: number; y: number; ease?: boolean }>;
   color: number;
   colorOverride?: string;
   /** Reflog-only segment (#64): drawn as a gray line. */
@@ -48,6 +50,8 @@ export interface GraphDot {
 export interface BuildGraphOptions {
   foldState?: ReadonlyMap<string, FoldState>;
   foldKind?: ReadonlyMap<string, FoldKind>;
+  /** Squeeze parallel lines that only pass through (lane-bundling.ts). */
+  bundleIdleLanes?: boolean;
 }
 
 export interface FullGraphData {
@@ -547,7 +551,7 @@ export function buildFullGraph(
     path.end(path.lastX, endY + HALF_H, HALF_H);
   }
 
-  return result;
+  return options.bundleIdleLanes ? bundleIdleLanes(result) : result;
 }
 
 // ── Legacy adapter: convert FullGraphData to GraphNode[] for existing rendering ──

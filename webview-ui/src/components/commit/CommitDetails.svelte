@@ -15,6 +15,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
+  import Avatar from '../common/Avatar.svelte';
   import FileDiffView from './FileDiffView.svelte';
   import type { ReverseTarget } from './FileDiffView.svelte';
   import ContextMenu from '../common/ContextMenu.svelte';
@@ -761,7 +762,7 @@
             <div class="info-label">{t('details.author')}</div>
             <div class="person-info">
               {#if avatarStore.enabled}
-                <img class="avatar-lg" src={avatarStore.url(commit.author.email)} alt="" />
+                <span class="avatar-lg"><Avatar email={commit.author.email} name={commit.author.name} /></span>
               {/if}
               <div class="person-details">
                 <div class="person-name">
@@ -784,7 +785,7 @@
               <div class="info-label">{t('details.committer')}</div>
               <div class="person-info">
                 {#if avatarStore.enabled}
-                  <img class="avatar-lg" src={avatarStore.url(commit.committer.email)} alt="" />
+                  <span class="avatar-lg"><Avatar email={commit.committer.email} name={commit.committer.name} /></span>
                 {/if}
                 <div class="person-details">
                   <div class="person-name">
@@ -1534,6 +1535,7 @@
   }
 
   .avatar-lg {
+    display: inline-block;
     width: 3.2em;
     height: 3.2em;
     border-radius: 50%;

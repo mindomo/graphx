@@ -311,7 +311,9 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   // The Source Control "…" > Git Graph Next submenu: show any of our views
-  // (re-showing one the user hid) and open this extension's settings.
+  // (re-showing one the user hid) and open this extension's settings. The
+  // graph's button in the Source Control title bar is showGraphView too: from
+  // there it gets the repository's SourceControl and switches to it first.
   const viewCommands: Record<string, string> = {
     'gitGraphPlus.showGraphView': 'gitGraphPlus.graphView',
     'gitGraphPlus.showBranchesView': 'gitGraphPlus.branches',
@@ -322,7 +324,10 @@ export function activate(context: vscode.ExtensionContext) {
   };
   for (const [command, viewId] of Object.entries(viewCommands)) {
     context.subscriptions.push(
-      vscode.commands.registerCommand(command, () => vscode.commands.executeCommand(`${viewId}.focus`)),
+      vscode.commands.registerCommand(command, (sourceControl?: vscode.SourceControl) => {
+        if (viewId === 'gitGraphPlus.graphView' && sourceControl?.rootUri) { switchToRepo(sourceControl.rootUri.fsPath); }
+        return vscode.commands.executeCommand(`${viewId}.focus`);
+      }),
     );
   }
   context.subscriptions.push(

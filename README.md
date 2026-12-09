@@ -30,7 +30,7 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 - **Built-in Diff Viewer** - Highlighted with your own VS Code color theme, tree or list file view, reverse a file/hunk/lines, image diff (side-by-side, swipe, onion-skin), or hand off to your external diff tool
 - **Next Change Across Files** - In VS Code's diff editor, `Alt+F5` / `Shift+Alt+F5` continue into the next or previous file of the commit, comparison or uncommitted changes you are reviewing
 - **Readable Commit Messages** - Markdown rendering with a Plain toggle, plus clickable issue/PR links auto-detected for GitHub and GitLab
-- **Make It Yours** - Your own avatar pictures, online or locally generated avatars, relative or custom-format dates, and branch colors by pattern
+- **Make It Yours** - Your own avatar pictures, online avatars or initials, relative or custom-format dates, and branch colors by pattern
 - **Advanced Git Tooling** - Git Flow, Bisect, LFS file locks, Submodules, Statistics, and Reflog with dangling-commit recovery
 
 ---
@@ -59,10 +59,11 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 | **Jump to HEAD**        | A button beside the search box scrolls to the current HEAD commit (emphasized when off-screen); search also matches the `HEAD` keyword |
 | **Keyboard Navigation** | Move the graph selection with arrow keys; Ctrl/Cmd jumps to the first parent or newest child, remembering the path back. Ctrl/Cmd+1/2/3 switch views, Ctrl/Cmd+F searches, Ctrl/Cmd+R refreshes |
 | **Branch Filter**       | Show only commits reachable from one or more selected branches, or filter by local/remote source                     |
+| **Bundled Parallel Lines** | Branch lines without commits (3 or more side by side for 4+ rows) are squeezed together so messages start further left; turn off with `gitGraphPlus.bundleParallelLines` |
 | **Show One Branch**     | Click a branch label in the graph to see only that branch's history; **← All Branches** above the graph brings the full graph back |
 | **Working Changes** | The top row of both graphs shows the number of changed files and the current branch. Clicking it opens the VS Code SCM view for staging/committing. |
 | **Push Status**         | Blue dot for local-only commits (not pushed), gray dot for remote-only commits (remote ahead)                         |
-| **Avatars & Dates**     | Each commit's node is its author's picture. Your own pictures from `~/.config/git/avatars`, Gravatar/GitHub avatars, locally generated ones for offline use, or names only; absolute, relative, or custom-format dates |
+| **Avatars & Dates**     | Each commit's node is its author's picture. Your own pictures from `~/.config/git/avatars`, Gravatar/GitHub avatars, two-letter initials for people without one (and offline), or names only; absolute, relative, or custom-format dates |
 | **Themes**              | Full support for light, dark, and high-contrast VS Code themes                                                        |
 
 ### Branch & Tag Management
@@ -199,8 +200,8 @@ Prefer a dedicated sidebar? Drag any view header onto the Activity Bar to give i
 2. Open a folder containing a Git repository
 3. Open Git Graph Next using any of:
    - **Command Palette** - `Git Graph Next: Open Graph`
-   - **SCM title bar**, **Status bar**, or **Editor title bar** - Click the git-merge icon
-   - **Source Control panel** - The compact graph view sits next to Changes; the Source Control **…** menu → **Git Graph Next** has the rest
+   - **Status bar** or **Editor title bar** - Click the git-merge icon
+   - **Source Control panel** - The compact graph view sits next to Changes (the git-merge icon in the Source Control title bar shows it); the Source Control **…** menu → **Git Graph Next** has the rest, and the graph view's own git-merge icon opens the full editor graph
 
 > [!Tip]
 > For the best experience, enable these VS Code settings:
@@ -219,7 +220,7 @@ Git stores no profile picture, only a name and an email. To show your own pictur
 
 for example `~/.config/git/avatars/ann.lee@example.com.png` (on Windows, `%USERPROFILE%\.config\git\avatars\`). `.jpg`, `.jpeg`, `.gif`, `.webp` and `.svg` work too, file names are matched ignoring case, and files over 1 MB are ignored. If `XDG_CONFIG_HOME` is set, the folder is `$XDG_CONFIG_HOME/git/avatars`, the same place git keeps its own config.
 
-A picture in this folder is used before the Gravatar/GitHub or generated avatar (with `gitGraphPlus.avatars` set to `online` or `local`), and nothing is sent over the network for it. New or replaced pictures appear on the next refresh. In Remote-SSH, WSL or dev container windows, the folder is on the remote machine.
+A picture in this folder is used before the Gravatar/GitHub avatar or the initials (with `gitGraphPlus.avatars` set to `online` or `local`), and nothing is sent over the network for it. New or replaced pictures appear on the next refresh. In Remote-SSH, WSL or dev container windows, the folder is on the remote machine.
 
 ---
 
@@ -240,7 +241,7 @@ A picture in this folder is used before the Gravatar/GitHub or generated avatar 
 | `gitGraphPlus.graphSortOrder`          | `topological` | Commit sort order (`topological`, `date`, `author-date`) |
 | `gitGraphPlus.graphStyle`              | `rounded`     | Graph line style (`rounded` curves, `angular` right-angled elbows) |
 | `gitGraphPlus.interactiveRebase.mode`  | `ui`          | Interactive rebase mode (`ui` visual editor, `classic` `git rebase -i` in a terminal) |
-| `gitGraphPlus.avatars`                 | `online`      | Author avatars: `online` (Gravatar, or GitHub for noreply emails, cached; people without one get the `local` avatar), `local` (generated pixel avatars, nothing sent over the network), `off` (names only). In `online` and `local`, a picture in `~/.config/git/avatars/` wins; see [Custom avatars](#custom-avatars) |
+| `gitGraphPlus.avatars`                 | `online`      | Author avatars: `online` (Gravatar, or GitHub for noreply emails, cached; people without one get their initials), `local` (initials from the name, else the email, nothing sent over the network), `off` (names only). In `online` and `local`, a picture in `~/.config/git/avatars/` wins; see [Custom avatars](#custom-avatars) |
 | `gitGraphPlus.dateType`               | `absolute`    | Graph date column: `absolute` date/time or `relative` time (e.g. "5 minutes ago"); hover shows the full date |
 | `gitGraphPlus.dateFormat`             | `default`     | Absolute date format: `default` (locale's format) or `custom` (uses `dateFormatPattern`) |
 | `gitGraphPlus.dateFormatPattern`      | `YYYY-MM-DD HH:mm` | Custom date pattern (tokens like `YYYY MM DD HH mm ss A`; `[text]` is literal) |
