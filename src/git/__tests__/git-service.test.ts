@@ -889,19 +889,6 @@ describe('GitService', () => {
       expect(calls[0]).toContain('--force');
     });
 
-    it('searchCommits forwards --after and --before', async () => {
-      await service.searchCommits('fix', { after: '2024-01-01', before: '2024-12-31' });
-      const logArgs = calls[0];
-      expect(logArgs.some(a => a === '--after=2024-01-01')).toBe(true);
-      expect(logArgs.some(a => a === '--before=2024-12-31')).toBe(true);
-    });
-
-    it('searchCommits matches the query as plain text, not a regex', async () => {
-      await service.searchCommits('[WIP');
-      expect(calls[0]).toContain('--fixed-strings');
-      expect(calls[0]).toContain('--grep=[WIP');
-    });
-
     it('createTag (annotated) passes -a -m', async () => {
       await service.createTag('v1.0', undefined, 'release notes');
       expect(calls[0]).toContain('-a');
@@ -1516,35 +1503,6 @@ describe('GitService', () => {
 
     it('rejects a scheme:// git would hand to a remote helper', async () => {
       await expect(service.addRemote('origin', 'evil://host/repo')).rejects.toThrow('Unsupported remote URL scheme');
-    });
-  });
-
-  describe('searchCommits', () => {
-    it('rejects query containing newline', async () => {
-      // Newlines would let an attacker append fake CLI args to git log.
-      await expect(service.searchCommits('foo\nbar')).rejects.toThrow('Invalid search');
-    });
-
-    it('rejects author containing newline', async () => {
-      await expect(service.searchCommits('', { author: 'a\nb' })).rejects.toThrow('Invalid search');
-    });
-
-    it('rejects after/before that is not an ISO-ish date or relative spec', async () => {
-      await expect(service.searchCommits('', { after: '2024-01-01\nbad' })).rejects.toThrow('Invalid search');
-    });
-
-    it('passes valid query/author/dates through', async () => {
-      const calls: string[][] = [];
-      (service as any).cachedRemoteNames = [];
-      (service as any).remoteNamesCacheTime = Date.now();
-      mockExec(service, async (args) => { calls.push(args); return ''; });
-
-      await service.searchCommits('fix bug', { author: 'jane', after: '2024-01-01', before: '2024-12-31' });
-      const args = calls.find(a => a[0] === 'log');
-      expect(args).toContain('--grep=fix bug');
-      expect(args).toContain('--author=jane');
-      expect(args).toContain('--after=2024-01-01');
-      expect(args).toContain('--before=2024-12-31');
     });
   });
 

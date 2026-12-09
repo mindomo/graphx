@@ -38,17 +38,6 @@ export function worktreesFeature(ctx: FeatureContext) {
       const wtUri = vscode.Uri.file(resolved);
       await vscode.commands.executeCommand('vscode.openFolder', wtUri, true);
     },
-
-    getWorktrees: async () => {
-      const worktrees = await ctx.git.worktreeList();
-      ctx.post({ type: 'worktreeData', payload: worktrees });
-    },
-
-    pruneWorktrees: async () => {
-      await ctx.git.worktreePrune();
-      ctx.post({ type: 'operationComplete', payload: { operation: 'pruneWorktrees', success: true } });
-      await ctx.refreshAll();
-    },
   } satisfies Partial<HandlerTable>;
 
   return { handlers };

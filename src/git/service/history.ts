@@ -663,68 +663,6 @@ export const historyMethods = {
     return parseLog(raw, remoteNames);
   },
 
-  async searchCommits(this: GitService, query: string, options?: { author?: string; after?: string; before?: string; limit?: number }): Promise<Commit[]> {
-    // Defense-in-depth: reject control characters that could inject extra git
-    // arguments. spawn() with explicit argv already prevents shell injection,
-    // but a newline inside --grep=... lets a single user value carry multiple
-    // tokens once git's own argv parser splits on whitespace in some configs.
-    const reject = (v: string) => { throw new GitError(`Invalid search input: ${v}`, null, ['log']); };
-    // Reject ASCII control chars (newline, CR, NUL, etc.). Spaces and printable
-    // punctuation are legitimate in user queries.
-    // eslint-disable-next-line no-control-regex
-    const hasControl = (v: string) => /[\x00-\x1f\x7f]/.test(v);
-    if (query && hasControl(query)) reject(query);
-    if (options?.author && hasControl(options.author)) reject(options.author);
-    if (options?.after && hasControl(options.after)) reject(options.after);
-    if (options?.before && hasControl(options.before)) reject(options.before);
-
-    const args = [
-      'log',
-      LOG_FORMAT_ARG,
-      '--decorate=full',
-      '--all',
-      '--topo-order',
-      `--max-count=${options?.limit ?? 200}`,
-    ];
-
-    // Plain substring match: the search box takes text, not a regex, and a
-    // query like `[WIP` made git fail with "Unmatched [". Also applies to
-    // --author.
-    args.push('--fixed-strings');
-    if (query) {
-      args.push(`--grep=${query}`, '-i');
-    }
-    if (options?.author) {
-      args.push(`--author=${options.author}`);
-    }
-    if (options?.after) {
-      args.push(`--after=${options.after}`);
-    }
-    if (options?.before) {
-      args.push(`--before=${options.before}`);
-    }
-
-    const [raw, remoteNames] = await Promise.all([this.exec(args), this.getRemoteNames()]);
-    const commits = parseLog(raw, remoteNames);
-    return commits;
-  },
-
-  async searchByFile(this: GitService, filePath: string, limit: number = 100): Promise<Commit[]> {
-    this.assertSafePath(filePath, 'log');
-    const args = [
-      'log',
-      LOG_FORMAT_ARG,
-      '--decorate=full',
-      '--all',
-      `--max-count=${limit}`,
-      '--',
-      filePath,
-    ];
-    const [raw, remoteNames] = await Promise.all([this.exec(args), this.getRemoteNames()]);
-    const commits = parseLog(raw, remoteNames);
-    return commits;
-  },
-
   /**
    * The message bodies (`%b`, trimmed, as in LOG_FORMAT) of these commits, in
    * one `git log`. A hash git doesn't know is left out.

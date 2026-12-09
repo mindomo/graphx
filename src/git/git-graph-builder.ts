@@ -2,7 +2,7 @@
 // Copyright (c) sourcegit, licensed under the MIT License; the full licence text
 // ships in THIRD_PARTY_NOTICES.md.
 
-import type { BranchInfo, Commit, GraphNode, ParentConnection } from './types';
+import type { BranchInfo, Commit } from './types';
 import type { FoldKind, FoldState } from './types';
 import { bundleIdleLanes } from './lane-bundling';
 
@@ -579,42 +579,4 @@ export function buildFullGraph(
   const layout = new GraphLayout(resolveBranchColor);
   layout.push(commits);
   return layout.result(commits, branches, options);
-}
-
-// ── Legacy adapter: convert FullGraphData to GraphNode[] for existing rendering ──
-
-export function buildGraphFromFullData(commits: Commit[], full: FullGraphData): GraphNode[] {
-  const nodes: GraphNode[] = [];
-  const hashIndex = new Map<string, number>();
-  for (let i = 0; i < commits.length; i++) {
-    hashIndex.set(commits[i].hash, i);
-  }
-  for (let i = 0; i < commits.length; i++) {
-    const dot = full.dots[i];
-    const commit = commits[i];
-    const color = COLOR_PALETTE[dot.color % COLOR_PALETTE.length];
-    const parentConns: ParentConnection[] = [];
-    for (let pi = 0; pi < commit.parents.length; pi++) {
-      const parentIdx = hashIndex.get(commit.parents[pi]) ?? -1;
-      if (parentIdx === -1) continue;
-      const parentDot = full.dots[parentIdx];
-      const pColor = COLOR_PALETTE[parentDot.color % COLOR_PALETTE.length];
-      parentConns.push({
-        hash: commit.parents[pi],
-        column: parentDot.center.x,
-        color: pi === 0 ? color : pColor,
-      });
-    }
-    nodes.push({
-      commit: commit.hash,
-      column: dot.center.x,
-      color,
-      parents: parentConns,
-    });
-  }
-  return nodes;
-}
-
-export function buildGraph(commits: Commit[], branches: BranchInfo[] = []): GraphNode[] {
-  return buildGraphFromFullData(commits, buildFullGraph(commits, branches));
 }

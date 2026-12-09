@@ -18,7 +18,7 @@ function makeCommit(hash: string, subject: string, parents: string[] = []): Comm
 }
 function logData(commits: Commit[], extra: Record<string, unknown> = {}) {
   return {
-    commits, graph: [], paths: [], links: [],
+    commits, paths: [], links: [],
     dots: commits.map((_, i) => ({ center: { x: 0, y: i }, color: 0, type: 'default', localOnly: false, remoteTip: false })),
     commitLeftMargin: commits.map(() => 24), hasMore: false, currentLimit: 200, ...extra,
   };

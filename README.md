@@ -21,7 +21,7 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 - **Interactive Commit Graph** - Color-coded rails drawn rounded or angular, with a Simplify mode and collapsible merges to tame busy histories
 - **Graph in Source Control** - A compact graph right in the Source Control panel: double-click a commit to see its message and changed files without leaving the sidebar
 - **Compare Branches** - The files that differ between two branches, right in the Branches view
-- **Fast on Large Repositories** - Background commit-graph indexing (about 10x faster loading), auto-loading history as you scroll, lazy signature checks, and file diffs that open almost instantly
+- **Fast on Large Repositories** - The first commits of a 500,000-commit history in about a tenth of a second, Load more that reads only the next page, saves that never reload the graph, a canvas-drawn graph that scrolls smoothly, and commits with tens of thousands of changed files that open at once
 - **Full Git Workflow** - Branch, merge, rebase, cherry-pick, revert, reset, stash, worktree, tags, and remotes - including pushing only up to a selected commit
 - **Drag to Rebase & Merge** - Drag one branch onto another to rebase or merge it - no commands needed
 - **Interactive Rebase** - Keyboard-driven, drag-to-reorder editor with per-commit actions (pick, reword, edit, squash, fixup, drop), or classic `git rebase -i` in a terminal

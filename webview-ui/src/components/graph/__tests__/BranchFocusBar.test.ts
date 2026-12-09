@@ -5,7 +5,7 @@ import BranchFocusBar from '../BranchFocusBar.svelte';
 import { commitStore, branchRefLabel } from '../../../lib/stores/commits.svelte';
 import type { CommitGraphData } from '../../../lib/types';
 
-const empty: CommitGraphData = { commits: [], graph: [] };
+const empty: CommitGraphData = { commits: [] };
 
 describe('BranchFocusBar', () => {
   beforeEach(() => {

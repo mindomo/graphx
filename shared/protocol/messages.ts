@@ -1,6 +1,6 @@
 // Every message between the extension host and the webviews, defined once for
 // both sides (request/response calls are in rpc.ts). Types only.
-import type { BranchData, DiffData, Commit, WorktreeInfo, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
+import type { BranchData, DiffData, Commit, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
 import type { CommitGraphData } from '../model/graph';
 import type { GraphAppendData } from '../graph/append';
 import type { FileIconTheme, LanguageMaps, SyntaxTheme, ThemeKind } from '../model/theme';
@@ -69,11 +69,7 @@ export type WebviewMessage =
   | { type: 'renameBranch'; payload: { oldName: string; newName: string } }
   | { type: 'merge'; payload: { branch: string; noFf?: boolean; ffOnly?: boolean; squash?: boolean; pushAfter?: boolean; deleteSource?: boolean } }
   | { type: 'fastForward'; payload: { local: string; remote: string; stash?: boolean; stashUntracked?: boolean; clean?: boolean; noCheckout?: boolean } }
-  | { type: 'abortMerge' }
   | { type: 'rebase'; payload: { onto: string; autostash?: boolean; pushAfter?: boolean } }
-  | { type: 'abortRebase' }
-  | { type: 'continueRebase' }
-  | { type: 'skipRebase' }
   | { type: 'interactiveRebase'; payload: { base: string; todos: Array<{ action: string; hash: string; subject: string; message?: string }>; squashCount?: number } }
   | { type: 'runClassicRebase'; payload: { base: string } }
   | { type: 'getRebaseCommits'; payload: { base: string } }
@@ -109,9 +105,6 @@ export type WebviewMessage =
   | { type: 'worktreeRemove'; payload: { path: string; deleteBranch?: string } }
   | { type: 'createTag'; payload: { name: string; ref?: string; message?: string } }
   | { type: 'deleteTag'; payload: { name: string } }
-  | { type: 'searchCommits'; payload: { query: string; author?: string; after?: string; before?: string } }
-  | { type: 'searchByHash'; payload: { hash: string } }
-  | { type: 'searchByFile'; payload: { file: string } }
   | { type: 'getActivityLog' }
   | { type: 'getReflog'; payload?: { ref?: string; limit?: number } }
   | { type: 'revealCommitInGraph'; payload: { hash: string } }
@@ -129,14 +122,10 @@ export type WebviewMessage =
   | { type: 'flowAction'; payload: { flowType: string; action: string; name: string } }
   | { type: 'getFlowBranches' }
   | { type: 'getDefaultBranch' }
-  | { type: 'getSubmodules' }
-  | { type: 'submoduleUpdate' }
   | { type: 'getLfsFiles'; payload?: { recheckLocks?: boolean } }
   | { type: 'lfsLock'; payload: { file: string } }
   | { type: 'lfsUnlock'; payload: { file: string; force?: boolean } }
   | { type: 'switchRepo'; payload: { path: string } }
-  | { type: 'getWorktrees' }
-  | { type: 'pruneWorktrees' }
   | { type: 'pushTag'; payload: { name: string; remote?: string } }
   | { type: 'pushAllTags'; payload: { remote?: string } }
   | { type: 'deleteRemoteTag'; payload: { name: string; remote?: string } }
@@ -194,7 +183,6 @@ export type ExtensionMessage =
   | { type: 'commitSignatureData'; payload: { hash: string; signature: CommitSignature } }
   | { type: 'signatureStatuses'; payload: { statuses: Record<string, SignatureStatus> } }
   | { type: 'rebaseCommitsData'; payload: { base: string; commits: Commit[] } }
-  | { type: 'searchResults'; payload: CommitGraphData }
   | { type: 'activityLogData'; payload: Array<{ command: string; timestamp: string; success: boolean; duration: number }> }
   | { type: 'reflogData'; payload: { entries: Array<{ hash: string; shortHash: string; selector: string; message: string; date: string; dangling: boolean }>; hasMore: boolean } }
   | { type: 'repoChanged'; payload: { what: string } }
@@ -202,13 +190,11 @@ export type ExtensionMessage =
   | { type: 'notGitRepo' }
   | { type: 'operationComplete'; payload: { operation: string; success: boolean } }
   | { type: 'operationPaused'; payload: { operation: 'rebase' } }
-  | { type: 'checkoutBlocked'; payload: { ref: string; pullAfter?: boolean } }
   | { type: 'bisectResult'; payload: { message: string } }
   /** The repository's bisect state (null = none in progress), sent with every branch refresh. */
   | { type: 'bisectState'; payload: { message: string | null } }
   | { type: 'statsData'; payload: { byAuthor: Array<{ author: string; email: string; count: number }>; byWeekdayHour: Array<{ weekday: number; hour: number; count: number }> } }
   | { type: 'lsTreeData'; payload: { ref: string; path?: string; entries: Array<{ mode: string; type: 'blob' | 'tree'; hash: string; name: string }> } }
-  | { type: 'submoduleData'; payload: Array<{ hash: string; path: string; status: string }> }
   | { type: 'lfsData'; payload: { files: Array<{ oid: string; path: string }>; locks: Array<{ path: string; owner: string; id: string }> } }
   | { type: 'tagDetailsData'; payload: { name: string; hash: string; message?: string; isAnnotated: boolean } }
   | { type: 'setHomeDir'; payload: { homeDir: string } }
@@ -233,7 +219,6 @@ export type ExtensionMessage =
   | { type: 'setGraphColors'; payload: { colors: string[] } }
   | { type: 'setCommitLinkRules'; payload: { rules: LinkRule[] } }
   | { type: 'repoList'; payload: { repos: Array<{ path: string; name: string; type: 'root' | 'submodule' | 'nested' }>; active: string } }
-  | { type: 'worktreeData'; payload: WorktreeInfo[] }
   | { type: 'uncommittedDiffData'; payload: { staged: Array<{ path: string; status: string }>; unstaged: Array<{ path: string; status: string }> } }
   | { type: 'multiCommitSectionsData'; payload: { files: Array<{ path: string; status: string }>; sections: Array<{ file: string; commit: string; diff: DiffData }> } }
   /** `bytes` null: the image couldn't be read at that ref. */

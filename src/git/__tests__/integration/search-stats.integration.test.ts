@@ -14,55 +14,6 @@ describe('GitService integration — search & stats', () => {
   });
   afterEach(() => repo.cleanup());
 
-  describe('searchCommits', () => {
-    it('filters by message substring (case-insensitive)', async () => {
-      commit(repo.path, 'fix: handle null user');
-      commit(repo.path, 'feat: add login flow');
-      commit(repo.path, 'refactor: rename helper');
-
-      const results = await svc.searchCommits('feat');
-      const subjects = results.map(c => c.subject);
-      expect(subjects).toContain('feat: add login flow');
-      expect(subjects).not.toContain('fix: handle null user');
-    });
-
-    it('filters by author', async () => {
-      commit(repo.path, 'one');
-      runGit(repo.path, ['commit', '--allow-empty', '-m', 'two', '--author=Alice <alice@example.com>']);
-      runGit(repo.path, ['commit', '--allow-empty', '-m', 'three', '--author=Bob <bob@example.com>']);
-
-      const results = await svc.searchCommits('', { author: 'Alice' });
-      expect(results.length).toBe(1);
-      expect(results[0].author.name).toBe('Alice');
-    });
-
-    it('respects the limit option', async () => {
-      for (let i = 0; i < 5; i++) commit(repo.path, `match ${i}`);
-      const results = await svc.searchCommits('match', { limit: 2 });
-      expect(results.length).toBe(2);
-    });
-  });
-
-  describe('searchByFile', () => {
-    it('returns commits that touched the given path', async () => {
-      commit(repo.path, 'unrelated', { 'a.txt': 'a\n' });
-      const c2 = commit(repo.path, 'create target', { 'target.txt': '1\n' });
-      const c3 = commit(repo.path, 'modify target', { 'target.txt': '2\n' });
-
-      const results = await svc.searchByFile('target.txt');
-      const hashes = results.map(c => c.hash);
-      expect(hashes).toContain(c2);
-      expect(hashes).toContain(c3);
-      expect(results.find(c => c.subject === 'unrelated')).toBeUndefined();
-    });
-
-    it('returns empty for an unknown path', async () => {
-      commit(repo.path, 'init');
-      const results = await svc.searchByFile('does-not-exist.txt');
-      expect(results).toEqual([]);
-    });
-  });
-
   describe('searchByHash', () => {
     it('returns the matching commit', async () => {
       commit(repo.path, 'first');

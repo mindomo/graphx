@@ -194,15 +194,6 @@ export function branchesFeature(ctx: FeatureContext) {
       await ctx.refreshAll();
     },
 
-    abortMerge: async () => {
-      await ctx.git.abortMerge();
-      ctx.post({
-        type: 'operationComplete',
-        payload: { operation: 'abortMerge', success: true },
-      });
-      await ctx.refreshAll();
-    },
-
     getDefaultBranch: async () => {
       const name = await ctx.git.defaultBranch();
       ctx.post({ type: 'defaultBranch', payload: { name } });

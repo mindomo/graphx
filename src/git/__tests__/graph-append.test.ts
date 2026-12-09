@@ -68,7 +68,7 @@ const colors = (name: string) => (name.startsWith('p') ? '#123456' : undefined);
 /** The payload MainPanel posts for these commits. */
 function payload(commits: Commit[], bundle: boolean, hasMore = true): CommitGraphData {
   const layout = buildFullGraph(commits, [], colors, { bundleIdleLanes: bundle });
-  return { commits, graph: [], ...layout, hasMore, currentLimit: commits.length };
+  return { commits, ...layout, hasMore, currentLimit: commits.length };
 }
 
 describe('GraphLayout (laid out page by page)', () => {

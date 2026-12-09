@@ -81,30 +81,6 @@ export function rebaseFeature(ctx: FeatureContext) {
       await ctx.refreshAll();
     },
 
-    abortRebase: async () => {
-      await ctx.git.abortRebase();
-      ctx.post({
-        type: 'operationComplete',
-        payload: { operation: 'abortRebase', success: true },
-      });
-      await ctx.refreshAll();
-    },
-
-    continueRebase: async () => {
-      await ctx.git.continueRebase();
-      ctx.post({
-        type: 'operationComplete',
-        payload: { operation: 'continueRebase', success: true },
-      });
-      await ctx.refreshAll();
-    },
-
-    skipRebase: async () => {
-      await ctx.git.skipRebase();
-      ctx.post({ type: 'operationComplete', payload: { operation: 'skipRebase', success: true } });
-      await ctx.refreshAll();
-    },
-
     interactiveRebase: async (message) => {
       await ctx.git.interactiveRebase(message.payload.base, message.payload.todos);
       ctx.post({ type: 'operationComplete', payload: { operation: 'interactiveRebase', success: true } });

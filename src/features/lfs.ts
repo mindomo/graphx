@@ -34,16 +34,6 @@ export function lfsFeature(ctx: FeatureContext) {
       // Refresh LFS data
       await postLfsData();
     },
-
-    getSubmodules: async () => {
-      const submodules = await ctx.git.submoduleStatus();
-      ctx.post({ type: 'submoduleData', payload: submodules });
-    },
-
-    submoduleUpdate: async () => {
-      await ctx.git.submoduleUpdate(true);
-      ctx.post({ type: 'operationComplete', payload: { operation: 'submoduleUpdate', success: true } });
-    },
   } satisfies Partial<HandlerTable>;
 
   return { handlers };

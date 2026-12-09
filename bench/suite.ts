@@ -66,7 +66,7 @@ function layoutAndPayload(commits: Commit[], branches: BranchInfo[], limit: numb
     layout = buildFullGraph(filtered.commits, branches, undefined, options);
   }
   return {
-    commits: filtered.commits.map(toWire), hasMore: true, currentLimit: limit, graph: [],
+    commits: filtered.commits.map(toWire), hasMore: true, currentLimit: limit,
     paths: layout.paths, links: layout.links, dots: layout.dots, commitLeftMargin: layout.commitLeftMargin,
   };
 }

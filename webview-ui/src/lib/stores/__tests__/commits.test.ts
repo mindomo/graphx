@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { commitStore } from '../commits.svelte';
-import type { Commit, GraphNode, CommitGraphData } from '../../types';
+import type { Commit, CommitGraphData } from '../../types';
 
 function makeCommit(hash: string): Commit {
   return {
@@ -15,11 +15,7 @@ function makeCommit(hash: string): Commit {
   };
 }
 
-function makeNode(hash: string, column = 0): GraphNode {
-  return { commit: hash, column, color: '#000', parents: [] };
-}
-
-const emptyData: CommitGraphData = { commits: [], graph: [] };
+const emptyData: CommitGraphData = { commits: [] };
 
 beforeEach(() => {
   commitStore.setData(emptyData);
@@ -43,7 +39,7 @@ describe('commitStore.setData', () => {
   });
 
   it('defaults optional graph fields to []', () => {
-    commitStore.setData({ commits: [], graph: [] });
+    commitStore.setData({ commits: [] });
     expect(commitStore.paths).toEqual([]);
     expect(commitStore.links).toEqual([]);
     expect(commitStore.dots).toEqual([]);
@@ -61,7 +57,6 @@ describe('commitStore lookups', () => {
   beforeEach(() => {
     commitStore.setData({
       commits: [makeCommit('aaa'), makeCommit('bbb')],
-      graph: [makeNode('aaa', 0), makeNode('bbb', 1)],
     });
   });
 
@@ -73,25 +68,13 @@ describe('commitStore lookups', () => {
     expect(commitStore.getCommit('zzz')).toBeUndefined();
   });
 
-  it('getGraphNode finds by commit hash', () => {
-    expect(commitStore.getGraphNode('bbb')?.column).toBe(1);
-  });
-
-  it('getGraphNode returns undefined for unknown hash', () => {
-    expect(commitStore.getGraphNode('zzz')).toBeUndefined();
-  });
-
   it('rebuilds lookup indexes when setData is called again (stale entries must vanish)', () => {
     expect(commitStore.getCommit('aaa')?.hash).toBe('aaa');
-    expect(commitStore.getGraphNode('aaa')?.column).toBe(0);
     commitStore.setData({
       commits: [makeCommit('ccc')],
-      graph: [makeNode('ccc', 5)],
     });
     expect(commitStore.getCommit('aaa')).toBeUndefined();
-    expect(commitStore.getGraphNode('aaa')).toBeUndefined();
     expect(commitStore.getCommit('ccc')?.hash).toBe('ccc');
-    expect(commitStore.getGraphNode('ccc')?.column).toBe(5);
   });
 
   it('commitMap exposes a hash→Commit map for bulk lookups', () => {
@@ -120,7 +103,7 @@ describe('commitStore.headHash', () => {
 describe('commitStore graph view state (#95)', () => {
   it('takes simplify, fold counts and hidden hashes from the payload', () => {
     commitStore.setData({
-      commits: [makeCommit('M')], graph: [],
+      commits: [makeCommit('M')],
       simplifyGraph: true,
       collapsedCount: { M: 2 },
       hiddenHashes: ['f1', 'f2'],
@@ -133,7 +116,7 @@ describe('commitStore graph view state (#95)', () => {
   });
 
   it('defaults fold data and keeps simplify when a payload omits them', () => {
-    commitStore.setData({ commits: [], graph: [], simplifyGraph: true, hiddenHashes: ['x'] });
+    commitStore.setData({ commits: [], simplifyGraph: true, hiddenHashes: ['x'] });
     commitStore.setData(emptyData);
     // A pinned (Show in Graph) payload carries no view state: the toggle keeps
     // showing the mode the extension still has on.
@@ -148,7 +131,7 @@ describe('commitStore.graphCommits (#95)', () => {
   it('applies graphParents for topology and keeps real parents on commits', () => {
     const a = { ...makeCommit('a'), parents: ['b'] };
     const d = makeCommit('d');
-    commitStore.setData({ commits: [a, d], graph: [], graphParents: { a: ['d'] } });
+    commitStore.setData({ commits: [a, d], graphParents: { a: ['d'] } });
     expect(commitStore.commits[0].parents).toEqual(['b']);
     expect(commitStore.graphCommits[0].parents).toEqual(['d']);
     expect(commitStore.graphCommits[1]).toBe(commitStore.commits[1]);
@@ -158,14 +141,14 @@ describe('commitStore.graphCommits (#95)', () => {
 describe('commitStore view-only payloads and ensureVisible (#95)', () => {
   it('a view-only payload leaves loading flags alone', () => {
     commitStore.setLoadingMore(true);
-    commitStore.setData({ commits: [], graph: [], viewOnly: true });
+    commitStore.setData({ commits: [], viewOnly: true });
     expect(commitStore.loadingMore).toBe(true);
     commitStore.setData(emptyData);
     expect(commitStore.loadingMore).toBe(false);
   });
 
   it('ensureVisible runs at once for a visible commit', () => {
-    commitStore.setData({ commits: [makeCommit('a')], graph: [] });
+    commitStore.setData({ commits: [makeCommit('a')] });
     globalThis.__postedMessages = [];
     let ran = 0;
     commitStore.ensureVisible('a', () => ran++);
@@ -174,22 +157,22 @@ describe('commitStore view-only payloads and ensureVisible (#95)', () => {
   });
 
   it('ensureVisible unhides first, then runs once the commit shows', () => {
-    commitStore.setData({ commits: [makeCommit('a')], graph: [], hiddenHashes: ['b'] });
+    commitStore.setData({ commits: [makeCommit('a')], hiddenHashes: ['b'] });
     globalThis.__postedMessages = [];
     let ran = 0;
     commitStore.ensureVisible('b', () => ran++);
     expect(globalThis.__postedMessages.map(m => m.data)).toEqual([{ type: 'revealHidden', payload: { hash: 'b' } }]);
     expect(ran).toBe(0);
-    commitStore.setData({ commits: [makeCommit('a'), makeCommit('b')], graph: [] });
+    commitStore.setData({ commits: [makeCommit('a'), makeCommit('b')] });
     expect(ran).toBe(1);
   });
 
   it('drops a pending jump when the next payload still hides it, so it never fires late', () => {
-    commitStore.setData({ commits: [makeCommit('a')], graph: [], hiddenHashes: ['b'] });
+    commitStore.setData({ commits: [makeCommit('a')], hiddenHashes: ['b'] });
     let ran = 0;
     commitStore.ensureVisible('b', () => ran++);
-    commitStore.setData({ commits: [makeCommit('a')], graph: [], hiddenHashes: ['b'] });
-    commitStore.setData({ commits: [makeCommit('a'), makeCommit('b')], graph: [] });
+    commitStore.setData({ commits: [makeCommit('a')], hiddenHashes: ['b'] });
+    commitStore.setData({ commits: [makeCommit('a'), makeCommit('b')] });
     expect(ran).toBe(0);
   });
 });
@@ -200,7 +183,7 @@ describe('commitStore.setWorkingChanges', () => {
   it('swaps only the Working Changes row', () => {
     const a = makeCommit('a');
     const paths = [{ points: [], color: '#000' }] as unknown as CommitGraphData['paths'];
-    commitStore.setData({ commits: [row(0), a], graph: [], paths });
+    commitStore.setData({ commits: [row(0), a], paths });
     expect(commitStore.hasWorkingChanges).toBe(false);
     commitStore.setWorkingChanges(row(3));
     expect(commitStore.hasWorkingChanges).toBe(true);
@@ -209,7 +192,7 @@ describe('commitStore.setWorkingChanges', () => {
   });
 
   it('ignores it when the log has no Working Changes row', () => {
-    commitStore.setData({ commits: [makeCommit('a')], graph: [] });
+    commitStore.setData({ commits: [makeCommit('a')] });
     commitStore.setWorkingChanges(row(3));
     expect(commitStore.commits.map(c => c.hash)).toEqual(['a']);
   });
@@ -222,7 +205,7 @@ describe('commitStore.appendData (logAppend)', () => {
     const [a, b, c] = ['a', 'b', 'c'].map(makeCommit);
     const kept = { points: [{ x: 22, y: 0.5 }, { x: 22, y: 1 }], color: 2 };
     commitStore.setData({
-      commits: [a, b], graph: [], version: 4, remoteFilter: ['origin'], hasMore: true, currentLimit: 2,
+      commits: [a, b], version: 4, remoteFilter: ['origin'], hasMore: true, currentLimit: 2,
       paths: [{ points: [{ x: 10, y: 0.5 }, { x: 10, y: 2 }], color: 1 }, kept],
       links: [], dots: [dot(0), dot(1)], commitLeftMargin: [18, 18],
     });
@@ -241,7 +224,7 @@ describe('commitStore.appendData (logAppend)', () => {
 
   it('keeps a Working Changes row swapped in since', () => {
     const row = { ...makeCommit('UNCOMMITTED'), body: '{"staged":0,"unstaged":1,"files":1}' };
-    commitStore.setData({ commits: [makeCommit('UNCOMMITTED'), makeCommit('a')], graph: [], version: 1, dots: [dot(0), dot(1)], commitLeftMargin: [18, 18] });
+    commitStore.setData({ commits: [makeCommit('UNCOMMITTED'), makeCommit('a')], version: 1, dots: [dot(0), dot(1)], commitLeftMargin: [18, 18] });
     commitStore.setWorkingChanges(row);
     const data = commitStore.appendData({
       base: 1, version: 2, fromRow: 2, commits: [makeCommit('b')], dots: [dot(2)], commitLeftMargin: [18],
@@ -251,7 +234,7 @@ describe('commitStore.appendData (logAppend)', () => {
   });
 
   it('asks for the whole log when it is not at the base version', () => {
-    commitStore.setData({ commits: [makeCommit('a')], graph: [], version: 7, currentLimit: 1 });
+    commitStore.setData({ commits: [makeCommit('a')], version: 7, currentLimit: 1 });
     globalThis.__postedMessages.length = 0;
     const data = commitStore.appendData({
       base: 6, version: 8, fromRow: 1, commits: [makeCommit('b')], dots: [], commitLeftMargin: [],

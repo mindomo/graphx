@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildGraph, buildFullGraph } from '../git-graph-builder';
+import { buildFullGraph } from '../git-graph-builder';
 import type { Commit, Ref, BranchInfo } from '../types';
 
 function branch(name: string, hash: string, over: Partial<BranchInfo> = {}): BranchInfo {
@@ -19,9 +19,20 @@ function makeCommit(hash: string, parents: string[] = [], refs: Ref[] = []): Com
   };
 }
 
-describe('buildGraph', () => {
+/** Each commit's lane (its node's x), colour index and its loaded parents' lanes. */
+function lanes(commits: Commit[]) {
+  const full = buildFullGraph(commits);
+  const row = new Map(commits.map((c, i) => [c.hash, i]));
+  return commits.map((c, i) => ({
+    column: full.dots[i].center.x,
+    color: full.dots[i].color,
+    parents: c.parents.filter(p => row.has(p)).map(p => ({ column: full.dots[row.get(p)!].center.x })),
+  }));
+}
+
+describe('buildFullGraph lanes', () => {
   it('should return empty array for no commits', () => {
-    expect(buildGraph([])).toEqual([]);
+    expect(lanes([])).toEqual([]);
   });
 
   it('should place linear history in same column', () => {
@@ -31,7 +42,7 @@ describe('buildGraph', () => {
       makeCommit('c1', []),
     ];
 
-    const nodes = buildGraph(commits);
+    const nodes = lanes(commits);
 
     expect(nodes).toHaveLength(3);
     // All on the same column
@@ -47,7 +58,7 @@ describe('buildGraph', () => {
       makeCommit('c1', []),
     ];
 
-    const nodes = buildGraph(commits);
+    const nodes = lanes(commits);
 
     expect(nodes).toHaveLength(4);
     expect(nodes[0].parents).toHaveLength(2);
@@ -57,7 +68,7 @@ describe('buildGraph', () => {
 
   it('should handle root commit (no parents)', () => {
     const commits = [makeCommit('root', [])];
-    const nodes = buildGraph(commits);
+    const nodes = lanes(commits);
 
     expect(nodes).toHaveLength(1);
     expect(nodes[0].column).toBeGreaterThanOrEqual(0);
@@ -73,7 +84,7 @@ describe('buildGraph', () => {
       makeCommit('root', []),
     ];
 
-    const nodes = buildGraph(commits);
+    const nodes = lanes(commits);
 
     expect(nodes).toHaveLength(5);
     expect(nodes[0].parents).toHaveLength(3);
@@ -85,11 +96,11 @@ describe('buildGraph', () => {
       makeCommit('c1', []),
     ];
 
-    const nodes = buildGraph(commits);
+    const nodes = lanes(commits);
 
-    expect(nodes[0].color).toBeTruthy();
-    expect(typeof nodes[0].color).toBe('string');
-    expect(nodes[0].color.startsWith('#')).toBe(true);
+    // A palette index (the webview maps it to the theme's graph colours).
+    expect(Number.isInteger(nodes[0].color)).toBe(true);
+    expect(nodes[1].color).toBe(nodes[0].color);
   });
 });
 

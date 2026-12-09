@@ -408,20 +408,16 @@ describe('CommitDetails — parent links', () => {
     expect(container.querySelectorAll('.parent-link').length).toBe(2);
   });
 
-  it('clicking a parent updates uiStore.selectedCommitHash and posts searchByHash', async () => {
+  it('clicking a parent selects it', async () => {
     const { container } = render(CommitDetails, { commit: commit({ parents: ['parentHash1', 'parentHash2'] }) });
     await openCommitTab(container);
     await waitFor(() => container.querySelector('.parent-link'));
-    globalThis.__postedMessages = [];
     await fireEvent.click(container.querySelector<HTMLButtonElement>('.parent-link')!);
     expect(uiStore.selectedCommitHash).toBe('parentHash1');
-    expect(globalThis.__postedMessages.some(
-      (m) => (m.data as { type?: string }).type === 'searchByHash'
-    )).toBe(true);
   });
 
   it('clicking a parent hidden by Simplify or a fold unhides it before selecting (#95)', async () => {
-    commitStore.setData({ commits: [], graph: [], hiddenHashes: ['parentHash1'] });
+    commitStore.setData({ commits: [], hiddenHashes: ['parentHash1'] });
     const { container } = render(CommitDetails, { commit: commit({ parents: ['parentHash1'] }) });
     await openCommitTab(container);
     await waitFor(() => container.querySelector('.parent-link'));
@@ -430,9 +426,9 @@ describe('CommitDetails — parent links', () => {
     await fireEvent.click(container.querySelector<HTMLButtonElement>('.parent-link')!);
     expect(globalThis.__postedMessages.map(m => (m.data as { type?: string }).type)).toEqual(['revealHidden']);
     expect(uiStore.selectedCommitHash).toBeNull();
-    commitStore.setData({ commits: [commit({ hash: 'parentHash1' })], graph: [] });
+    commitStore.setData({ commits: [commit({ hash: 'parentHash1' })] });
     expect(uiStore.selectedCommitHash).toBe('parentHash1');
-    commitStore.setData({ commits: [], graph: [] });
+    commitStore.setData({ commits: [] });
   });
 
   it('omits the PARENTS row when commit has no parents', async () => {

@@ -176,7 +176,6 @@ export class MainPanel {
   /** The walk behind rawLog, paused after its last commit: Load more reads on from it. */
   private logCursor: { cursor: LogCursor; key: string } | null = null;
   private logSequence = 0;
-  private searchSequence = 0;
   private reflogSequence = 0;
   private statsSequence = 0;
   private repoGeneration = 0;
@@ -629,7 +628,7 @@ export class MainPanel {
    * widgets, and notify the sidebar. Callers still own posting the repo list
    * and triggering the refresh.
    *
-   * NOTE: the sequence guards (logSequence/searchSequence/*Sequence) are
+   * NOTE: the sequence guards (logSequence/*Sequence) are
    * intentionally NOT reset. They stay monotonic for the panel's lifetime and
    * are advanced on repo switches so any request still in flight against the old
    * repo cannot paint stale data over the current repo.
@@ -638,7 +637,6 @@ export class MainPanel {
     this.repoGeneration++;
     for (const feature of Object.values(this.features) as Feature[]) feature.onRepoSwap?.();
     this.logSequence++;
-    this.searchSequence++;
     this.reflogSequence++;
     this.statsSequence++;
 
@@ -1045,8 +1043,6 @@ export class MainPanel {
             // reloads with this limit, so history the user had loaded with
             // "Load more" comes back instead of resetting to the default.
             currentLimit: this.currentLimit || pinnedLimit,
-            // The webview renders from paths/links/dots; the legacy GraphNode[] is unused.
-            graph: [],
             paths: pinnedGraph.paths,
             links: pinnedGraph.links,
             dots: pinnedGraph.dots,
@@ -1108,30 +1104,6 @@ export class MainPanel {
       worktreeAddModalRequest: async (message) => {
         const defaultPath = await resolveDefaultWorktreePath(this.gitService, this.gitService.rootPath);
         this.postShowModal({ modal: 'addWorktree', defaultPath, startPoint: message.payload.startPoint });
-      },
-      searchCommits: async (message) => {
-        // searchSequence guards against a stale response overwriting a
-        // newer one when the user types fast. Same pattern as getLog.
-        const seq = ++this.searchSequence;
-        const results = await this.gitService.searchCommits(message.payload.query, {
-          author: message.payload.author,
-          after: message.payload.after,
-          before: message.payload.before,
-        });
-        if (seq !== this.searchSequence) return;
-        this.post({ type: 'searchResults', payload: { commits: results, graph: [] } });
-      },
-      searchByHash: async (message) => {
-        const seq = ++this.searchSequence;
-        const found = await this.gitService.searchByHash(message.payload.hash);
-        if (seq !== this.searchSequence) return;
-        this.post({ type: 'searchResults', payload: { commits: found ? [found] : [], graph: [] } });
-      },
-      searchByFile: async (message) => {
-        const seq = ++this.searchSequence;
-        const results = await this.gitService.searchByFile(message.payload.file);
-        if (seq !== this.searchSequence) return;
-        this.post({ type: 'searchResults', payload: { commits: results, graph: [] } });
       },
       getReflog: async (message) => {
         const seq = ++this.reflogSequence;
@@ -1407,9 +1379,6 @@ export class MainPanel {
       // The window size of the request that loaded this log, not a newer
       // in-flight Load more's (a toggle can re-post while one is running).
       currentLimit: limit,
-      // The webview renders from paths/links/dots; the legacy GraphNode[] is
-      // unused, so we skip building and sending it (saves CPU + IPC payload).
-      graph: [],
       paths: layout.paths,
       links: layout.links,
       dots: layout.dots,

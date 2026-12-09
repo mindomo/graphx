@@ -37,14 +37,6 @@ export const rebaseMethods = {
     await this.exec(['rebase', '--abort']);
   },
 
-  async continueRebase(this: GitService): Promise<void> {
-    await this.exec(['rebase', '--continue']);
-  },
-
-  async skipRebase(this: GitService): Promise<void> {
-    await this.exec(['rebase', '--skip']);
-  },
-
   shellEscapeForExec(this: GitService, s: string): string {
     return `'${s.replace(/'/g, "'\\''")}'`;
   },

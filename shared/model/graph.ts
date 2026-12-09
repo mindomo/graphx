@@ -13,22 +13,6 @@ export type FoldState = 'collapsed' | 'expanded';
  */
 export type FoldKind = 'merge' | 'branch';
 
-/** Legacy per-commit node (unused by the renderer; kept until Phase 9 removes it). */
-export interface GraphNode {
-  commit: string;
-  column: number;
-  color: string;
-  parents: ParentConnection[];
-}
-
-export interface ParentConnection {
-  hash: string;
-  column: number;
-  color: string;
-  /** Intermediate column positions between child and parent rows (for rail shifts) */
-  waypoints?: Array<{ row: number; column: number }>;
-}
-
 export interface GraphPathData {
   /** `ease`: the segment into this point is a lane-squeeze transition (lane-bundling.ts), drawn as a symmetric S-curve. */
   points: Array<{ x: number; y: number; ease?: boolean }>;
@@ -65,7 +49,6 @@ export interface GraphDotData {
 
 export interface CommitGraphData {
   commits: Commit[];
-  graph: GraphNode[];
   paths?: GraphPathData[];
   links?: GraphLinkData[];
   dots?: GraphDotData[];

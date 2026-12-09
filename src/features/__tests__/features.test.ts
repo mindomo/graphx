@@ -36,6 +36,6 @@ describe('features', () => {
       }
     }
     expect(duplicates).toEqual([]);
-    expect(owner.size).toBeGreaterThan(90);
+    expect(owner.size).toBeGreaterThan(80);
   });
 });
