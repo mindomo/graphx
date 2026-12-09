@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { GitService, GitError, binCommitTime, buildAmendCommandStr } from '../git-service';
 import type { BranchInfo } from '../types';
+import { routeLogThroughExec } from './route-log-through-exec';
 
 // Access private exec method via prototype for mocking
 function mockExec(service: GitService, fn: (args: string[]) => Promise<string>) {
   (service as any).exec = fn;
+  routeLogThroughExec(service);
   // No long-lived cat-file reader: object reads take their one-off command path.
   (service as any).lookupObject = async () => undefined;
 }

@@ -1,0 +1,89 @@
+// Git LFS: tracked files and locks.
+// GitService methods, installed on its prototype by git-service.ts; `this` is the service.
+import type { GitService } from '../git-service';
+import { GitError } from '../git-error';
+import { parseLfsFiles, parseLfsLocks } from '../git-parser';
+
+/** How long {@link GitService.lfsLocks} stays quiet after the lock server
+ *  failed (e.g. a host without the LFS locking API) before asking again. */
+export const LFS_LOCKS_RETRY_MS = 30 * 60 * 1000;
+export const lfsMethods = {
+  /** True for LFS errors that are expected configuration limits (file:// or ssh:
+   *  remote with no lock server, no remote configured, etc.) rather than real
+   *  failures the user should be alerted about. */
+  isExpectedLfsFailure(this: GitService, stderr: string): boolean {
+    const s = stderr.toLowerCase();
+    return (
+      s.includes('missing protocol') ||                  // file:// / unsupported remote
+      s.includes('standalone transfer agent') ||          // file:// fallback hint
+      s.includes('no such remote') ||
+      s.includes("'origin' does not appear to be a git repository") ||
+      s.includes('lfs.url') ||                            // unconfigured lock server
+      s.includes('this operation requires existing locks') ||
+      s.includes('is not a git command') ||              // git-lfs not installed
+      s.includes('not a git repository')
+    );
+  },
+
+  async lfsLsFiles(this: GitService): Promise<Array<{ oid: string; path: string }>> {
+    try {
+      const raw = await this.exec(['lfs', 'ls-files']);
+      return parseLfsFiles(raw);
+    } catch (err) {
+      // Stay silent when git-lfs is just not installed (exitCode null = spawn
+      // ENOENT) or when the failure is a known configuration limit. Only
+      // surface unexpected failures so the warning channel stays signal.
+      if (err instanceof GitError && err.exitCode !== null && !this.isExpectedLfsFailure(err.stderr)) {
+        this.warn(`LFS ls-files failed: ${err.stderr || err.message}`);
+      }
+      console.warn('Git Graph Next: LFS ls-files failed:', err instanceof Error ? err.message : err);
+      return [];
+    }
+  },
+
+  async lfsLock(this: GitService, file: string): Promise<string> {
+    this.assertSafePath(file, 'lfs lock');
+    const out = await this.exec(['lfs', 'lock', '--', file]);
+    this.resetLfsLocksBackoff(); // the server evidently supports locking now
+    return out;
+  },
+
+  async lfsUnlock(this: GitService, file: string, force?: boolean): Promise<string> {
+    this.assertSafePath(file, 'lfs unlock');
+    const args = ['lfs', 'unlock'];
+    if (force) { args.push('--force'); }
+    args.push('--', file);
+    const out = await this.exec(args);
+    this.resetLfsLocksBackoff();
+    return out;
+  },
+
+  /**
+   * Forget a previous `lfs locks` failure so the next {@link lfsLocks} call asks
+   * the server again. Called on a manual refresh and after a successful
+   * lock/unlock, so a server that gains lock support is picked up right away.
+   */
+  resetLfsLocksBackoff(this: GitService): void {
+    this.lfsLocksRetryAt = 0;
+  },
+
+  /**
+   * Lists LFS locks from the remote's lock server. This is background, best-
+   * effort data (lock badges in the file list), so a failure never surfaces as
+   * a warning: many hosts serve LFS objects but not the optional locking API
+   * (e.g. Bitbucket Server answers 501 Not Implemented, issue #70). After a
+   * failure the call is skipped for {@link LFS_LOCKS_RETRY_MS} instead of
+   * hitting the server on every commit selection.
+   */
+  async lfsLocks(this: GitService): Promise<Array<{ path: string; owner: string; id: string }>> {
+    if (Date.now() < this.lfsLocksRetryAt) { return []; }
+    try {
+      const raw = await this.exec(['lfs', 'locks'], { priority: 'background' });
+      return parseLfsLocks(raw);
+    } catch (err) {
+      this.lfsLocksRetryAt = Date.now() + LFS_LOCKS_RETRY_MS;
+      console.warn('Git Graph Next: LFS locks unavailable, retrying later:', err instanceof Error ? err.message : err);
+      return [];
+    }
+  },
+};

@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GitService, GitError, LFS_LOCKS_RETRY_MS } from '../git-service';
 import type { BranchInfo } from '../types';
+import { routeLogThroughExec } from './route-log-through-exec';
 
 function mockExec(service: GitService, fn: (args: string[]) => Promise<string>) {
   (service as unknown as { exec: (args: string[]) => Promise<string> }).exec = fn;
+  routeLogThroughExec(service);
 }
 
 function branch(name: string, over: Partial<BranchInfo> = {}): BranchInfo {

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { GitService } from '../git-service';
+import { routeLogThroughExec } from './route-log-through-exec';
 
 type ExecOpts = { stdin?: string } | undefined;
 
@@ -18,6 +19,7 @@ describe('GitService.log with includeReflog (issue #64)', () => {
   const mainLog = () => calls.find(c => c.args[0] === 'log' && c.args.some(a => a.startsWith('--format=%x01')))!;
 
   function mock(reflogOut: string | Error) {
+    routeLogThroughExec(service);
     (service as any).exec = async (args: string[], opts?: ExecOpts) => {
       calls.push({ args, opts });
       if (args[0] === 'log' && args.includes('-g')) {

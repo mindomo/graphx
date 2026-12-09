@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { GitService } from '../git-service';
+import { routeLogThroughExec } from './route-log-through-exec';
 
 // Access private exec method via prototype for mocking (same helper pattern as
 // git-service.test.ts).
 function mockExec(service: GitService, fn: (args: string[]) => Promise<string>) {
   (service as any).exec = fn;
+  routeLogThroughExec(service);
   (service as any).lookupObject = async () => undefined;
 }
 

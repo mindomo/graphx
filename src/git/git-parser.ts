@@ -1,3 +1,4 @@
+import { LOG_RECORD_SEP } from './log-format';
 import type { Commit, Ref, SignatureStatus, BranchInfo, TagInfo, RemoteInfo, StashEntry, DiffData, DiffHunk, WorktreeInfo, ShortStat, LineStat } from './types';
 
 /** Map git's `%G?` signature verification code to our 3-state enum.
@@ -15,24 +16,45 @@ export function mapSignatureStatus(code: string): SignatureStatus | undefined {
   }
 }
 
-// 3-byte sentinel for record boundaries. A single \x01 can be embedded in
-// commit subjects/bodies and tag messages by any contributor (`git commit -m`
-// preserves arbitrary unicode), which would split one record into two phantom
-// records. Three control bytes in a row are effectively impossible to type
-// and never appear in normal git output, so this is collision-free.
-const RECORD_SEP = '\x01\x02\x03';
 const FIELD_SEP = '\x00';
 
+/** Parses the whole output of a `git log` run with LOG_FORMAT. */
 export function parseLog(raw: string, remoteNames?: string[]): Commit[] {
   if (!raw.trim()) {
     return [];
   }
 
-  const records = raw.split(RECORD_SEP).filter((r) => r.trim());
+  const records = raw.split(LOG_RECORD_SEP).filter((r) => r.trim());
   return records.map(r => parseCommitRecord(r, remoteNames));
 }
 
-function parseCommitRecord(record: string, remoteNames?: string[]): Commit {
+/**
+ * Parses LOG_FORMAT records as git prints them (GitRunner.records split on
+ * LOG_RECORD_SEP): each is decoded and parsed on arrival, so the whole output
+ * never exists as one string. `remoteNames` is called after the first pull
+ * has started the command (each spawn blocks the thread for a while on
+ * Windows, so the log goes first) and awaited together with the first record.
+ */
+export async function parseLogStream(records: AsyncIterable<Buffer>, remoteNames: () => Promise<string[]> | string[]): Promise<Commit[]> {
+  const it = records[Symbol.asyncIterator]();
+  let names: string[];
+  let next: IteratorResult<Buffer>;
+  try {
+    // Left to right: it.next() starts git before remoteNames() runs.
+    [next, names] = await Promise.all([it.next(), remoteNames()]);
+  } catch (err) {
+    await it.return?.();
+    throw err;
+  }
+  const commits: Commit[] = [];
+  for (; !next.done; next = await it.next()) {
+    commits.push(parseCommitRecord(next.value.toString('utf8'), names));
+  }
+  return commits;
+}
+
+/** One LOG_FORMAT record, without its leading LOG_RECORD_SEP. */
+export function parseCommitRecord(record: string, remoteNames?: string[]): Commit {
   const fields = record.split(FIELD_SEP);
 
   const hash = fields[0]?.trim() ?? '';
@@ -220,7 +242,8 @@ export function parseTags(raw: string): TagInfo[] {
     return [];
   }
 
-  return raw.split(RECORD_SEP).filter(s => s.trim()).map((record) => {
+  // The tag format ends each record with the same three bytes.
+  return raw.split(LOG_RECORD_SEP).filter(s => s.trim()).map((record) => {
     const fields = record.split(FIELD_SEP);
     const name = fields[0]?.trim() ?? '';
     const hash = fields[1]?.trim() ?? '';
