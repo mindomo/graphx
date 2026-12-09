@@ -198,6 +198,20 @@ for (const w of windows) {
     + (sample.appendMs !== undefined ? `; Load more ${sample.appendMs} ms (script ${sample.appendScriptMs})` : ''));
 }
 
+// --shot <file.png>: a screenshot of the smallest window after loading (to check the drawing).
+if (opt('shot')) {
+  await freshPage();
+  await evaluate(`__bench.load('log-${Math.min(...windows)}')`);
+  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(resolve(opt('shot')), Buffer.from(data, 'base64'));
+  console.log(`wrote ${resolve(opt('shot'))}`);
+  // And scrolled part-way (the row pool's slots rotated).
+  await evaluate('__bench.scroll(7, 301)');
+  const scrolled = resolve(opt('shot')).replace(/\.png$/, '-scrolled.png');
+  writeFileSync(scrolled, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  console.log(`wrote ${scrolled}`);
+}
+
 if (profileScroll) {
   const w = Math.max(...windows);
   await freshPage();

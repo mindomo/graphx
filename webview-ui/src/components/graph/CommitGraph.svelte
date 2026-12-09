@@ -9,7 +9,8 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
-  import { initials, fitInitials } from '../../lib/utils/initials';
+  import { buildPathD, buildScene, type GraphGeometry } from '../../lib/graph/scene';
+  import { GraphPainter } from '../../lib/graph/paint';
   import { signatureStore } from '../../lib/stores/signatures.svelte';
   import { requestDirtyState } from '../../lib/utils/dirty-check';
   import { resolveGraphColor } from '../../lib/utils/graph-color';
@@ -30,7 +31,7 @@
   import SquashModal from '../modals/SquashModal.svelte';
   import { modalStore } from '../../lib/stores/modals.svelte';
   import { bodyStore, fullMessage } from '../../lib/stores/bodies.svelte';
-  import type { Commit, GraphStyle, GraphLinkData, GraphPathData } from '../../lib/types';
+  import type { Commit, GraphLinkData, GraphPathData } from '../../lib/types';
   import { tooltip } from '../../lib/actions/tooltip';
   import { getSquashChain } from '../../lib/utils/squash';
   import { chainBranches } from '../../lib/utils/branchChain';
@@ -45,69 +46,6 @@
   import { dispatchInteractiveRebase } from '../../lib/interactive-rebase';
   import { onAnyMessage } from '../../lib/host';
 
-
-  /**
-   * Build SVG path `d` string from SourceGit Path points.
-   * Rounded (default) exactly mirrors SourceGit's DrawCurves rendering (Q/C
-   * beziers); angular draws straight lines with right-angled elbows.
-   */
-  function buildPathD(points: Array<{ x: number; y: number; ease?: boolean }>, style: GraphStyle): string {
-    if (points.length < 2) return '';
-
-    const parts: string[] = [];
-    let last = { x: laneX(points[0].x), y: points[0].y * ROW_HEIGHT };
-    parts.push(`M ${last.x} ${last.y}`);
-
-    for (let i = 1; i < points.length; i++) {
-      const cur = { x: laneX(points[i].x), y: points[i].y * ROW_HEIGHT };
-
-      if (points[i].ease && cur.x !== last.x) {
-        // A squeezed bundle of idle lines narrowing or widening (lane-bundling.ts):
-        // symmetric either way, so it is exactly halfway at the row boundary.
-        const midY = (last.y + cur.y) / 2;
-        parts.push(style === 'angular'
-          ? `L ${last.x} ${midY} L ${cur.x} ${midY} L ${cur.x} ${cur.y}`
-          : `C ${last.x} ${midY}, ${cur.x} ${midY}, ${cur.x} ${cur.y}`);
-      } else if (style === 'angular') {
-        // Elbows sit where the rounded curves bend, so both styles trace the
-        // same route: right turns at the start row, a final left turn at the
-        // end row (vertical first, so it never runs along the target lane's
-        // line), and a mid-path lane shift as a step between the two rows.
-        if (cur.x > last.x) {
-          parts.push(`L ${cur.x} ${last.y} L ${cur.x} ${cur.y}`);
-        } else if (cur.x < last.x) {
-          if (i < points.length - 1) {
-            const midY = (last.y + cur.y) / 2;
-            parts.push(`L ${last.x} ${midY} L ${cur.x} ${midY} L ${cur.x} ${cur.y}`);
-          } else {
-            parts.push(`L ${last.x} ${cur.y} L ${cur.x} ${cur.y}`);
-          }
-        } else {
-          // Same X: straight line
-          parts.push(`L ${cur.x} ${cur.y}`);
-        }
-      } else if (cur.x > last.x) {
-        // Going right: QuadraticBezier with control at (cur.x, last.y)
-        parts.push(`Q ${cur.x} ${last.y}, ${cur.x} ${cur.y}`);
-      } else if (cur.x < last.x) {
-        if (i < points.length - 1) {
-          // Middle: CubicBezier S-curve
-          const midY = (last.y + cur.y) / 2;
-          parts.push(`C ${last.x} ${midY + 4}, ${cur.x} ${midY - 4}, ${cur.x} ${cur.y}`);
-        } else {
-          // Last: QuadraticBezier with control at (last.x, cur.y)
-          parts.push(`Q ${last.x} ${cur.y}, ${cur.x} ${cur.y}`);
-        }
-      } else {
-        // Same X: straight line
-        parts.push(`L ${cur.x} ${cur.y}`);
-      }
-
-      last = cur;
-    }
-
-    return parts.join(' ');
-  }
 
   interface Props {
     searchMatchedHashes?: Set<string> | null;
@@ -414,10 +352,6 @@
 
   // The sidebar uses VS Code's own tree row height (22px) for a denser list.
   const ROW_HEIGHT = $derived(compact ? 22 : 30);
-  // Reflog-only commits (#64): gray rails and the uncommitted node's dashed
-  // gray ring, so they read as history no ref holds any more.
-  const UNREACHABLE_COLOR = '#888888';
-  const UNREACHABLE_DASH = '3 2';
   // Rows of breathing room kept between the selection and the viewport edge when
   // stepping with the arrow keys, so context above/below the selection stays visible.
   const KEYBOARD_NAV_SCROLL_MARGIN_ROWS = 3;
@@ -552,7 +486,7 @@
     if (displayCommits[0]?.hash !== 'UNCOMMITTED' || headRowIndex !== 1) return '';
     const from = displayDots[0]?.center;
     const to = displayDots[1]?.center;
-    return from && to && from.x === to.x ? buildPathD([from, to], uiStore.graphStyle) : '';
+    return from && to && from.x === to.x ? buildPathD([from, to], geo) : '';
   });
 
   // Tell the toolbar's "jump to HEAD" button whether HEAD is currently off-screen,
@@ -646,6 +580,48 @@
     }))
   );
 
+  // ---- Row pool ----
+  // The rendered rows are a fixed set of slots: row i is drawn by slot
+  // i % poolSize and positioned by its index. The slots show the rows
+  // [startIndex, startIndex + poolSize) (a few past endIndex), so the row
+  // leaving at one end and the one entering at the other share a slot:
+  // scrolling by k rows refills k slots and leaves the others (and their DOM)
+  // untouched, instead of destroying and creating rows. A slot keeps its item
+  // object while it shows the same row, so nothing in it re-runs. Only rows
+  // past the end of the list leave a slot empty. DOM order is not row order
+  // (keyboard navigation goes by hash).
+  let poolSize = 0;
+  let slotItems: Array<{ commit: Commit; index: number } | null> = [];
+  let rowSlots = $derived.by(() => {
+    const count = endIndex - startIndex;
+    // Grows to fit the window (in steps, so a resize doesn't remap every slot);
+    // shrinks only when the window is far smaller.
+    if (count > poolSize || count * 2 < poolSize) poolSize = Math.ceil(count / 8) * 8;
+    const out: Array<{ commit: Commit; index: number } | null> = new Array(poolSize);
+    const first = poolSize > 0 ? startIndex % poolSize : 0;
+    for (let s = 0; s < poolSize; s++) {
+      const index = startIndex + ((s - first + poolSize) % poolSize);
+      const commit = displayCommits[index];
+      if (!commit) { out[s] = null; continue; }
+      const prev = slotItems[s];
+      out[s] = prev && prev.commit === commit && prev.index === index ? prev : { commit, index };
+    }
+    slotItems = out;
+    return out;
+  });
+
+  // A focused row whose slot now shows another commit lets go of the focus,
+  // as the row did when it was destroyed on leaving the window.
+  let focusedRowHash: string | null = null;
+  $effect(() => {
+    void rowSlots;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.classList.contains('commit-row') && container?.contains(active)
+      && active.dataset.hash !== focusedRowHash) {
+      active.blur();
+    }
+  });
+
   // ---- Keyboard focus ----
   // One tab stop for the whole list (roving tabindex): the selected row when it
   // is rendered, else the first rendered row. Tab enters/leaves the graph in one
@@ -674,10 +650,12 @@
   });
 
   function handleRowFocus(hash: string) {
+    focusedRowHash = hash;
     focusRingHash = lastInputKeyboard ? hash : null;
   }
 
   function handleRowBlur(hash: string) {
+    if (focusedRowHash === hash) focusedRowHash = null;
     if (focusRingHash === hash) focusRingHash = null;
   }
 
@@ -740,12 +718,12 @@
     const { map } = pathDCache;
     return displayPaths.map(p => {
       let d = map.get(p);
-      if (d === undefined) { d = buildPathD(p.points, style); map.set(p, d); }
+      if (d === undefined) { d = buildPathD(p.points, geo); map.set(p, d); }
       return d;
     });
   });
-  // Miter joins keep angular elbows sharp; rounded mode leaves the attribute unset (prior DOM).
-  let lineJoin = $derived(uiStore.graphStyle === 'angular' ? ('miter' as const) : undefined);
+  // Builder coordinates → pixels, for the lane layer (lib/graph/scene.ts).
+  const geo: GraphGeometry = $derived({ laneX, rowHeight: ROW_HEIGHT, style: uiStore.graphStyle });
 
   let visiblePaths = $derived.by(() => {
     const { chunks, firstChunk } = pathChunks;
@@ -799,6 +777,82 @@
   // so slicing by [startIndex, endIndex) is equivalent to the previous y-range filter.
   let visibleDots = $derived(displayDots.slice(startIndex, endIndex));
 
+  // ---- Lane layer: a canvas over the rendered row window ----
+  // Drawn from the scene (paths, links, nodes on screen), so it is redrawn when
+  // the window moves by a row, not on every scrolled pixel; the canvas moves
+  // with the rows like the rest of the content.
+  let scene = $derived(buildScene({
+    geo,
+    palette: graphColorsStore.palette,
+    paths: visiblePaths,
+    links: visibleLinks,
+    wipLinkD,
+    dots: visibleDots,
+    commits: displayCommits.slice(startIndex, endIndex),
+    avatars: nodeAvatars ? { r: AVATAR_R, picture: (email) => avatarStore.picture(email) } : null,
+  }));
+  let canvasEl = $state<HTMLCanvasElement>();
+  let painter = $state.raw<GraphPainter | null>(null);
+  // Bumped to paint again with the same scene: a picture loaded, the theme or
+  // the zoom changed. One repaint per frame however many arrive.
+  let paintTick = $state(0);
+  let repaintQueued = false;
+  function requestRepaint() {
+    if (repaintQueued) return;
+    repaintQueued = true;
+    requestAnimationFrame(() => { repaintQueued = false; paintTick++; });
+  }
+  $effect(() => {
+    const el = canvasEl;
+    if (!el) return;
+    const p = new GraphPainter(el, requestRepaint);
+    painter = p;
+    // VS Code swaps the theme by changing the body class and the CSS variables
+    // on <html>; a zoom change resizes the window and changes the pixel ratio.
+    const onTheme = () => { p.themeChanged(); requestRepaint(); };
+    const observer = new MutationObserver(onTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', requestRepaint);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', requestRepaint);
+      p.dispose();
+      painter = null;
+    };
+  });
+  $effect(() => {
+    void paintTick;
+    painter?.paint(scene, {
+      width: graphWidth,
+      height: (endIndex - startIndex) * ROW_HEIGHT,
+      top: startIndex * ROW_HEIGHT,
+      dpr: window.devicePixelRatio || 1,
+    });
+  });
+
+  // One click/tooltip target over the hovered row's node (the canvas takes no
+  // pointer events): names the author, and clicks on it act on the row.
+  let hoveredIndex = $state(-1);
+  const nodeHit = $derived.by(() => {
+    const commit = displayCommits[hoveredIndex];
+    const dot = displayDots[hoveredIndex];
+    if (!commit || !dot || commit.hash === 'UNCOMMITTED' || commit.hash !== hoveredHash) return null;
+    const r = nodeAvatars ? AVATAR_R + 1 : 5;
+    return { commit, left: laneX(dot.center.x) - r, top: dot.center.y * ROW_HEIGHT - r, size: 2 * r };
+  });
+
+  // Rows with an expand/collapse chevron in the gutter.
+  const visibleFolds = $derived.by(() => {
+    const out: Array<{ dot: (typeof displayDots)[number]; commit: (typeof displayCommits)[number]; index: number }> = [];
+    for (let i = startIndex; i < endIndex; i++) {
+      const dot = displayDots[i];
+      const commit = displayCommits[i];
+      if (dot?.fold && commit) out.push({ dot, commit, index: i });
+    }
+    return out;
+  });
+
   /**
    * Runs `run` with these commits' full messages: the graph's commits come
    * without their body, and an action that prefills a message must not go on
@@ -842,9 +896,6 @@
     if (kind === 'branch') return fold === 'collapsed' ? t('graph.expandBranch') : t('graph.collapseBranch');
     return fold === 'collapsed' ? t('graph.expandMerge') : t('graph.collapseMerge');
   }
-
-  // Unique per graph instance: clipPath ids are document-wide.
-  const avatarClipId = `avatar-clip-${Math.random().toString(36).slice(2, 10)}`;
 
   // The current branch shown on the Working Changes row (short SHA when detached).
   const wipBranch = $derived(
@@ -1042,7 +1093,8 @@
   function handleRowHover(e: PointerEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const idx = Math.floor((e.clientY - rect.top) / ROW_HEIGHT);
-    hoveredHash = idx >= 0 && idx < displayCommits.length ? displayCommits[idx].hash : null;
+    hoveredIndex = idx >= 0 && idx < displayCommits.length ? idx : -1;
+    hoveredHash = hoveredIndex >= 0 ? displayCommits[idx].hash : null;
     if (compact) trackHoverCard(rect.top + idx * ROW_HEIGHT);
   }
 
@@ -1084,6 +1136,7 @@
   function handleRowsLeave(e: PointerEvent) {
     if (compact && hoverCard && inHoverPanel(e.relatedTarget)) return;
     hoveredHash = null;
+    hoveredIndex = -1;
     hideHoverCard();
   }
 
@@ -1092,6 +1145,7 @@
     // Back over the graph: its pointer tracking keeps or replaces the panel.
     if (to instanceof Node && scrollContentEl?.contains(to)) return;
     hoveredHash = null;
+    hoveredIndex = -1;
     hideHoverCard();
   }
 
@@ -1918,140 +1972,43 @@
       onpointerleave={handleRowsLeave}
       onpointerdown={() => { if (compact) hideHoverCard(); }}
     >
-      <!-- SVG for graph - SourceGit-style Path + Link + Dot rendering -->
-      <svg
+      <!-- Lane layer: paths, merge links and commit nodes (lib/graph/scene.ts, paint.ts) -->
+      <canvas
         class="graph-lines"
-        width={graphWidth}
-        style="position: absolute; top: 0; height: {totalHeight}px; overflow: hidden;"
-      >
-        {#if nodeAvatars}
-          <defs>
-            <!-- One circle in each picture's own box, shared by every avatar node. -->
-            <clipPath id={avatarClipId} clipPathUnits="objectBoundingBox">
-              <circle cx="0.5" cy="0.5" r="0.5" />
-            </clipPath>
-          </defs>
-        {/if}
-        <!-- Paths: continuous branch lines -->
-        {#each visiblePaths as path}
-          {@const pathColor = resolveGraphColor(graphColorsStore.palette, path.color, path.colorOverride)}
-          {#if path.d && path.unreachable}
-            <!-- Reflog-only stretch (#64): gray, no glow -->
-            <path d={path.d} fill="none" stroke={UNREACHABLE_COLOR} stroke-width="2" opacity="0.85" stroke-linecap="round" stroke-linejoin={lineJoin} />
-          {:else if path.d}
-            <path d={path.d} fill="none" stroke={pathColor} stroke-width="5" opacity="0.07" stroke-linecap="round" stroke-linejoin={lineJoin} />
-            <path d={path.d} fill="none" stroke={pathColor} stroke-width="2" opacity="0.85" stroke-linecap="round" stroke-linejoin={lineJoin} />
-          {/if}
-        {/each}
+        bind:this={canvasEl}
+        style="position: absolute; left: 0; top: {startIndex * ROW_HEIGHT}px; width: {graphWidth}px; height: {(endIndex - startIndex) * ROW_HEIGHT}px;"
+        aria-hidden="true"
+      ></canvas>
 
-        <!-- Links: merge connection curves -->
-        {#each visibleLinks as link}
-          {@const linkColor = resolveGraphColor(graphColorsStore.palette, link.color, link.colorOverride)}
-          {@const sx = laneX(link.start.x)}
-          {@const sy = link.start.y * ROW_HEIGHT}
-          {@const cx = laneX(link.control.x)}
-          {@const cy = link.control.y * ROW_HEIGHT}
-          {@const ex = laneX(link.end.x)}
-          {@const ey = link.end.y * ROW_HEIGHT}
-          {@const linkD = uiStore.graphStyle === 'angular'
-            ? `M ${sx} ${sy} L ${cx} ${cy} L ${ex} ${ey}`
-            : `M ${sx} ${sy} Q ${cx} ${cy}, ${ex} ${ey}`}
-          {#if link.unreachable}
-            <path
-              d={linkD}
-              fill="none" stroke={UNREACHABLE_COLOR} stroke-width="2" opacity="0.85" stroke-linecap="round" stroke-linejoin={lineJoin}
-            />
-          {:else}
-            <path
-              d={linkD}
-              fill="none" stroke={linkColor} stroke-width="5" opacity="0.07" stroke-linecap="round" stroke-linejoin={lineJoin}
-            />
-            <path
-              d={linkD}
-              fill="none" stroke={linkColor} stroke-width="2" opacity="0.85" stroke-linecap="round" stroke-linejoin={lineJoin}
-            />
-          {/if}
-        {/each}
-
-        <!-- Working Changes → HEAD: a dashed line (the row has no parent of its own) -->
-        {#if wipLinkD}
-          <path class="wip-link" d={wipLinkD} fill="none" stroke={UNREACHABLE_COLOR} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} stroke-linejoin={lineJoin} />
-        {/if}
-
-        <!-- Dots: commit nodes -->
-        {#each visibleDots as dot, i}
-          {@const dotColor = dot.unreachable ? UNREACHABLE_COLOR : resolveGraphColor(graphColorsStore.palette, dot.color, dot.colorOverride)}
-          {@const dx = laneX(dot.center.x)}
-          {@const dy = dot.center.y * ROW_HEIGHT}
-          {@const dotCommit = displayCommits[startIndex + i]}
-          {#if dotCommit?.hash === 'UNCOMMITTED'}
-            <circle cx={dx} cy={dy} r={nodeAvatars ? AVATAR_R - 2 : 5} fill="var(--bg-primary, #1e1e1e)" stroke={UNREACHABLE_COLOR} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} />
-          {:else if nodeAvatars && dotCommit}
-            {@const letters = initials(dotCommit.author.name, dotCommit.author.email)}
-            <!-- The author's picture in a ring of the lane colour; their initials on a
-                 tinted disc show until (or unless) the picture arrives. -->
-            <g class="avatar-node" class:unreachable={dot.unreachable}>
-              <circle cx={dx} cy={dy} r={AVATAR_R + 1} fill="var(--bg-primary, #1e1e1e)" />
-              <circle cx={dx} cy={dy} r={AVATAR_R} fill={dotColor} opacity="0.35" />
-              <text class="avatar-initial" x={dx} y={dy} font-size={fitInitials(letters, AVATAR_R * 1.05, AVATAR_R * 1.6)}>{letters}</text>
-              <image
-                href={avatarStore.url(dotCommit.author.email)}
-                x={dx - AVATAR_R} y={dy - AVATAR_R} width={2 * AVATAR_R} height={2 * AVATAR_R}
-                clip-path="url(#{avatarClipId})" preserveAspectRatio="xMidYMid slice"
-              />
-              <circle
-                cx={dx} cy={dy} r={AVATAR_R + 1} fill="none" stroke={dotColor}
-                stroke-width={dot.type === 'head' ? 2.25 : 1.5}
-                stroke-dasharray={dot.unreachable ? UNREACHABLE_DASH : undefined}
-              />
-            </g>
-          {:else if dot.unreachable}
-            <!-- Reflog-only commit (#64): same dashed gray ring as the uncommitted node -->
-            <circle cx={dx} cy={dy} r={5} fill="var(--bg-primary, #1e1e1e)" stroke={dotColor} stroke-width="1.5" stroke-dasharray={UNREACHABLE_DASH} />
-          {:else if dot.type === 'head'}
-            <circle cx={dx} cy={dy} r={5} fill="var(--bg-primary, #1e1e1e)" stroke={dotColor} stroke-width="2" />
-          {:else if dot.type === 'merge'}
-            <circle cx={dx} cy={dy} r={4} fill="var(--bg-primary, #1e1e1e)" stroke={dotColor} stroke-width="1.5" />
-            <circle cx={dx} cy={dy} r={2} fill={dotColor} />
-          {:else}
-            <circle cx={dx} cy={dy} r={4} fill={dotColor} />
-          {/if}
-        {/each}
-      </svg>
-
-      <!-- Node hit targets: the SVG ignores pointer events (rows sit beneath it),
-           so each node gets a target on top that names its author (there is no
-           author column); clicks on it act on the row. -->
+      <!-- Node target: the canvas ignores pointer events (rows sit beneath it),
+           so the hovered row's node gets a target on top that names its author
+           (there is no author column); clicks on it act on the row. -->
       <div class="node-hits" style="width: {graphWidth}px; height: {totalHeight}px;">
-        {#each visibleDots as dot, i}
-          {@const hitCommit = displayCommits[startIndex + i]}
-          {#if hitCommit && hitCommit.hash !== 'UNCOMMITTED'}
-            {@const r = nodeAvatars ? AVATAR_R + 1 : 5}
-            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-            <span
-              class="node-hit"
-              style="left: {laneX(dot.center.x) - r}px; top: {dot.center.y * ROW_HEIGHT - r}px; width: {2 * r}px; height: {2 * r}px;"
-              use:tooltip={authorLabel(hitCommit)}
-              onclick={(e) => handleRowClick(hitCommit, e)}
-              ondblclick={() => handleRowDblClick(hitCommit)}
-              oncontextmenu={(e) => onCommitContextMenu(e, hitCommit)}
-            ></span>
-          {/if}
-        {/each}
+        {#if nodeHit}
+          {@const hitCommit = nodeHit.commit}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <span
+            class="node-hit"
+            style="left: {nodeHit.left}px; top: {nodeHit.top}px; width: {nodeHit.size}px; height: {nodeHit.size}px;"
+            use:tooltip={authorLabel(hitCommit)}
+            onclick={(e) => handleRowClick(hitCommit, e)}
+            ondblclick={() => handleRowDblClick(hitCommit)}
+            oncontextmenu={(e) => onCommitContextMenu(e, hitCommit)}
+          ></span>
+        {/if}
       </div>
 
       <!-- Expand/collapse chevrons in the gutter in front of the graph: a merge
            folds the commits it brought in, a branch tip its own commits (#95). -->
       {#if hasFolds}
         <div class="fold-gutter" style="width: {GUTTER_W}px; height: {totalHeight}px;">
-          {#each visibleDots as dot, i}
-            {@const foldCommit = displayCommits[startIndex + i]}
-            {#if dot.fold && foldCommit}
+          {#each visibleFolds as { dot, commit: foldCommit, index } (foldCommit.hash)}
+            {#if dot.fold}
               {@const label = foldLabel(dot.fold, dot.foldKind)}
               <button
                 class="fold-toggle"
                 class:collapsed={dot.fold === 'collapsed'}
-                style="top: {(startIndex + i) * ROW_HEIGHT}px; height: {ROW_HEIGHT}px;"
+                style="top: {index * ROW_HEIGHT}px; height: {ROW_HEIGHT}px;"
                 aria-label={label}
                 aria-expanded={dot.fold !== 'collapsed'}
                 use:tooltip={label}
@@ -2070,10 +2027,13 @@
       <!-- Commit rows -->
       <div
         class="visible-rows"
-        style="position: absolute; top: {startIndex * ROW_HEIGHT}px; width: 100%;"
+        style="position: absolute; top: 0; width: 100%;"
         role="rowgroup"
       >
-        {#each visibleCommits as { commit, index } (commit.hash)}
+        {#each rowSlots as slot}
+          {#if slot}
+          {@const commit = slot.commit}
+          {@const index = slot.index}
           {@const dot = displayDots[index]}
           {@const nodeColor = dot ? resolveGraphColor(graphColorsStore.palette, dot.color, dot.colorOverride) : '#888'}
           <div
@@ -2098,7 +2058,7 @@
             class:bisect-culprit={bisectCulpritHash !== null && commit.hash.startsWith(bisectCulpritHash)}
             class:focus-ring={focusRingHash === commit.hash}
             data-hash={commit.hash}
-            style="height: {ROW_HEIGHT}px;"
+            style="top: {index * ROW_HEIGHT}px; height: {ROW_HEIGHT}px;"
             onclick={(e) => handleRowClick(commit, e)}
             ondblclick={() => handleRowDblClick(commit)}
             oncontextmenu={(e) => { if (commit.hash === 'UNCOMMITTED') onUncommittedContextMenu(e); else onCommitContextMenu(e, commit); }}
@@ -2308,6 +2268,7 @@
                 <div class="col-meta">{@render metaCells(commit)}</div>
               {/if}
           </div>
+          {/if}
         {/each}
       </div>
 
@@ -2319,7 +2280,10 @@
           class="meta-overlay"
           style="height: {totalHeight}px; width: {RIGHT_COLS_WIDTH}px;"
         >
-          {#each visibleCommits as { commit, index } (commit.hash)}
+          {#each rowSlots as slot}
+            {#if slot}
+            {@const commit = slot.commit}
+            {@const index = slot.index}
             <div
               class="meta-row"
               class:selected={uiStore.selectedCommitHashes.length > 0
@@ -2348,6 +2312,7 @@
             >
               {#if compact}{@render compactMetaCells(commit)}{:else}{@render metaCells(commit)}{/if}
             </div>
+            {/if}
           {/each}
         </div>
       {/if}
@@ -2677,29 +2642,16 @@
     padding: 0 10px;
   }
 
-  /* ---- SVG layer - must be ABOVE rows so nodes/lines are visible ---- */
+  /* ---- Lane layer - must be ABOVE rows so nodes/lines are visible ---- */
   .graph-lines {
     pointer-events: none;
     z-index: 3;
   }
 
-  /* Avatar commit nodes: initial on a tinted disc under the picture. */
-  .avatar-initial {
-    fill: var(--vscode-foreground, #ccc);
-    font-weight: 600;
-    text-anchor: middle;
-    dominant-baseline: central;
-  }
-
-  .avatar-node.unreachable {
-    opacity: 0.5;
-    filter: grayscale(1);
-  }
-
   .node-hits {
     position: absolute;
     top: 0;
-    /* Clip like the SVG so a target on a clipped lane can't cover the message column. */
+    /* Clip like the canvas so a target on a clipped lane can't cover the message column. */
     overflow: hidden;
     pointer-events: none;
     z-index: 4;
@@ -2812,6 +2764,10 @@
 
   /* ---- Commit row ---- */
   .commit-row {
+    /* A pooled slot, placed at its row (top) in .visible-rows. */
+    position: absolute;
+    left: 0;
+    right: 0;
     display: flex;
     align-items: center;
     font-size: inherit;

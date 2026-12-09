@@ -11,6 +11,30 @@ import { modalStore } from '../../../lib/stores/modals.svelte';
 import { i18n } from '../../../lib/i18n/index.svelte';
 import type { Commit, CommitGraphData } from '../../../lib/types';
 import { answerRpc, rpcCalls } from '../../../__tests__/rpc';
+import type { AvatarOp, SceneOp } from '../../../lib/graph/scene';
+
+// happy-dom has no 2D canvas: record what the lane layer is asked to draw.
+const painted = vi.hoisted(() => ({ scenes: [] as unknown[][] }));
+vi.mock('../../../lib/graph/paint', () => ({
+  GraphPainter: class {
+    paint(ops: unknown[]) { painted.scenes.push([...ops]); }
+    themeChanged() {}
+    dispose() {}
+  },
+}));
+
+/** What the lane layer drew last. */
+function lastScene(): SceneOp[] {
+  return (painted.scenes.at(-1) ?? []) as SceneOp[];
+}
+
+const avatarOps = () => lastScene().filter((op): op is AvatarOp => op.kind === 'avatar');
+
+/** Hovers row `index`, which puts the node target over its node. */
+async function hoverRow(container: HTMLElement, index: number, rowHeight = 30) {
+  await fireEvent.pointerMove(container.querySelector('.scroll-content')!, { clientY: index * rowHeight + 1 });
+  await tick();
+}
 
 function makeCommit(hash: string, subject: string, parents: string[] = []): Commit {
   return {
@@ -64,10 +88,8 @@ function makeStyledGraphData(): CommitGraphData {
   };
 }
 
-function renderedPathDs(container: HTMLElement): string[] {
-  return Array.from(container.querySelectorAll<SVGPathElement>('.graph-lines path')).map(
-    (p) => p.getAttribute('d') ?? '',
-  );
+function renderedPathDs(): string[] {
+  return lastScene().flatMap(op => (op.kind === 'stroke' ? [op.d] : []));
 }
 
 beforeEach(() => {
@@ -174,18 +196,18 @@ describe('CommitGraph smoke', () => {
     const data = makeGraphData([wipRow({ staged: 0, unstaged: 1, files: 1 }), head]);
     data.dots![1] = { ...data.dots![1], center: { ...data.dots![0].center, y: 1.5 } };
     commitStore.setData(data);
-    const { container } = render(CommitGraph, {});
+    render(CommitGraph, {});
     await tick();
-    expect(container.querySelector('path.wip-link')).not.toBeNull();
+    expect(lastScene().some(op => op.kind === 'stroke' && op.wip)).toBe(true);
     cleanup();
 
     // Another branch's newer commit between them: the line would cross the
     // row's text, so the dotted circle stands alone.
     const other = makeCommit('o1', 'newer elsewhere');
     commitStore.setData(makeGraphData([wipRow({ staged: 0, unstaged: 1, files: 1 }), other, head]));
-    const { container: c2 } = render(CommitGraph, {});
+    render(CommitGraph, {});
     await tick();
-    expect(c2.querySelector('path.wip-link')).toBeNull();
+    expect(lastScene().some(op => op.kind === 'stroke' && op.wip)).toBe(false);
   });
 
   it('a clean tree still shows the row, with 0 and no Stash in its menu', async () => {
@@ -504,10 +526,10 @@ describe('CommitGraph graph line style', () => {
   it('renders straight right-angled elbows (L only, no Q/C) when graphStyle is angular', async () => {
     uiStore.graphStyle = 'angular';
     commitStore.setData(makeStyledGraphData());
-    const { container } = render(CommitGraph, {});
+    render(CommitGraph, {});
     await tick();
 
-    const ds = renderedPathDs(container);
+    const ds = renderedPathDs();
     expect(ds.length).toBeGreaterThan(0);
     // Right turn bends at the start row; mid-path left shift steps between rows.
     expect(ds).toContain('M 0 0 L 2.1 0 L 2.1 30 L 2.1 45 L 0 45 L 0 60 L 0 90');
@@ -520,35 +542,28 @@ describe('CommitGraph graph line style', () => {
       expect(d).not.toContain('Q');
       expect(d).not.toContain('C');
     }
-    for (const p of container.querySelectorAll('.graph-lines path')) {
-      expect(p.getAttribute('stroke-linejoin')).toBe('miter');
-    }
   });
 
   it('renders rounded Q/C beziers by default', async () => {
     commitStore.setData(makeStyledGraphData());
-    const { container } = render(CommitGraph, {});
+    render(CommitGraph, {});
     await tick();
 
-    const ds = renderedPathDs(container);
+    const ds = renderedPathDs();
     expect(ds).toContain('M 0 0 Q 2.1 0, 2.1 30 C 2.1 49, 0 41, 0 60 L 0 90');
     expect(ds).toContain('M 1.05 0 Q 1.05 30, 0 30');
     expect(ds).toContain('M 0 0 Q 1.05 0, 1.05 30');
     expect(ds.some((d) => d.includes('Q'))).toBe(true);
     expect(ds.some((d) => d.includes('C'))).toBe(true);
-    for (const p of container.querySelectorAll('.graph-lines path')) {
-      // Rounded mode keeps the previous DOM exactly: no explicit linejoin.
-      expect(p.getAttribute('stroke-linejoin')).toBeNull();
-    }
   });
 
   it('renders rounded Q/C beziers when graphStyle is explicitly rounded', async () => {
     uiStore.graphStyle = 'rounded';
     commitStore.setData(makeStyledGraphData());
-    const { container } = render(CommitGraph, {});
+    render(CommitGraph, {});
     await tick();
 
-    const ds = renderedPathDs(container);
+    const ds = renderedPathDs();
     expect(ds).toContain('M 0 0 Q 2.1 0, 2.1 30 C 2.1 49, 0 41, 0 60 L 0 90');
     expect(ds).toContain('M 1.05 0 Q 1.05 30, 0 30');
     expect(ds).toContain('M 0 0 Q 1.05 0, 1.05 30');
@@ -1105,7 +1120,7 @@ describe('CommitGraph simplify and collapsible merges (#95)', () => {
     expect(count.getAttribute('aria-label')).toBe('3 commits hidden');
     expect(container.querySelector('.fold-toggle')).toBeNull();
     expect(container.querySelector('.fold-gutter')).toBeNull();
-    expect(container.querySelector('svg.graph-lines path[stroke-dasharray]')).toBeNull();
+    expect(lastScene().some(op => op.kind !== 'avatar' && op.dash)).toBe(false);
   });
 
   it('merges fold and Simplify counts into one badge', async () => {
@@ -1311,18 +1326,19 @@ describe('CommitGraph avatars', () => {
     commitStore.setData(makeGraphData([makeCommit('h1', 'first')]));
     const { container } = render(CommitGraph, {});
     await tick();
-    const node = container.querySelector('svg.graph-lines .avatar-node')!;
-    expect(node).not.toBeNull();
-    const image = node.querySelector('image')!;
-    expect(image.getAttribute('clip-path')).toMatch(/^url\(#avatar-clip-/);
+    const [node] = avatarOps();
+    expect(node).toBeDefined();
     // The initials show until the picture arrives.
-    expect(node.querySelector('.avatar-initial')?.textContent).toBe('A');
+    expect(node.initials).toBe('A');
+    expect(node.picture).toBeNull();
     expect(
       globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')
     ).toBe(true);
     expect(container.querySelector('.col-author')).toBeNull();
     expect(container.querySelector('.graph-header')?.textContent).not.toContain('Author');
-    // A target over the node still names the author.
+    // A target over the hovered row's node still names the author.
+    expect(container.querySelector('.node-hit')).toBeNull();
+    await hoverRow(container, 0);
     expect(container.querySelector('.node-hit')).not.toBeNull();
   });
 
@@ -1332,6 +1348,7 @@ describe('CommitGraph avatars', () => {
       commitStore.setData(makeGraphData([makeCommit('h1', 'first')]));
       const { container } = render(CommitGraph, {});
       await tick();
+      await hoverRow(container, 0);
       await fireEvent.click(container.querySelector<HTMLElement>('.node-hit')!);
       vi.advanceTimersByTime(500);
       expect(uiStore.selectedCommitHash).toBe('h1');
@@ -1345,10 +1362,10 @@ describe('CommitGraph avatars', () => {
     avatarStore.setMode('off');
     globalThis.__postedMessages = [];
     commitStore.setData(makeGraphData([makeCommit('h1', 'first')]));
-    const { container } = render(CommitGraph, {});
+    render(CommitGraph, {});
     await tick();
-    expect(container.querySelector('svg.graph-lines image')).toBeNull();
-    expect(container.querySelector('svg.graph-lines circle')).not.toBeNull();
+    expect(avatarOps()).toHaveLength(0);
+    expect(lastScene().some(op => op.kind === 'circle')).toBe(true);
     expect(
       globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')
     ).toBe(false);
@@ -1566,7 +1583,7 @@ describe('CommitGraph compact layout (sidebar)', () => {
     expect(rows[0].getAttribute('style')).toContain('height: 22px'); // denser than the editor graph's 30px
     // The author is the picture on the node, not a column.
     expect(rows[0].querySelector('.col-avatar')).toBeNull();
-    expect(container.querySelector('svg.graph-lines .avatar-node')).not.toBeNull();
+    expect(avatarOps().length).toBeGreaterThan(0);
     expect(rows[0].querySelector('.col-age')?.textContent).toMatch(/^(now|\d+(m|h|d|w|mo|y))$/);
     expect(container.textContent).toContain('second');
   });
@@ -1654,7 +1671,7 @@ describe('CommitGraph compact layout (sidebar)', () => {
     try {
       const { container } = render(CommitGraph, { compact: true });
       await tick();
-      expect(container.querySelector('svg.graph-lines .avatar-node')).toBeNull();
+      expect(avatarOps()).toHaveLength(0);
       expect(container.querySelector('.commit-row .col-age')).not.toBeNull();
     } finally {
       avatarStore.setMode('online');
@@ -1779,5 +1796,56 @@ describe('CommitGraph branch focus (click a branch label)', () => {
     vi.advanceTimersByTime(300);
     expect(focusMessages()).toEqual([]);
     commitStore.focusBranch = null;
+  });
+});
+
+describe('CommitGraph row pool', () => {
+  async function scrollTo(graph: HTMLElement, top: number) {
+    Object.defineProperty(graph, 'scrollTop', { value: top, configurable: true, writable: true });
+    await fireEvent.scroll(graph);
+    await new Promise<void>(r => requestAnimationFrame(() => r()));
+    await tick();
+  }
+  const rowOf = (c: HTMLElement, hash: string) => c.querySelector<HTMLElement>(`.commit-row[data-hash="${hash}"]`);
+  const rowNumbers = (c: HTMLElement) =>
+    [...c.querySelectorAll<HTMLElement>('.commit-row')].map(r => Number(r.dataset.hash!.slice(1)));
+
+  async function scrolledGraph() {
+    commitStore.setData(makeGraphData(Array.from({ length: 300 }, (_, i) => makeCommit(`c${i}`, `subject ${i}`))));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const graph = container.querySelector<HTMLElement>('.commit-graph')!;
+    await scrollTo(graph, 100 * 30);
+    const numbers = rowNumbers(container);
+    return { container, graph, first: Math.min(...numbers), last: Math.max(...numbers), pool: numbers.length };
+  }
+
+  it('refills the slot of the row leaving the window with the one entering, and keeps the rest', async () => {
+    const { container, graph, first, last, pool } = await scrolledGraph();
+    expect(last - first + 1).toBe(pool); // one row per slot, consecutive
+    const kept = rowOf(container, `c${first + 5}`)!;
+    const leaving = rowOf(container, `c${first}`)!;
+
+    await scrollTo(graph, 101 * 30);
+    expect(rowNumbers(container)).toHaveLength(pool);
+    expect(rowOf(container, `c${first + 5}`)).toBe(kept);
+    expect(leaving.dataset.hash).toBe(`c${last + 1}`);
+    expect(leaving.style.top).toBe(`${(last + 1) * 30}px`);
+    expect(leaving.textContent).toContain(`subject ${last + 1}`);
+  });
+
+  it('lets go of the focus when the focused row is reused for another commit', async () => {
+    const { container, graph, first } = await scrolledGraph();
+    const leaving = rowOf(container, `c${first}`)!;
+    leaving.focus();
+    expect(document.activeElement).toBe(leaving);
+    const staying = rowOf(container, `c${first + 5}`)!;
+
+    await scrollTo(graph, 101 * 30);
+    expect(document.activeElement).not.toBe(leaving);
+
+    staying.focus();
+    await scrollTo(graph, 102 * 30);
+    expect(document.activeElement).toBe(staying);
   });
 });

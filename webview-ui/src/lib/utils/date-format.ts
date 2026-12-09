@@ -27,15 +27,29 @@ export function resolveLocale(locale: string | undefined): string | undefined {
 // are made once per locale and options. `toLocaleString(locale, options)` is
 // `new Intl.DateTimeFormat(locale, options).format(date)` when the options
 // name a field, as all of these do.
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+// Keyed by the options object (each is a constant below), then the locale.
+const dateFormatters = new Map<Intl.DateTimeFormatOptions, Map<string, Intl.DateTimeFormat>>();
 const relativeFormatters = new Map<string, Intl.RelativeTimeFormat>();
 
+const SHORT: Intl.DateTimeFormatOptions = { dateStyle: 'short', timeStyle: 'short' };
+const LONG: Intl.DateTimeFormatOptions = { dateStyle: 'long', timeStyle: 'long' };
+const MONTH_LONG: Intl.DateTimeFormatOptions = { month: 'long' };
+const MONTH_SHORT: Intl.DateTimeFormatOptions = { month: 'short' };
+const WEEKDAY_LONG: Intl.DateTimeFormatOptions = { weekday: 'long' };
+const WEEKDAY_SHORT: Intl.DateTimeFormatOptions = { weekday: 'short' };
+const DAY_PERIOD: Intl.DateTimeFormatOptions = { hour: 'numeric', hour12: true };
+
 function dateFormatter(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const key = `${locale ?? ''}|${JSON.stringify(options)}`;
-  let f = dateFormatters.get(key);
+  let byLocale = dateFormatters.get(options);
+  if (!byLocale) {
+    byLocale = new Map();
+    dateFormatters.set(options, byLocale);
+  }
+  const key = locale ?? '';
+  let f = byLocale.get(key);
   if (!f) {
     f = new Intl.DateTimeFormat(locale, options);
-    dateFormatters.set(key, f);
+    byLocale.set(key, f);
   }
   return f;
 }
@@ -60,14 +74,14 @@ function parse(dateStr: string): Date | null {
 export function formatLocaleDate(dateStr: string, locale?: string): string {
   const d = parse(dateStr);
   if (!d) return dateStr;
-  return dateFormatter(locale, { dateStyle: 'short', timeStyle: 'short' }).format(d);
+  return dateFormatter(locale, SHORT).format(d);
 }
 
 /** Long locale date + time with time zone, e.g. `October 30, 2026 at 7:02:22 p.m. PDT`. */
 export function formatLongDate(dateStr: string, locale?: string): string {
   const d = parse(dateStr);
   if (!d) return dateStr;
-  return dateFormatter(locale, { dateStyle: 'long', timeStyle: 'long' }).format(d);
+  return dateFormatter(locale, LONG).format(d);
 }
 
 const SECOND = 1000;
@@ -141,7 +155,7 @@ export function formatPatternDate(dateStr: string, pattern: string, locale?: str
   if (!d) return dateStr;
   const name = (opts: Intl.DateTimeFormatOptions) => dateFormatter(locale, opts).format(d);
   const dayPeriod = () =>
-    dateFormatter(locale, { hour: 'numeric', hour12: true })
+    dateFormatter(locale, DAY_PERIOD)
       .formatToParts(d)
       .find(p => p.type === 'dayPeriod')?.value ?? (d.getHours() < 12 ? 'AM' : 'PM');
   const h = d.getHours();
@@ -150,14 +164,14 @@ export function formatPatternDate(dateStr: string, pattern: string, locale?: str
     switch (token) {
       case 'YYYY': return String(d.getFullYear());
       case 'YY': return pad(d.getFullYear() % 100);
-      case 'MMMM': return name({ month: 'long' });
-      case 'MMM': return name({ month: 'short' });
+      case 'MMMM': return name(MONTH_LONG);
+      case 'MMM': return name(MONTH_SHORT);
       case 'MM': return pad(d.getMonth() + 1);
       case 'M': return String(d.getMonth() + 1);
       case 'DD': return pad(d.getDate());
       case 'D': return String(d.getDate());
-      case 'dddd': return name({ weekday: 'long' });
-      case 'ddd': return name({ weekday: 'short' });
+      case 'dddd': return name(WEEKDAY_LONG);
+      case 'ddd': return name(WEEKDAY_SHORT);
       case 'HH': return pad(h);
       case 'H': return String(h);
       case 'hh': return pad(h % 12 || 12);
