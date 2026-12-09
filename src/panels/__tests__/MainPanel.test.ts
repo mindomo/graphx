@@ -168,7 +168,7 @@ vi.mock('../../git/git-service', async (orig) => {
   // constructs mocks with their implementation, which an arrow can't be.
   return { ...actual, GitService: vi.fn(function () { return H.git; }) };
 });
-vi.mock('../../services/file-watcher', () => ({ FileWatcher: class { enabled = true; suppress() {} dispose() {} } }));
+vi.mock('../../repo/repo-registry', async () => (await import('../../__tests__/fake-repo-registry')).fakeRepoRegistry(() => H.git));
 vi.mock('../../services/repo-discovery', () => ({ RepoDiscoveryService: { discoverRepos: vi.fn(async () => H.repos), clearCache: vi.fn() } }));
 vi.mock('../../git/vscode-git-bridge', () => ({ triggerVSCodeGitAuth: vi.fn(async () => false) }));
 vi.mock('../../services/file-icon-theme', () => ({
@@ -1168,13 +1168,17 @@ describe('MainPanel avatars setting', () => {
   it('tells the webview to re-request avatars when the folder changed since the last refresh', async () => {
     const sig = vi.spyOn(AvatarFolder.prototype, 'signature').mockResolvedValue('one');
     const panel = MainPanel.currentPanel as unknown as { refreshAll(): Promise<void>; checkAvatarFolder(): Promise<void> };
+    // Let the construction-time check (the real folder, read before the
+    // spy) land first, then take the baseline.
+    await new Promise(r => setTimeout(r, 50));
     await panel.checkAvatarFolder(); // baseline
+    const before = postedOfType('avatarsChanged').length;
     await panel.refreshAll();
-    await Promise.resolve();
-    expect(postedOfType('avatarsChanged')).toHaveLength(0);
+    await new Promise(r => setTimeout(r, 0));
+    expect(postedOfType('avatarsChanged')).toHaveLength(before);
     sig.mockResolvedValue('two');
     await panel.refreshAll();
-    await vi.waitFor(() => expect(postedOfType('avatarsChanged')).toHaveLength(1));
+    await vi.waitFor(() => expect(postedOfType('avatarsChanged')).toHaveLength(before + 1));
     sig.mockRestore();
   });
 
@@ -1300,6 +1304,7 @@ describe('MainPanel graph simplify and collapsible merges (#95)', () => {
     let resolveLog!: (v: unknown) => void;
     H.git.log.mockImplementationOnce(() => new Promise(r => { resolveLog = r as (v: unknown) => void; }));
     const pending = dispatch({ type: 'getLog', payload: { limit: 500 } }); // e.g. Load more, in flight
+    await vi.waitFor(() => expect(resolveLog).toBeTypeOf('function'));
     await dispatch({ type: 'setSimplifyGraph', payload: { enabled: true } });
     resolveLog([cp('new', ['top'], [{ type: 'branch', name: 'x' }]), ...graph()]);
     await pending;
@@ -1313,6 +1318,7 @@ describe('MainPanel graph simplify and collapsible merges (#95)', () => {
     let resolveLog!: (v: unknown) => void;
     H.git.log.mockImplementationOnce(() => new Promise(r => { resolveLog = r as (v: unknown) => void; }));
     const pending = dispatch({ type: 'getLog', payload: { limit: 250 } });
+    await vi.waitFor(() => expect(resolveLog).toBeTypeOf('function'));
     await dispatch({ type: 'setSimplifyGraph', payload: { enabled: true } });
     expect(lastLog().viewOnly).toBe(true);
     expect(lastLog().currentLimit).toBe(200);

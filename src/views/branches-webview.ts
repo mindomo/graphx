@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import type { GitService } from '../git/git-service';
+import type { RepoReads } from '../repo/repo-state';
 import type { BranchInfo, LineStat, RemoteInfo } from '../git/types';
 import type { BranchesHostMessage, BranchesViewMessage, BranchViewCommand, CompareViewState } from '@shared/protocol/messages';
 import type { FileIconTheme } from '../utils/icon-theme';
@@ -50,7 +50,7 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
   private readonly visibility = new vscode.EventEmitter<boolean>();
   readonly onDidChangeVisibility = this.visibility.event;
 
-  constructor(private readonly extensionUri: vscode.Uri, private gitService: GitService) {}
+  constructor(private readonly extensionUri: vscode.Uri, private gitService: RepoReads) {}
 
   get visible(): boolean {
     return this.view?.visible ?? false;
@@ -190,7 +190,7 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
     }
   }
 
-  setGitService(gitService: GitService): void {
+  setGitService(gitService: RepoReads): void {
     this.gitService = gitService;
     this.selectedBranch = null;
     this.branchData = null;

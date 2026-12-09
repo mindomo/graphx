@@ -11,7 +11,7 @@ import { parseLog, parseStatusPorcelainZ, mapSignatureStatus } from '../git-pars
 import { LOG_FORMAT_ARG } from '../log-format';
 import { markUnreachable } from '../reachability';
 import { NETWORK_TIMEOUT_MS } from '../runner';
-import type { Commit, StashEntry, LogOptions, CommitSignature, SignatureStatus, CompareMode, CompareResult } from '../types';
+import type { Commit, StashEntry, LogOptions, WorkingCounts, CommitSignature, SignatureStatus, CompareMode, CompareResult } from '../types';
 
 /** Oldest git trusted to write commit-graph files. 2.36 fixed how generation
  *  number v2 data was handled, and 2.37.2 fixed upgrading generation data from
@@ -91,6 +91,20 @@ function sortOrderFlag(sortOrder: LogOptions['sortOrder']): string {
 
 // One commit-graph write per repository at a time, across instances.
 const commitGraphWrites = new Map<string, Promise<CommitGraphResult>>();
+/** The synthetic "Working Changes" row for these counts (see uncommittedRow). */
+export function uncommittedRowFromCounts(counts: WorkingCounts): Commit {
+  return {
+    hash: 'UNCOMMITTED',
+    abbreviatedHash: 'UNCOMMITTED',
+    parents: [],
+    refs: [],
+    subject: `Uncommitted changes (${counts.files})`,
+    body: JSON.stringify({ staged: counts.staged, unstaged: counts.unstaged, files: counts.files }),
+    author: { name: '', email: '', date: '' },
+    committer: { name: '', email: '', date: '' },
+  };
+}
+
 export const historyMethods = {
   async getReflog(this: GitService, limit = 200, ref = 'HEAD'): Promise<{ entries: Array<{
     hash: string;
@@ -321,14 +335,17 @@ export const historyMethods = {
       (!options?.branches || options.branches.length === 0) &&
       (!options?.remoteFilter || options.remoteFilter.length === 0);
     const startPoints = Promise.all([
-      this.stashList(),
+      options?.stashes ?? this.stashList(),
       // "Show reflog commits" (#64): every commit the HEAD/local-branch
       // reflogs remember, so pre-rebase/amend/reset copies show up.
       unfiltered && options?.includeReflog ? this.reflogTips() : Promise.resolve([] as string[]),
     ]);
     // The Working Changes row is independent of the walk; pages past the
     // first don't show it. It never rejects (failures become a warning).
-    const uncommittedRow = options?.skip ? Promise.resolve(null) : this.uncommittedRow();
+    const given = options?.workingChanges;
+    const uncommittedRow = options?.skip ? Promise.resolve(null)
+      : given ? Promise.resolve(given).then(c => c ? uncommittedRowFromCounts(c) : this.uncommittedRow(), () => this.uncommittedRow())
+      : this.uncommittedRow();
     const [stashes, reflogTips] = await startPoints;
 
     // Each stash's base commit as a start point, so git walks the stash's
@@ -438,34 +455,30 @@ export const historyMethods = {
    */
   async uncommittedRow(this: GitService): Promise<Commit | null> {
     try {
-      // `-uall` is intentional: it lists every untracked file individually
-      // (instead of collapsing untracked directories like the default
-      // `-unormal`) so the "Uncommitted changes (N)" summary row and the
-      // staged/unstaged counts match what the detail panel shows file-for-file.
-      // .gitignore is still honored, so on a normal repo this stays cheap; the
-      // only pathological case is a large *non-ignored* untracked tree, which
-      // is rare and which we accept in exchange for accurate counts.
-      const entries = parseStatusPorcelainZ(await this.exec(['status', '--porcelain', '-z', '-uall']));
-      let staged = 0, unstaged = 0;
-      for (const { x, y } of entries) {
-        if (x !== ' ' && x !== '?') staged++;
-        if (y !== ' ' && y !== '?') unstaged++;
-        if (x === '?' && y === '?') unstaged++;
-      }
-      return {
-        hash: 'UNCOMMITTED',
-        abbreviatedHash: 'UNCOMMITTED',
-        parents: [],
-        refs: [],
-        subject: `Uncommitted changes (${entries.length})`,
-        body: JSON.stringify({ staged, unstaged, files: entries.length }),
-        author: { name: '', email: '', date: '' },
-        committer: { name: '', email: '', date: '' },
-      };
+      return uncommittedRowFromCounts(await this.workingCounts());
     } catch (err) {
       this.warn(`failed to check uncommitted status: ${err instanceof Error ? err.message : err}`);
       return null;
     }
+  },
+
+  /** Working-tree counts from `git status`. */
+  async workingCounts(this: GitService): Promise<WorkingCounts> {
+    // `-uall` is intentional: it lists every untracked file individually
+    // (instead of collapsing untracked directories like the default
+    // `-unormal`) so the "Uncommitted changes (N)" summary row and the
+    // staged/unstaged counts match what the detail panel shows file-for-file.
+    // .gitignore is still honored, so on a normal repo this stays cheap; the
+    // only pathological case is a large *non-ignored* untracked tree, which
+    // is rare and which we accept in exchange for accurate counts.
+    const entries = parseStatusPorcelainZ(await this.exec(['status', '--porcelain', '-z', '-uall']));
+    let staged = 0, unstaged = 0;
+    for (const { x, y } of entries) {
+      if (x !== ' ' && x !== '?') staged++;
+      if (y !== ' ' && y !== '?') unstaged++;
+      if (x === '?' && y === '?') unstaged++;
+    }
+    return { staged, unstaged, files: entries.length };
   },
 
   /**

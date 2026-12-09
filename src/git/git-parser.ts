@@ -208,34 +208,118 @@ export function parseBranches(raw: string, remoteNames?: readonly string[]): Bra
     const current = line.startsWith('*');
     const rest = current ? line.substring(1) : line;
     const fields = rest.split(FIELD_SEP);
-
-    const rawName = fields[0]?.trim() ?? '';
-    const hash = fields[1]?.trim() ?? '';
-    const upstream = fields[2]?.trim() || undefined;
-    const trackStr = fields[3]?.trim() ?? '';
-
-    let ahead = 0;
-    let behind = 0;
-    const aheadMatch = trackStr.match(/ahead (\d+)/);
-    const behindMatch = trackStr.match(/behind (\d+)/);
-    if (aheadMatch) { ahead = parseInt(aheadMatch[1], 10); }
-    if (behindMatch) { behind = parseInt(behindMatch[1], 10); }
-    // git reports "gone" when the upstream config still points at a remote
-    // branch that no longer exists (e.g. after deleting the remote branch).
-    const upstreamGone = trackStr === 'gone';
-
-    // Use full refname to distinguish local from remote branches
-    const fullRefname = fields[4]?.trim() ?? '';
-    const isRemote = fullRefname.startsWith('refs/remotes/');
-    // From the full refname: the short name of refs/remotes/origin/HEAD is
-    // just `origin`, and an ambiguous one gets a `remotes/` prefix.
-    const remote = isRemote ? splitUpstreamRef(fullRefname.slice('refs/remotes/'.length), remoteNames).remote : undefined;
-    // Strip heads/ prefix added by git when tag and branch names collide
-    const name = !isRemote && rawName.startsWith('heads/') ? rawName.substring(6) : rawName;
-
-    return { name, current, remote, upstream, upstreamGone, ahead, behind, hash };
+    return branchFromFields(current, fields[0], fields[1], fields[2], fields[3], fields[4], remoteNames);
   }).filter(b => b.name.length > 0);
 }
+
+/** One for-each-ref branch row: `%(refname:short)`, `%(objectname:short)`,
+ *  `%(upstream:short)`, `%(upstream:track,nobracket)`, `%(refname)`. */
+function branchFromFields(
+  current: boolean,
+  shortName = '',
+  shortHash = '',
+  upstreamField = '',
+  trackField = '',
+  refname = '',
+  remoteNames?: readonly string[],
+): BranchInfo {
+  const rawName = shortName.trim();
+  const hash = shortHash.trim();
+  const upstream = upstreamField.trim() || undefined;
+  const trackStr = trackField.trim();
+
+  let ahead = 0;
+  let behind = 0;
+  const aheadMatch = trackStr.match(/ahead (\d+)/);
+  const behindMatch = trackStr.match(/behind (\d+)/);
+  if (aheadMatch) { ahead = parseInt(aheadMatch[1], 10); }
+  if (behindMatch) { behind = parseInt(behindMatch[1], 10); }
+  // git reports "gone" when the upstream config still points at a remote
+  // branch that no longer exists (e.g. after deleting the remote branch).
+  const upstreamGone = trackStr === 'gone';
+
+  // Use full refname to distinguish local from remote branches
+  const fullRefname = refname.trim();
+  const isRemote = fullRefname.startsWith('refs/remotes/');
+  // From the full refname: the short name of refs/remotes/origin/HEAD is
+  // just `origin`, and an ambiguous one gets a `remotes/` prefix.
+  const remote = isRemote ? splitUpstreamRef(fullRefname.slice('refs/remotes/'.length), remoteNames).remote : undefined;
+  // Strip heads/ prefix added by git when tag and branch names collide
+  const name = !isRemote && rawName.startsWith('heads/') ? rawName.substring(6) : rawName;
+
+  return { name, current, remote, upstream, upstreamGone, ahead, behind, hash };
+}
+
+/**
+ * Branches, remote branches and tags from one `git for-each-ref`
+ * ({@link REFS_SNAPSHOT_FORMAT} over refs/heads, refs/remotes, refs/tags).
+ * Branches keep git's refname order; tags are newest first by creator date
+ * (tagger date, or the commit's for a lightweight tag), ties by name, as
+ * `git tag -l --sort=-creatordate` lists them.
+ */
+export function parseRefsSnapshot(raw: string, remoteNames?: readonly string[]): { branches: BranchInfo[]; tags: TagInfo[] } {
+  const branches: BranchInfo[] = [];
+  const tags: Array<TagInfo & { date: number }> = [];
+  const records = raw.split(LOG_RECORD_SEP).filter(r => r.trim()).map(r => r.split(FIELD_SEP));
+  // HEAD always exists; it is what a bare "HEAD" resolves to.
+  const exists = new Set<string>(['HEAD']);
+  for (const f of records) exists.add((f[0] ?? '').trim());
+  const has = (ref: string) => exists.has(ref);
+  for (const f of records) {
+    const refname = (f[0] ?? '').trim();
+    if (refname.startsWith('refs/tags/')) {
+      tags.push({ ...tagFromFields(shortenRefName(refname, has), f[5], f[6], f[8], f[9]), date: Number(f[7]) || 0 });
+    } else if (refname.startsWith('refs/heads/') || refname.startsWith('refs/remotes/')) {
+      const b = branchFromFields(f[1] === '*', shortenRefName(refname, has), f[2], f[3], f[4], refname, remoteNames);
+      if (b.name) branches.push(b);
+    }
+  }
+  // Array.prototype.sort is stable: equal dates keep refname order.
+  tags.sort((a, b) => b.date - a.date);
+  return { branches, tags: tags.map(({ date: _date, ...t }) => t) };
+}
+
+/** git's ref lookup rules (refs.c `ref_rev_parse_rules`) as prefix / suffix. */
+const REF_RULES: ReadonlyArray<readonly [string, string]> = [
+  ['', ''], ['refs/', ''], ['refs/tags/', ''], ['refs/heads/', ''], ['refs/remotes/', ''], ['refs/remotes/', '/HEAD'],
+];
+
+/**
+ * `%(refname:short)` without git: the shortest name no other lookup rule
+ * resolves to an existing ref (git's strict mode, its default), e.g.
+ * `heads/x` for a branch when a tag `x` exists, `origin` for
+ * refs/remotes/origin/HEAD. `exists` is asked about refs only; refs outside
+ * those listed (refs/notes/..., pseudo-refs other than HEAD) count as absent.
+ */
+export function shortenRefName(refname: string, exists: (ref: string) => boolean): string {
+  for (let i = REF_RULES.length - 1; i > 0; i--) {
+    const [prefix, suffix] = REF_RULES[i];
+    if (refname.length <= prefix.length + suffix.length || !refname.startsWith(prefix) || !refname.endsWith(suffix)) continue;
+    const short = refname.slice(prefix.length, refname.length - suffix.length);
+    let ambiguous = false;
+    for (let j = 0; j < REF_RULES.length && !ambiguous; j++) {
+      if (j !== i) ambiguous = exists(REF_RULES[j][0] + short + REF_RULES[j][1]);
+    }
+    if (!ambiguous) return short;
+  }
+  return refname;
+}
+
+/**
+ * The {@link parseRefsSnapshot} format, records ending with LOG_RECORD_SEP:
+ * refname, HEAD marker, short hash, upstream, track, the short hash tags
+ * point at (peeled), object type, creator date, and for tags only the message
+ * subject and body (a branch's would be its tip commit's). No
+ * `%(refname:short)`: git checks every short name against six lookup rules,
+ * a ref-file lookup each (~150 ms for 270 refs on Windows); shortenRefName
+ * does the same against the listed refs.
+ */
+export const REFS_SNAPSHOT_FORMAT = [
+  '%(refname)', '%(HEAD)', '%(objectname:short)', '%(upstream:short)', '%(upstream:track,nobracket)',
+  '%(if)%(*objectname:short)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)',
+  '%(objecttype)', '%(creatordate:unix)',
+  '%(if:equals=refs/tags)%(refname:rstrip=-2)%(then)%(contents:subject)%00%(contents:body)%(else)%00%(end)',
+].join('%00') + '%01%02%03';
 
 export function parseTags(raw: string): TagInfo[] {
   if (!raw.trim()) {
@@ -245,24 +329,25 @@ export function parseTags(raw: string): TagInfo[] {
   // The tag format ends each record with the same three bytes.
   return raw.split(LOG_RECORD_SEP).filter(s => s.trim()).map((record) => {
     const fields = record.split(FIELD_SEP);
-    const name = fields[0]?.trim() ?? '';
-    const hash = fields[1]?.trim() ?? '';
-    const objectType = fields[2]?.trim() ?? '';
-    const subject = fields[3]?.trim() ?? '';
-    const body = fields[4]?.trim() ?? '';
-
-    let message: string | undefined;
-    if (subject) {
-      message = body ? `${subject}\n\n${body}` : subject;
-    }
-
-    return {
-      name,
-      hash,
-      message,
-      isAnnotated: objectType === 'tag',
-    };
+    return tagFromFields(fields[0], fields[1], fields[2], fields[3], fields[4]);
   });
+}
+
+/** One tag: `%(refname:short)`, the peeled short hash, `%(objecttype)`,
+ *  `%(contents:subject)`, `%(contents:body)`. */
+function tagFromFields(shortName = '', shortHash = '', objectType = '', subjectField = '', bodyField = ''): TagInfo {
+  const subject = subjectField.trim();
+  const body = bodyField.trim();
+  let message: string | undefined;
+  if (subject) {
+    message = body ? `${subject}\n\n${body}` : subject;
+  }
+  return {
+    name: shortName.trim(),
+    hash: shortHash.trim(),
+    message,
+    isAnnotated: objectType.trim() === 'tag',
+  };
 }
 
 export function parseRemotes(raw: string): RemoteInfo[] {

@@ -1,14 +1,14 @@
 import * as vscode from 'vscode';
-import { GitService } from '../git/git-service';
+import type { RepoReads } from '../repo/repo-state';
 import type { WorktreeInfo } from '../git/types';
 
 export class WorktreesViewProvider implements vscode.TreeDataProvider<WorktreeItem> {
   private _onDidChangeTreeData = new vscode.EventEmitter<WorktreeItem | undefined | void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
-  constructor(private gitService: GitService) {}
+  constructor(private gitService: RepoReads) {}
 
-  public setGitService(gitService: GitService): void {
+  public setGitService(gitService: RepoReads): void {
     this.gitService = gitService;
     this.cache = null;
     this.refresh();

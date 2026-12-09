@@ -13,6 +13,11 @@ function canonical(p: string): string {
   return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
+/** A key for maps of repositories: equal for paths {@link samePath} calls equal. */
+export function pathKey(p: string): string {
+  return canonical(p);
+}
+
 export function samePath(a: string, b: string): boolean {
   if (!a || !b) { return false; }
   return canonical(a) === canonical(b);

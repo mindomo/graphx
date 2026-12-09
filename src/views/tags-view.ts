@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { GitService } from '../git/git-service';
+import type { RepoReads } from '../repo/repo-state';
 import type { TagInfo } from '../git/types';
 import { t } from '../utils/l10n';
 
@@ -9,9 +9,9 @@ export class TagsViewProvider implements vscode.TreeDataProvider<TagItem> {
   private cache: TagItem[] | null = null;
   private pending: Promise<void> | null = null;
 
-  constructor(private gitService: GitService) {}
+  constructor(private gitService: RepoReads) {}
 
-  public setGitService(gitService: GitService): void {
+  public setGitService(gitService: RepoReads): void {
     this.gitService = gitService;
     this.cache = null;
     this.refresh();

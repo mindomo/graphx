@@ -9,7 +9,10 @@
 import { GitService } from '../src/git/git-service';
 import { applyGraphFilters } from '../src/git/commit-filter';
 import { buildFullGraph } from '../src/git/git-graph-builder';
-import type { BranchInfo, Commit } from '../src/git/types';
+import type { BranchInfo, Commit, LogOptions } from '../src/git/types';
+import { RepoState } from '../src/repo/repo-state';
+import { ALL_DOMAINS } from '../src/repo/domains';
+import { resolveGitDirs } from '../src/services/file-watcher-helpers';
 
 export interface Sample {
   scenario: string;
@@ -54,12 +57,18 @@ function finish(t0: number, t1: number, payload: unknown, rows: number): StepRes
   return { gitMs: t1 - t0, layoutMs: t2 - t1, serializeMs: t3 - t2, payloadBytes: Buffer.byteLength(json), rows };
 }
 
+/** MainPanel.logWithRepoState: stash list and working counts from RepoState. */
+async function logWithRepoState(git: GitService, state: RepoState, options: LogOptions): Promise<Commit[]> {
+  const [stashes, workingChanges] = await Promise.all([state.stashList(), state.workingCounts().catch(() => undefined)]);
+  return git.log({ ...options, stashes, workingChanges });
+}
+
 /** Load (or Load more) of a window of `limit` rows: today one `git log` over the whole window. */
-async function loadWindow(git: GitService, limit: number): Promise<StepResult> {
+async function loadWindow(git: GitService, state: RepoState, limit: number): Promise<StepResult> {
   const t0 = now();
   const [log, branches] = await Promise.all([
-    git.log({ limit: limit + 1, sortOrder: 'topological' }),
-    git.branches(),
+    logWithRepoState(git, state, { limit: limit + 1, sortOrder: 'topological' }),
+    state.branches(),
   ]);
   const commits = log.slice(0, limit);
   const t1 = now();
@@ -80,18 +89,37 @@ async function saveRefresh(git: GitService, loaded: Commit[], branches: BranchIn
   return finish(t0, t1, layoutAndPayload(commits, branches, limit), commits.length);
 }
 
-/** A ref change (commit, fetch, checkout): MainPanel.refreshAll('full'). */
-async function fullRefresh(git: GitService, limit: number): Promise<StepResult> {
+/**
+ * A ref change (commit, fetch, checkout): MainPanel.refreshAll('full') after
+ * an operation. RepoState re-reads refs (one for-each-ref, HEAD from the
+ * files), checks stash/worktrees/remotes by file fingerprint and the
+ * working-tree counts, then the log runs with what it already has. Without
+ * VS Code's git extension here, the counts cost a `git status` that the
+ * editor gets from the extension.
+ */
+async function fullRefresh(git: GitService, state: RepoState, limit: number): Promise<StepResult> {
   const t0 = now();
-  const [log, head, branches, tags, remotes, stashes, worktrees] = await Promise.all([
-    git.log({ limit: limit + 1, sortOrder: 'topological' }),
-    git.head(), git.branches(), git.tags(), git.remotes(), git.stashList(), git.worktreeList(),
+  const refreshed = state.refresh(ALL_DOMAINS).then(() => {});
+  const [log, branchData] = await Promise.all([
+    state.freshStashList().then(stashes => git.log({
+      limit: limit + 1, sortOrder: 'topological', stashes,
+      workingChanges: refreshed.then(() => state.workingCounts()).catch(() => undefined),
+    })),
+    refreshed.then(() => state.snapshot()),
     git.bisectStatus().catch(() => null),
   ]);
   const commits = log.slice(0, limit);
   const t1 = now();
-  const payload = { logData: layoutAndPayload(commits, branches, limit), branchData: { head, branches, tags, remotes, stashes, worktrees } };
+  const payload = { logData: layoutAndPayload(commits, branchData.branches, limit), branchData };
   return finish(t0, t1, payload, commits.length);
+}
+
+/** The watcher's echo of our own operation: RepoState finds nothing changed, nobody redraws. */
+async function echoRefresh(state: RepoState): Promise<StepResult> {
+  const t0 = now();
+  const changed = await state.refresh(ALL_DOMAINS);
+  if (changed.size > 0) throw new Error(`echo refresh saw changes: ${[...changed].join(', ')}`);
+  return { gitMs: now() - t0, layoutMs: 0, serializeMs: 0, payloadBytes: 0, rows: 0 };
 }
 
 export async function runSuite(
@@ -99,6 +127,9 @@ export async function runSuite(
   opts: { runs: number; windows: number[]; countSpawns: () => number; log: (s: string) => void },
 ): Promise<Sample[]> {
   const git = new GitService(repoPath);
+  // No watcher here: the cache stays valid between steps, as it does in the
+  // editor between watcher events.
+  const state = new RepoState({ git, ...resolveGitDirs(repoPath) });
   const samples: Sample[] = [];
   const measure = async (scenario: string, step: () => Promise<StepResult>) => {
     await step(); // warm-up: OS file cache, git's commit-graph, cat-file readers
@@ -129,17 +160,18 @@ export async function runSuite(
 
   try {
     const [first] = opts.windows;
-    await measure(`first load (${first})`, () => loadWindow(git, first));
+    await measure(`first load (${first})`, () => loadWindow(git, state, first));
     // Load more re-requests the whole, bigger window; these show how its cost
     // grows with what is already loaded.
-    for (const w of opts.windows.slice(1)) await measure(`load window (${w})`, () => loadWindow(git, w));
+    for (const w of opts.windows.slice(1)) await measure(`load window (${w})`, () => loadWindow(git, state, w));
 
     const branches = await git.branches();
     for (const w of [first, opts.windows[opts.windows.length - 1]]) {
       const loaded = (await git.log({ limit: w, sortOrder: 'topological' })).slice(0, w);
       await measure(`save refresh (${w})`, () => saveRefresh(git, loaded, branches, w));
     }
-    await measure(`full refresh (${first})`, () => fullRefresh(git, first));
+    await measure(`full refresh (${first})`, () => fullRefresh(git, state, first));
+    await measure('echo refresh', () => echoRefresh(state));
   } finally {
     git.dispose();
   }

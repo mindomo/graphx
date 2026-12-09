@@ -1,6 +1,6 @@
 // The types the webview sees live in shared/model; this re-exports them for
 // the extension host, plus the ones only it uses.
-import type { Commit, ChangedFile, CompareMode } from '@shared/model/git';
+import type { Commit, ChangedFile, CompareMode, StashEntry } from '@shared/model/git';
 
 export type * from '@shared/model/git';
 export type * from '@shared/model/graph';
@@ -17,6 +17,21 @@ export interface LogOptions {
    *  the HEAD and local-branch reflogs, so otherwise-unreachable commits
    *  (e.g. pre-rebase copies) appear in the graph, flagged `unreachable`. */
   includeReflog?: boolean;
+  /** The stash list, when the caller already has a fresh one (RepoState):
+   *  saves the `git stash list` the walk would otherwise wait for. */
+  stashes?: StashEntry[];
+  /** Working-tree counts, when the caller has fresh ones (RepoState, from VS
+   *  Code's git extension) or will have them while the walk runs (a promise;
+   *  undefined = run `git status` after all): saves the `git status`. */
+  workingChanges?: WorkingCounts | Promise<WorkingCounts | undefined>;
+}
+
+/** What the Working Changes row shows: files staged, files with unstaged
+ *  changes (untracked included), and changed paths (a file can be both). */
+export interface WorkingCounts {
+  staged: number;
+  unstaged: number;
+  files: number;
 }
 
 

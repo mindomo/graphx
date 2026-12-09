@@ -39,6 +39,9 @@ export type WebviewMessage =
     /** A branch label click: a full ref (`refs/heads/x`, `refs/remotes/o/x`) shows only that
      *  branch, null goes back to all. Absent keeps the focus. */
     focusBranch?: string | null;
+    /** The toolbar's Refresh: re-read the repository's state (refs, stash,
+     *  worktrees, remotes, counts) instead of trusting what the watcher kept. */
+    refresh?: boolean;
     /** Keep the current branch/remote filters (`branches`/`remoteFilter` are ignored):
      *  Load more and branch focus, whose senders don't know the filters. */
     keepFilters?: boolean } }

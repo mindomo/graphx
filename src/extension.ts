@@ -4,7 +4,8 @@ import { existsSync } from 'fs';
 import { setGitBinaryPath, isGitAvailable } from './git/git-binary';
 import { MainPanel } from './panels/MainPanel';
 import { GitService } from './git/git-service';
-import { FileWatcher } from './services/file-watcher';
+import { registry, connectGitExtension, type RepoHandle } from './repo/repo-registry';
+import { ALL_DOMAINS, type RepoDomain } from './repo/domains';
 import { BranchesWebview } from './views/branches-webview';
 import { RemotesViewProvider } from './views/remotes-view';
 import { TagsViewProvider } from './views/tags-view';
@@ -141,6 +142,7 @@ export function activate(context: vscode.ExtensionContext) {
         if (git?.env) {
           activeGitService.setExtraEnv(git.env);
           MainPanel.setExtraEnv(git.env);
+          registry.setExtraEnv(git.env);
         }
         // The built-in extension's resolved path already honors `git.path`; adopt
         // it as the fallback for when the user hasn't set a valid `git.path`.
@@ -151,6 +153,8 @@ export function activate(context: vscode.ExtensionContext) {
       } catch { /* built-in git extension API unavailable */ }
     }).catch(() => {});
   }
+  // Working-tree counts for RepoState come from the git extension's own status.
+  void connectGitExtension();
 
   // Every feature runs the git CLI, so say so up front when it can't be found
   // (once the built-in extension had its chance to supply a path). Only in a
@@ -167,20 +171,18 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('git.path')) applyGitPath();
       if (e.affectsConfiguration('gitGraphPlus.timeout')) activeGitService.setDefaultTimeout(readTimeoutMs());
-      // The panel's watcher follows this setting live; the sidebar's must too,
-      // or turning auto-refresh off (or back on) only reached it after a reload.
-      if (e.affectsConfiguration('gitGraphPlus.autoRefresh')) {
-        fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
-      }
     }),
   );
 
   // --- Tree View Providers ---
-  const branchesProvider = new BranchesWebview(context.extensionUri, activeGitService);
-  const remotesProvider = new RemotesViewProvider(activeGitService);
-  const tagsProvider = new TagsViewProvider(activeGitService);
-  const stashesProvider = new StashesViewProvider(activeGitService);
-  const worktreesProvider = new WorktreesViewProvider(activeGitService);
+  // The sidebar views read the active repository's shared RepoState (one
+  // .git watcher, cached reads), the same one the graph hosts use.
+  let sidebarRepo: RepoHandle = registry.acquire(activeRepoPath);
+  const branchesProvider = new BranchesWebview(context.extensionUri, sidebarRepo.state);
+  const remotesProvider = new RemotesViewProvider(sidebarRepo.state);
+  const tagsProvider = new TagsViewProvider(sidebarRepo.state);
+  const stashesProvider = new StashesViewProvider(sidebarRepo.state);
+  const worktreesProvider = new WorktreesViewProvider(sidebarRepo.state);
 
   // The Branches view is a webview (branch tree + Compare Branches' file list).
   const branchesView = vscode.window.registerWebviewViewProvider('gitGraphPlus.branches', branchesProvider, {
@@ -220,25 +222,11 @@ export function activate(context: vscode.ExtensionContext) {
     worktreesProvider.prefetch(),
   ]).catch((err) => { console.warn('Git Graph Next: sidebar prefetch failed:', err instanceof Error ? err.message : err); });
 
-  // --- File Watcher ---
-  // This watcher owns the sidebar; the graph panel runs its own FileWatcher
-  // (with a smarter partial-refresh path). When the panel is open, calling
-  // postRefresh() here just duplicated that panel watcher's graph refresh;
-  // when it's closed there's no panel to refresh. So this only refreshes the
-  // sidebar. (The sidebar refresh shares one debounce timer with the panel
-  // watcher's onSidebarRefresh, so they coalesce rather than double up.)
-  let fileWatcher = new FileWatcher(activeRepoPath, () => {
-    refreshAll();
-  });
-  fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
-  context.subscriptions.push({ dispose: () => fileWatcher.dispose() });
-
-  // Working-tree saves are already caught by FileWatcher's '**' watcher (it
-  // classifies them as 'status' and refreshes both the sidebar and the panel,
-  // debounced and gated on the autoRefresh setting). A separate
-  // onDidSaveTextDocument handler here only duplicated that work — firing an
-  // immediate, un-debounced full refresh on every save in any workspace repo,
-  // even when autoRefresh was off — so it was removed.
+  // RepoState tells the sidebar what changed (watcher, or an operation run by
+  // a graph host); each view re-reads only for its own domains. Saves reach
+  // it through the git extension's status (or RepoState's own watcher).
+  let sidebarRepoSub: vscode.Disposable | undefined;
+  context.subscriptions.push({ dispose: () => { sidebarRepoSub?.dispose(); sidebarRepo.dispose(); } });
 
   // --- Auto-detect Git Repo if root isn't one ---
   // Search every workspace folder, not just the first: in a multi-root
@@ -261,11 +249,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       
       // Update providers
-      branchesProvider.setGitService(activeGitService);
-      remotesProvider.setGitService(activeGitService);
-      tagsProvider.setGitService(activeGitService);
-      stashesProvider.setGitService(activeGitService);
-      worktreesProvider.setGitService(activeGitService);
+      bindSidebarRepo(activeRepoPath);
 
       // Update view descriptions
       const repoName = path.basename(activeRepoPath);
@@ -278,12 +262,6 @@ export function activate(context: vscode.ExtensionContext) {
       MainPanel.sidebarView?.switchRepo(activeRepoPath);
       branchCompare.onRepoChanged(activeRepoPath);
 
-      // Update file watcher (sidebar-only; see the watcher above for why).
-      fileWatcher.dispose();
-      fileWatcher = new FileWatcher(activeRepoPath, () => {
-        refreshAll();
-      });
-      fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
     }
   }).catch((err) => { console.warn('Git Graph Next: repo discovery failed:', err instanceof Error ? err.message : err); });
 
@@ -364,20 +342,36 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       RepoDiscoveryService.clearCache();
       MainPanel.currentPanel?.sendRepoList(true).catch(() => {});
-      doSidebarRefresh();
+      doSidebarRefresh(ALL_DOMAINS);
     }),
   );
 
-  const sidebarViews: Array<{ view: { readonly visible: boolean; onDidChangeVisibility: vscode.Event<unknown> }; provider: { refresh(): Promise<void> }; stale: boolean }> = [
+  type SidebarView = {
+    view: { readonly visible: boolean; onDidChangeVisibility: vscode.Event<unknown> };
+    provider: { refresh(): Promise<void> };
+    /** The RepoState domains it shows. */
+    domains: readonly RepoDomain[];
+    stale: boolean;
+  };
+  const sidebarViews: SidebarView[] = [
     // Refs moved: an open comparison is recomputed too.
-    { view: branchesProvider, provider: { refresh: () => Promise.all([branchesProvider.refresh(), branchCompare.refresh()]).then(() => {}) }, stale: false },
-    { view: remotesView as vscode.TreeView<unknown>, provider: remotesProvider, stale: false },
-    { view: tagsView as vscode.TreeView<unknown>, provider: tagsProvider, stale: false },
-    { view: stashesView as vscode.TreeView<unknown>, provider: stashesProvider, stale: false },
-    { view: worktreesView as vscode.TreeView<unknown>, provider: worktreesProvider, stale: false },
+    { view: branchesProvider, provider: { refresh: () => Promise.all([branchesProvider.refresh(), branchCompare.refresh()]).then(() => {}) }, domains: ['refs', 'remotes'], stale: false },
+    { view: remotesView as vscode.TreeView<unknown>, provider: remotesProvider, domains: ['refs', 'remotes'], stale: false },
+    { view: tagsView as vscode.TreeView<unknown>, provider: tagsProvider, domains: ['refs'], stale: false },
+    { view: stashesView as vscode.TreeView<unknown>, provider: stashesProvider, domains: ['stash'], stale: false },
+    { view: worktreesView as vscode.TreeView<unknown>, provider: worktreesProvider, domains: ['worktrees'], stale: false },
   ];
+  // Changes are verified (compared) only while a sidebar view is visible;
+  // otherwise the views are just marked stale and the next read re-reads.
+  let sidebarFresh: vscode.Disposable | undefined;
+  const updateSidebarDemand = () => {
+    const anyVisible = sidebarViews.some(v => v.view.visible);
+    if (anyVisible && !sidebarFresh) sidebarFresh = sidebarRepo.state.keepFresh();
+    else if (!anyVisible && sidebarFresh) { sidebarFresh.dispose(); sidebarFresh = undefined; }
+  };
   for (const entry of sidebarViews) {
     context.subscriptions.push(entry.view.onDidChangeVisibility(() => {
+      updateSidebarDemand();
       if (entry.view.visible && entry.stale) {
         entry.stale = false;
         entry.provider.refresh().catch(() => {});
@@ -385,45 +379,41 @@ export function activate(context: vscode.ExtensionContext) {
     }));
   }
 
-  let sidebarRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-  let sidebarRefreshing = false;
-  let sidebarRefreshQueued = false;
-  context.subscriptions.push({
-    dispose: () => {
-      if (sidebarRefreshTimer) {
-        clearTimeout(sidebarRefreshTimer);
-        sidebarRefreshTimer = null;
-      }
-    },
-  });
-  async function doSidebarRefresh() {
-    if (sidebarRefreshing) { sidebarRefreshQueued = true; return; }
-    sidebarRefreshing = true;
-    try {
-      // Only views the user can see are refreshed now; a hidden or collapsed
-      // view is marked stale and refreshed when it becomes visible. Most of
-      // the time the graph panel is in use and the sidebar isn't, so this
-      // skips five git spawns per ref change that nobody would look at.
-      await Promise.all(sidebarViews.map(v => {
-        if (v.view.visible) { v.stale = false; return v.provider.refresh(); }
-        v.stale = true;
-        return undefined;
-      }));
-    } finally {
-      sidebarRefreshing = false;
-      if (sidebarRefreshQueued) {
-        sidebarRefreshQueued = false;
-        // Re-run once more to pick up changes that arrived during refresh.
-        doSidebarRefresh();
-      }
+  /** Re-reads the views showing any of `domains`: now if visible, else when shown. */
+  function doSidebarRefresh(domains: Iterable<RepoDomain>) {
+    const changed = new Set(domains);
+    for (const v of sidebarViews) {
+      if (!v.domains.some(d => changed.has(d))) continue;
+      if (v.view.visible) { v.stale = false; v.provider.refresh().catch(() => {}); }
+      else v.stale = true;
     }
   }
+
+  /** Points the sidebar views at `repoPath`'s RepoState. */
+  function bindSidebarRepo(repoPath: string) {
+    sidebarRepoSub?.dispose();
+    sidebarFresh?.dispose();
+    sidebarFresh = undefined;
+    const old = sidebarRepo;
+    sidebarRepo = registry.acquire(repoPath);
+    old.dispose();
+    sidebarRepoSub = sidebarRepo.state.onDidChange(change => doSidebarRefresh(change.domains));
+    branchesProvider.setGitService(sidebarRepo.state);
+    remotesProvider.setGitService(sidebarRepo.state);
+    tagsProvider.setGitService(sidebarRepo.state);
+    stashesProvider.setGitService(sidebarRepo.state);
+    worktreesProvider.setGitService(sidebarRepo.state);
+    updateSidebarDemand();
+  }
+  sidebarRepoSub = sidebarRepo.state.onDidChange(change => doSidebarRefresh(change.domains));
+  updateSidebarDemand();
+
+  /**
+   * After an operation run from a sidebar command: re-read what may have
+   * changed; everyone showing the repo (views, graph hosts) hears what did.
+   */
   function refreshAll() {
-    if (sidebarRefreshTimer) { clearTimeout(sidebarRefreshTimer); }
-    sidebarRefreshTimer = setTimeout(() => {
-      sidebarRefreshTimer = null;
-      doSidebarRefresh();
-    }, 300);
+    void sidebarRepo.state.refresh().catch(() => {});
   }
 
   function switchToRepo(newPath: string) {
@@ -443,11 +433,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }
 
-    branchesProvider.setGitService(activeGitService);
-    remotesProvider.setGitService(activeGitService);
-    tagsProvider.setGitService(activeGitService);
-    stashesProvider.setGitService(activeGitService);
-    worktreesProvider.setGitService(activeGitService);
+    bindSidebarRepo(newPath);
 
     const repoName = path.basename(newPath);
     branchesProvider.setDescription(repoName);
@@ -456,23 +442,14 @@ export function activate(context: vscode.ExtensionContext) {
     stashesView.description = repoName;
     worktreesView.description = repoName;
 
-    fileWatcher.dispose();
-    fileWatcher = new FileWatcher(newPath, () => {
-      refreshAll();
-    });
-    fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
-
     // If the webview panel is open, sync it to the new repo as well.
     // MainPanel.switchRepo() will call onRepoChange → switchToRepo again,
     // but the path.resolve guard above prevents an infinite loop.
     MainPanel.currentPanel?.switchRepo(newPath);
     MainPanel.sidebarView?.switchRepo(newPath);
     branchCompare.onRepoChanged(newPath);
-
-    refreshAll();
   }
 
-  MainPanel.onSidebarRefresh = refreshAll;
   MainPanel.onRepoChange = switchToRepo;
 
   function getWorktreeUri(wtItem: { worktree?: { path?: string } } | undefined): vscode.Uri | undefined {
@@ -545,9 +522,8 @@ export function activate(context: vscode.ExtensionContext) {
       MainPanel.createOrShow(context.extensionUri, activeRepoPath);
     }),
     vscode.commands.registerCommand('gitGraphPlus.refresh', () => {
-      refreshAll();
-      MainPanel.currentPanel?.postRefresh();
-      MainPanel.sidebarView?.postRefresh();
+      // Everything counts as changed: every view and graph host re-reads.
+      void sidebarRepo.state.refresh(ALL_DOMAINS, { force: true }).catch(() => {});
     }),
     vscode.commands.registerCommand('gitGraphPlus.fetch', () => {
       MainPanel.showModalWithPanel(context.extensionUri, { modal: 'fetch' });
@@ -569,7 +545,6 @@ export function activate(context: vscode.ExtensionContext) {
       if (ref) {
         activeGitService.checkout(ref).then(() => {
           refreshAll();
-          MainPanel.currentPanel?.postRefresh();
         }).catch(err => vscode.window.showErrorMessage(err.message));
       }
     }),
@@ -600,7 +575,6 @@ export function activate(context: vscode.ExtensionContext) {
       if (typeof index !== 'number') return;
       activeGitService.stashApply(index).then(() => {
         refreshAll();
-        MainPanel.currentPanel?.postRefresh();
       }).catch(err => vscode.window.showErrorMessage(err.message));
     }),
     vscode.commands.registerCommand('gitGraphPlus.stashPop', (stashItem) => {
@@ -622,7 +596,6 @@ export function activate(context: vscode.ExtensionContext) {
       if (tagName) {
         activeGitService.pushTag(tagName).then(() => {
           refreshAll();
-          MainPanel.currentPanel?.postRefresh();
           vscode.window.showInformationMessage(`Pushed tag ${tagName}`);
         }).catch(err => vscode.window.showErrorMessage(err.message));
       }
@@ -630,7 +603,6 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('gitGraphPlus.pushAllTags', () => {
       activeGitService.pushAllTags().then(() => {
         refreshAll();
-        MainPanel.currentPanel?.postRefresh();
         vscode.window.showInformationMessage(`Pushed all tags`);
       }).catch(err => vscode.window.showErrorMessage(err.message));
     }),
@@ -692,7 +664,6 @@ export function activate(context: vscode.ExtensionContext) {
       try {
         await activeGitService.removeRemote(name);
         refreshAll();
-        MainPanel.currentPanel?.postRefresh();
         vscode.window.showInformationMessage(t('remoteRemoved', name));
       } catch (err) {
         vscode.window.showErrorMessage((err as Error).message);
@@ -701,7 +672,6 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('gitGraphPlus.pruneWorktrees', () => {
       activeGitService.worktreePrune().then(() => {
         refreshAll();
-        MainPanel.currentPanel?.postRefresh();
         vscode.window.showInformationMessage(`Pruned worktrees`);
       }).catch((err: Error) => vscode.window.showErrorMessage(err.message));
     }),
@@ -749,6 +719,6 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {
-  MainPanel.onSidebarRefresh = null;
   MainPanel.onRepoChange = null;
+  registry.disposeAll();
 }

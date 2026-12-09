@@ -3,39 +3,44 @@
 import type { GitService } from '../git-service';
 import type { CatFileObject } from '../cat-file-batch';
 import { GitError } from '../git-error';
-import { parseBranches, parseTags, parseRemotes, parseStashList } from '../git-parser';
+import { parseRefsSnapshot, REFS_SNAPSHOT_FORMAT, parseRemotes, parseStashList } from '../git-parser';
+import { readHeadFromFiles } from '../ref-files';
+import { resolveGitDirs } from '../../services/file-watcher-helpers';
 import type { BranchInfo, TagInfo, RemoteInfo, StashEntry, HeadInfo } from '../types';
 
 export const refsMethods = {
   /**
-   * Returns raw `git log --graph` output alongside structured commit data.
-   * The graph characters are parsed to determine exact column positions.
+   * Branches (local and remote) and tags from one `git for-each-ref`, shared
+   * by concurrent callers: branches() and tags() asked together cost one
+   * process. for-each-ref rather than `git branch -a`, which also prints the
+   * HEAD state as a pseudo-branch ("(HEAD detached at …)"), display text
+   * rather than a ref; HEAD state comes from head().
    */
-  async branches(this: GitService): Promise<BranchInfo[]> {
-    return this.dedupe('branches', async () => {
-      // for-each-ref rather than `git branch -a`: the latter also prints the
-      // HEAD state as a pseudo-branch ("(HEAD detached at …)", "(no branch,
-      // rebasing main)"), which is display text, not a ref. HEAD state comes
-      // from head() instead.
-      const [raw, remoteNames] = await Promise.all([
-        this.exec([
-          'for-each-ref',
-          '--format=%(HEAD)%(refname:short)%00%(objectname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(refname)',
-          'refs/heads', 'refs/remotes',
-        ]),
-        this.getRemoteNames(),
-      ]);
-      return parseBranches(raw, remoteNames);
+  async refsSnapshot(this: GitService): Promise<{ branches: BranchInfo[]; tags: TagInfo[] }> {
+    return this.dedupe('refs', async () => {
+      // refs/stash only so the short names know it exists (a branch "stash"
+      // is then "heads/stash", as git shows it).
+      const raw = this.exec(['for-each-ref', `--format=${REFS_SNAPSHOT_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags', 'refs/stash']);
+      const [out, remoteNames] = await Promise.all([raw, this.getRemoteNames()]);
+      return parseRefsSnapshot(out, remoteNames);
     });
+  },
+
+  async branches(this: GitService): Promise<BranchInfo[]> {
+    return (await this.refsSnapshot()).branches;
   },
 
   /**
    * Where HEAD points: its full hash, and whether it is detached (also true
    * while a rebase or bisect is in progress). An unborn HEAD (no commits yet)
-   * reports `{ detached: false, hash: '' }`.
+   * reports `{ detached: false, hash: '' }`. Read from the ref files when they
+   * say plainly (no process), else from `git rev-parse`.
    */
   async head(this: GitService): Promise<HeadInfo> {
     return this.dedupe('head', async () => {
+      const { gitDir, commonDir } = resolveGitDirs(this.rootPath);
+      const fromFiles = await readHeadFromFiles(gitDir, commonDir);
+      if (fromFiles) return fromFiles;
       try {
         const out = await this.exec(['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { silent: true });
         const [hash = '', ref = ''] = out.trim().split('\n');
@@ -70,12 +75,7 @@ export const refsMethods = {
   },
 
   async tags(this: GitService): Promise<TagInfo[]> {
-    return this.dedupe('tags', async () => {
-      const raw = await this.exec([
-        'tag', '-l', '--sort=-creatordate', '--format=%(refname:short)%00%(if)%(*objectname:short)%(then)%(*objectname:short)%(else)%(objectname:short)%(end)%00%(objecttype)%00%(contents:subject)%00%(contents:body)%01%02%03',
-      ]);
-      return parseTags(raw);
-    });
+    return (await this.refsSnapshot()).tags;
   },
 
   async remotes(this: GitService): Promise<RemoteInfo[]> {

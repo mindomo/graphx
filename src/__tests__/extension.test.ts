@@ -72,7 +72,7 @@ vi.mock('../panels/MainPanel', () => ({
   },
 }));
 vi.mock('../git/git-service', () => ({ GitService: class { setExtraEnv() {} setDefaultTimeout() {} dispose() {} get rootPath() { return '/repo'; } worktreeList() { return Promise.resolve(H.worktreeList); } searchByHash(h: string) { return Promise.resolve(h === 'abc1234' ? { hash: 'abc1234' + 'f'.repeat(33) } : null); } } }));
-vi.mock('../services/file-watcher', () => ({ FileWatcher: class { enabled = true; suppress() {} dispose() {} } }));
+vi.mock('../repo/repo-registry', async () => (await import('./fake-repo-registry')).fakeRepoRegistry(() => ({})));
 const viewStub = () => ({ ViewProvider: undefined });
 vi.mock('../views/branches-webview', () => ({ BranchesWebview: class { visible = true; onDidChangeVisibility() { return { dispose() {} }; } refresh() { return Promise.resolve(); } dispose() {} setGitService() {} setDescription() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/remotes-view', () => ({ RemotesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));

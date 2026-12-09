@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { GitService } from '../git/git-service';
+import type { RepoReads } from '../repo/repo-state';
 import type { RemoteInfo, BranchInfo } from '../git/types';
 import { splitUpstreamRef } from '../git/git-parser';
 import { t } from '../utils/l10n';
@@ -13,9 +13,9 @@ export class RemotesViewProvider implements vscode.TreeDataProvider<RemoteTreeIt
   private branchCache: Map<string, RemoteTreeItem[]> = new Map();
   private pending: Promise<void> | null = null;
 
-  constructor(private gitService: GitService) {}
+  constructor(private gitService: RepoReads) {}
 
-  public setGitService(gitService: GitService): void {
+  public setGitService(gitService: RepoReads): void {
     this.gitService = gitService;
     this.rootCache = null;
     this.branchCache.clear();

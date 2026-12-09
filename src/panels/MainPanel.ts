@@ -6,15 +6,18 @@ import { formatGitError, isAuthFailure, transportFromRemoteUrl } from '../git/gi
 import { samePath } from '../utils/path';
 import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readInteractiveRebaseMode, readShowReflogCommits, readShowSignatureStatus, readAvatarMode, readDateFormat, readCommitDetailsDefaultTab, readDiffEncoding, readGraphStyle, readAutoWriteCommitGraph, readBundleParallelLines } from '../utils/config';
 import { buildFullGraph, type FullGraphData } from '../git/git-graph-builder';
+import { uncommittedRowFromCounts } from '../git/service/history';
 import { applyGraphFilters, expandableMerges, SIMPLIFIED } from '../git/commit-filter';
 import type { BranchInfo, Commit, CommitGraphData, LogOptions } from '../git/types';
 import { compileBranchColorRules, makeBranchColorResolver } from '../git/branch-color-resolver';
 import { resolveGraphColors } from '../git/graph-colors';
 import { triggerVSCodeGitAuth } from '../git/vscode-git-bridge';
-import { FileWatcher } from '../services/file-watcher';
+import { registry, type RepoHandle } from '../repo/repo-registry';
+import type { RepoChange } from '../repo/repo-state';
+import { ALL_DOMAINS } from '../repo/domains';
 import { AvatarCache } from '../services/avatar-cache';
 import { AvatarFolder } from '../services/avatar-folder';
-import { resolveGitDirs, shouldRefreshGraph } from '../services/file-watcher-helpers';
+import { resolveGitDirs } from '../services/file-watcher-helpers';
 import { RepoDiscoveryService, RepoInfo } from '../services/repo-discovery';
 import type { ExtensionMessage, WebviewMessage, ModalDefaults, ShowModalPayload } from '@shared/protocol/messages';
 import type { RpcCancel, RpcRequest, RpcResponse } from '@shared/protocol/rpc';
@@ -136,7 +139,9 @@ export class MainPanel {
   private readonly extensionUri: vscode.Uri;
   private repoPath: string;
   private gitService: GitService;
-  private fileWatcher: FileWatcher;
+  /** This repository's shared state (refs, stash, worktrees, working-tree counts). */
+  private repo: RepoHandle;
+  private repoSubscription: vscode.Disposable | undefined;
   private disposables: vscode.Disposable[] = [];
   private allConflictFiles: string[] = [];
   private currentLimit = 1000;
@@ -166,7 +171,6 @@ export class MainPanel {
   // should supersede an older one regardless of committed/uncommitted source.
   private cachedRepos: RepoInfo[] = [];
   private disposed = false;
-  public static onSidebarRefresh: (() => void) | null = null;
   public static onRepoChange: ((repoPath: string) => void) | null = null;
   /** A graph asked to compare two refs. */
   public static onCompareRequested: ((req: CompareRequest) => void | Promise<void>) | null = null;
@@ -365,17 +369,10 @@ export class MainPanel {
     this.repoPath = repoPath;
     this.gitService = this.createGitService(repoPath);
 
-    this.fileWatcher = new FileWatcher(repoPath, (what) => {
-      this.onRepoChanged(what);
-    });
-    this.fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
-    this.disposables.push(this.fileWatcher);
+    this.repo = this.attachRepo(repoPath);
 
     this.disposables.push(
       vscode.workspace.onDidChangeConfiguration(e => {
-        if (e.affectsConfiguration('gitGraphPlus.autoRefresh')) {
-          this.fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
-        }
         if (e.affectsConfiguration('gitGraphPlus.graphSortOrder')) {
           this.refreshAll();
         }
@@ -642,13 +639,8 @@ export class MainPanel {
     this.rawLog = null;
     this.fullGraphCache = null;
 
-    const oldWatcher = this.fileWatcher;
-    oldWatcher.dispose();
-    const oldIdx = this.disposables.indexOf(oldWatcher);
-    if (oldIdx >= 0) { this.disposables.splice(oldIdx, 1); }
-    this.fileWatcher = new FileWatcher(newPath, (what) => this.onRepoChanged(what));
-    this.fileWatcher.enabled = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
-    this.disposables.push(this.fileWatcher);
+    this.detachRepo();
+    this.repo = this.attachRepo(newPath);
 
     MainPanel.onRepoChange?.(newPath);
     this.post({ type: 'repoChanged', payload: { what: 'repo' } });
@@ -871,6 +863,12 @@ export class MainPanel {
         this.postInitialSettings();
       },
       getLog: async (message) => {
+        // Manual Refresh: everything is re-read, and the sidebar views hear
+        // of it. Started before any await, so a getBranches right behind
+        // this message waits for it (settled()).
+        const forced = message.payload.refresh
+          ? this.repo.state.refresh(ALL_DOMAINS, { origin: this, force: true }).catch(() => {})
+          : undefined;
         const cfg = vscode.workspace.getConfiguration('gitGraphPlus');
         const sortOrder = cfg.get<'author-date' | 'date' | 'topological'>('graphSortOrder', 'topological');
         const requestedLimit = message.payload.limit ?? readInitialCommitCount();
@@ -892,11 +890,13 @@ export class MainPanel {
         this.restoreGraphState();
         this.currentRemoteFilter = effectiveFilter;
         this.currentBranchFilter = effectiveBranchFilter;
-        const logPayload = { ...message.payload, remoteFilter: effectiveFilter, branches: effectiveBranchFilter, limit: requestedLimit + 1, sortOrder, includeReflog: readShowReflogCommits() };
+        const { refresh: _refresh, ...requested } = message.payload;
+        const logPayload = { ...requested, remoteFilter: effectiveFilter, branches: effectiveBranchFilter, limit: requestedLimit + 1, sortOrder, includeReflog: readShowReflogCommits() };
         const seq = ++this.logSequence;
+        await forced;
         const [allFetched, logBranches] = await Promise.all([
-          this.focusedLog(logPayload),
-          this.gitService.branches(),
+          this.logWithRepoState(logPayload),
+          this.repo.state.branches(),
         ]);
         if (seq !== this.logSequence) return;
         const { hasMore, commits } = trimToLimit(allFetched, requestedLimit);
@@ -937,7 +937,7 @@ export class MainPanel {
         // A stash isn't reachable from its own ancestry walk the way the graph
         // draws it, so pin from its base commit; insertStashRows then shows
         // the stash attached right above that base.
-        const pinnedStash = (await this.gitService.stashList()).find(s => s.hash === found.hash);
+        const pinnedStash = (await this.repo.state.stashList()).find(s => s.hash === found.hash);
         const pinnedStart = pinnedStash?.parentHash ?? found.hash;
         const pinnedLimit = readInitialCommitCount();
         const pinnedCfg = vscode.workspace.getConfiguration('gitGraphPlus');
@@ -949,7 +949,7 @@ export class MainPanel {
         const pinnedSeq = ++this.logSequence;
         const [pinnedCommits, pinnedBranches] = await Promise.all([
           this.gitService.logPinnedCommit(pinnedStart, pinnedLimit, pinnedOptions),
-          this.gitService.branches(),
+          this.repo.state.branches(),
         ]);
         if (pinnedSeq !== this.logSequence) return;
         // A pinned slice replaces the branch focus; the pin's Clear returns to all branches.
@@ -978,18 +978,8 @@ export class MainPanel {
         });
       },
       getBranches: async () => {
-        const [head, branches, tags, remotes, stashes, worktrees] = await Promise.all([
-          this.gitService.head(),
-          this.gitService.branches(),
-          this.gitService.tags(),
-          this.gitService.remotes(),
-          this.gitService.stashList(),
-          this.gitService.worktreeList(),
-        ]);
-        this.post({
-          type: 'branchData',
-          payload: { head, branches, tags, remotes, stashes, worktrees },
-        });
+        await this.repo.state.settled();
+        this.post({ type: 'branchData', payload: await this.repo.state.snapshot() });
         // Follow the repository's own bisect state so a bisect started or
         // reset in a terminal shows/clears the banner like a UI-driven one.
         this.post({ type: 'bisectState', payload: { message: await this.gitService.bisectStatus().catch(() => null) } });
@@ -1363,6 +1353,20 @@ export class MainPanel {
     }
   }
 
+  /**
+   * focusedLog, with the stash list and working-tree counts from RepoState
+   * (usually cached, or from VS Code's git extension) so the log doesn't run
+   * `git stash list` and `git status` itself.
+   */
+  private async logWithRepoState(options: LogOptions): Promise<Commit[]> {
+    const [stashes, workingChanges] = await Promise.all([
+      this.repo.state.stashList(),
+      // On failure the log runs status itself (and warns, as before).
+      this.repo.state.workingCounts().catch(() => undefined),
+    ]);
+    return this.focusedLog({ ...options, stashes, workingChanges });
+  }
+
   /** Re-render the last log with the current view state (no git call). */
   private postFilteredLog(): void {
     const raw = this.rawLog;
@@ -1392,7 +1396,7 @@ export class MainPanel {
    *   (for the uncommitted summary row) — skipping four git spawns and the
    *   sidebar refresh — and sends a logData message that leaves branchData as-is.
    */
-  private async refreshAll(scope: 'full' | 'status' = 'full'): Promise<void> {
+  private async refreshAll(scope: 'full' | 'status' = 'full', opts: { fromRepoChange?: boolean } = {}): Promise<void> {
     // A hidden sidebar graph is retained but nobody sees it: catch up on show.
     if (this.panel.kind === 'sidebar' && !this.panel.visible) {
       this.staleWhileHidden = true;
@@ -1407,10 +1411,14 @@ export class MainPanel {
     this.refreshing = true;
     this.refreshQueued = false;
     const repoGeneration = this.repoGeneration;
-    // Watcher events caused by the same git operation that triggered this refresh
-    // would arrive ~immediately after; absorb them so they don't fire a second pass.
-    this.fileWatcher.suppress();
     try {
+      // After our own operation: re-read what may have changed and tell the
+      // other views (they get it with origin = this panel). A refresh run for
+      // a RepoState change already has fresh data. The watcher's echo of the
+      // operation then finds nothing new: one for-each-ref, no redraw.
+      // The log doesn't wait for it (see the full scope below).
+      const refreshed = opts.fromRepoChange ? Promise.resolve()
+        : this.repo.state.refresh(scope === 'status' ? ['workingTree'] : ALL_DOMAINS, { origin: this }).then(() => {});
       const refreshCfg = vscode.workspace.getConfiguration('gitGraphPlus');
       const sortOrder = refreshCfg.get<'author-date' | 'date' | 'topological'>('graphSortOrder', 'topological');
       const refreshLimit = this.currentLimit || readInitialCommitCount();
@@ -1435,6 +1443,10 @@ export class MainPanel {
       const raw = this.rawLog;
       const sameFilter = (a: string[] | undefined, b: string[] | undefined) =>
         JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+      if (scope === 'status') {
+        await refreshed;
+        if (repoGeneration !== this.repoGeneration) return;
+      }
       if (
         scope === 'status' && raw && !this.isFirstGetLog
         && raw.limit === this.currentLimit
@@ -1445,7 +1457,10 @@ export class MainPanel {
         // "Working Changes" row can change its counts. Swap that row into the
         // last loaded log instead of re-running a `git log` over the whole
         // loaded window on every save.
-        const row = await this.gitService.uncommittedRow();
+        const row = await this.repo.state.workingCounts().then(uncommittedRowFromCounts, (err: unknown) => {
+          this.post({ type: 'error', payload: { message: `Git Graph Next: failed to check uncommitted status: ${err instanceof Error ? err.message : err}` } });
+          return null;
+        });
         if (repoGeneration !== this.repoGeneration || this.rawLog !== raw) return;
         const real = raw.commits[0]?.hash === 'UNCOMMITTED' ? raw.commits.slice(1) : raw.commits;
         const commits = row && real.length > 0 ? [row, ...real] : real;
@@ -1457,20 +1472,22 @@ export class MainPanel {
         // branches is still needed to colour the graph, but the rest of the ref
         // data and the sidebar can't have changed from a working-tree edit.
         const [allFetched, branches] = await Promise.all([
-          this.focusedLog(logArgs),
-          this.gitService.branches(),
+          this.logWithRepoState(logArgs),
+          this.repo.state.branches(),
         ]);
         if (repoGeneration !== this.repoGeneration) return;
         this.post({ type: 'logData', payload: buildLogData(allFetched, branches) });
       } else {
-        const [allFetched, head, branches, tags, remotes, stashes, worktrees, bisect] = await Promise.all([
-          this.focusedLog(logArgs),
-          this.gitService.head(),
-          this.gitService.branches(),
-          this.gitService.tags(),
-          this.gitService.remotes(),
-          this.gitService.stashList(),
-          this.gitService.worktreeList(),
+        // The walk starts alongside the refresh rather than after it: it
+        // takes the stash list checked against its files, and the counts the
+        // refresh is reading. Refs are read once the refresh has them.
+        const [allFetched, branchData, bisect] = await Promise.all([
+          this.repo.state.freshStashList().then(stashes => this.focusedLog({
+            ...logArgs,
+            stashes,
+            workingChanges: refreshed.then(() => this.repo.state.workingCounts()).catch(() => undefined),
+          })),
+          refreshed.then(() => this.repo.state.snapshot()),
           this.gitService.bisectStatus().catch(() => null),
         ]);
         if (repoGeneration !== this.repoGeneration) return;
@@ -1478,14 +1495,13 @@ export class MainPanel {
         this.post({
           type: 'fullRefresh',
           payload: {
-            logData: buildLogData(allFetched, branches),
-            branchData: { head, branches, tags, remotes, stashes, worktrees },
+            logData: buildLogData(allFetched, branchData.branches),
+            branchData,
           },
         });
         // A bisect started, advanced or reset in a terminal moves HEAD, which
         // lands here: keep the banner in step with the repository.
         this.post({ type: 'bisectState', payload: { message: bisect } });
-        MainPanel.onSidebarRefresh?.();
       }
     } catch (err) {
       console.warn('Git Graph Next: refresh failed:', err instanceof Error ? err.message : err);
@@ -1577,21 +1593,43 @@ export class MainPanel {
     }
   }
 
-  private async onRepoChanged(what: string): Promise<void> {
+  /** Shares this repository's RepoState, kept fresh while the panel lives. */
+  private attachRepo(repoPath: string): RepoHandle {
+    const handle = registry.acquire(repoPath);
+    const fresh = handle.state.keepFresh();
+    const sub = handle.state.onDidChange(change => { void this.onRepoChanged(change); });
+    this.repoSubscription = { dispose: () => { sub.dispose(); fresh.dispose(); } };
+    return handle;
+  }
+
+  private detachRepo(): void {
+    this.repoSubscription?.dispose();
+    this.repoSubscription = undefined;
+    this.repo.dispose();
+  }
+
+  /**
+   * Something in the repository changed: from the watcher (a terminal, VS
+   * Code's SCM, another tool), or from an operation run here or in the other
+   * graph host (`origin`). Only what really changed arrives here.
+   */
+  private async onRepoChanged(change: RepoChange): Promise<void> {
+    const d = change.domains;
+    const refsLevel = d.has('refs') || d.has('stash') || d.has('worktrees') || d.has('remotes');
+    const what = refsLevel ? 'refs' : d.has('operation') ? 'operation' : 'status';
     this.post({
       type: 'repoChanged',
       payload: { what },
     });
 
-    if (shouldRefreshGraph(what)) {
+    // Our own refreshAll is already showing this change.
+    if (change.origin !== this && (refsLevel || d.has('workingTree'))) {
       // A pure working-tree/index edit ('status') only affects the log's
-      // uncommitted row — refs, remotes and the sidebar are untouched — so do a
-      // log-only partial refresh. 'unknown' stays full to be safe.
-      await this.refreshAll(what === 'status' ? 'status' : 'full');
+      // uncommitted row, so do a log-only partial refresh.
+      await this.refreshAll(refsLevel ? 'full' : 'status', { fromRepoChange: change.verified });
     }
-    // Commit-link rules derive from the remote URL, which a working-tree edit
-    // can't change; only re-derive on ref/config-level changes.
-    if (what !== 'status') void this.postCommitLinkRules();
+    // Commit-link rules derive from the remote URL.
+    if (d.has('remotes')) void this.postCommitLinkRules();
 
     // Skip the conflict + operation state probe (2 git subprocess spawns)
     // when we already know no operation is in progress: nothing in memory
@@ -1661,6 +1699,7 @@ export class MainPanel {
     this.disposed = true;
     this.rpc.dispose();
     this.gitService.dispose();
+    this.detachRepo();
     if (this.panel.kind === 'sidebar') {
       if (MainPanel.sidebarView === this) MainPanel.sidebarView = undefined;
       while (this.disposables.length) this.disposables.pop()?.dispose();
