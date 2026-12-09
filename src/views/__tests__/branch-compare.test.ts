@@ -71,7 +71,7 @@ vi.mock('../../services/diff-opener', () => ({
 
 import { registerBranchCompare, compareTitle } from '../branch-compare';
 import type { BranchesWebview, CompareFileHandlers } from '../branches-webview';
-import type { CompareViewState } from '../../utils/message-bus';
+import type { CompareViewState } from '@shared/protocol/messages';
 import { MainPanel } from '../../panels/MainPanel';
 import { changeNavigator } from '../../services/change-navigator';
 import type { GitService } from '../../git/git-service';

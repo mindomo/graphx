@@ -41,6 +41,7 @@
   import StashSaveModal from '../modals/StashSaveModal.svelte';
   import TagDetailsModal from '../modals/TagDetailsModal.svelte';
   import UserDetailsModal from '../modals/UserDetailsModal.svelte';
+  import { onAnyMessage, type HostMessage } from '../../lib/host';
 
   const vscode = getVsCodeApi();
 
@@ -57,8 +58,7 @@
   let tagDetails = $state<{ name: string; hash: string; message?: string; isAnnotated: boolean } | null>(null);
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      const msg = event.data;
+    function handleMessage(msg: HostMessage) {
       switch (msg?.type) {
         case 'tagDetailsData':
           tagDetails = msg.payload;
@@ -112,8 +112,8 @@
           break;
       }
     }
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
+    const offMessages = onAnyMessage(handleMessage);
+    return offMessages;
   });
 </script>
 

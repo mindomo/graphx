@@ -13,6 +13,7 @@
   import { commitStore } from '../../lib/stores/commits.svelte';
   import { samePath, repoNameFromPath } from '../../lib/utils/path';
   import type { FlowStatus, FlowBranches } from '../../lib/types';
+  import { onAnyMessage } from '../../lib/host';
 
   const vscode = getVsCodeApi();
 
@@ -120,13 +121,7 @@
   }
 
   onMount(() => {
-    // Note: App.svelte also listens for `message` events. The two handlers write to
-    // disjoint state (App: rebasePaused/conflict, this: uiStore.operating) and read
-    // nothing from each other, so the registration order is irrelevant. If a future
-    // change introduces cross-dependency between them, route everything through a
-    // single dispatcher instead.
-    function handler(event: MessageEvent) {
-      const msg = event.data;
+    return onAnyMessage(msg => {
       if ((msg.type === 'operationComplete' || msg.type === 'error') && uiStore.operating) {
         uiStore.operating = null;
       }
@@ -136,9 +131,7 @@
       if (msg.type === 'flowStatus') flowStatus = msg.payload;
       if (msg.type === 'flowBranches') flowBranches = msg.payload;
       if (msg.type === 'defaultBranch') defaultBranch = msg.payload.name;
-    }
-    window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
+    });
   });
 
   // A "gone" upstream (remote branch deleted) is treated as no upstream so the

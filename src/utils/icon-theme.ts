@@ -1,54 +1,10 @@
+import type { IconAssociations, IconGlyph, IconFont, FileIconTheme, LanguageMaps } from '@shared/model/theme';
+export type { IconAssociations, IconGlyph, IconFont, FileIconTheme, LanguageMaps };
+
 // Pure helpers for turning a VS Code file icon theme document into the payload
 // the webview resolves file/folder icons from (issue #60). No vscode import so
 // it stays unit-testable; finding and reading the theme lives in
 // services/file-icon-theme.ts.
-
-export interface IconAssociations {
-  file?: string;
-  folder?: string;
-  folderExpanded?: string;
-  fileExtensions?: Record<string, string>;
-  fileNames?: Record<string, string>;
-  folderNames?: Record<string, string>;
-  folderNamesExpanded?: Record<string, string>;
-  languageIds?: Record<string, string>;
-}
-
-/** A font theme's icon (e.g. Seti): a character of one of the theme's fonts. */
-export interface IconGlyph {
-  char: string;
-  color?: string;
-  /** Font id from {@link FileIconTheme.fonts}. */
-  font: string;
-  /** CSS font-size, e.g. `150%`. */
-  size?: string;
-}
-
-/** A font a font theme draws its icons with, its files as webview URIs. */
-export interface IconFont {
-  id: string;
-  src: Array<{ uri: string; format?: string }>;
-  weight?: string;
-  style?: string;
-  size?: string;
-}
-
-/** Mirrors webview-ui/src/lib/utils/fileIcons.ts FileIconTheme. */
-export interface FileIconTheme extends IconAssociations {
-  iconUris: Record<string, string>;
-  /** Font themes: definition id -> glyph (and the fonts they use). */
-  iconGlyphs?: Record<string, IconGlyph>;
-  fonts?: IconFont[];
-  light?: IconAssociations;
-  highContrast?: IconAssociations;
-  languageByFileName: Record<string, string>;
-  languageByExtension: Record<string, string>;
-}
-
-export interface LanguageMaps {
-  languageByFileName: Record<string, string>;
-  languageByExtension: Record<string, string>;
-}
 
 type IconThemeDocument = IconAssociations & {
   iconDefinitions?: Record<string, { iconPath?: string; fontCharacter?: string; fontColor?: string; fontId?: string; fontSize?: string }>;

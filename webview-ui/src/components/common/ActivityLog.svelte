@@ -3,6 +3,7 @@
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { t } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
+  import { onMessage } from '../../lib/host';
 
   interface LogEntry {
     command: string;
@@ -54,12 +55,7 @@
   }
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      if (event.data.type === 'activityLogData') {
-        allEntries = event.data.payload;
-      }
-    }
-    window.addEventListener('message', handleMessage);
+    const off = onMessage('activityLogData', msg => { allEntries = msg.payload; });
     refresh();
 
     const interval = setInterval(() => {
@@ -67,7 +63,7 @@
     }, 2000);
 
     return () => {
-      window.removeEventListener('message', handleMessage);
+      off();
       clearInterval(interval);
     };
   });

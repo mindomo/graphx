@@ -42,6 +42,7 @@
   import LinkifiedText from '../common/LinkifiedText.svelte';
   import CommitHoverPanel from '../sidebar/CommitHoverPanel.svelte';
   import { dispatchInteractiveRebase } from '../../lib/interactive-rebase';
+  import { onAnyMessage } from '../../lib/host';
 
 
   /**
@@ -1176,25 +1177,23 @@
   // tip; open the editor with the held base so getRebaseCommits(base)→base..HEAD
   // resolves correctly.
   onMount(() => {
-    function handleCheckoutForRebase(event: MessageEvent) {
-      const msg = event.data;
+    const offCheckoutForRebase = onAnyMessage(msg => {
       if (!pendingRebaseBase) { return; }
-      if (msg?.type === 'operationComplete' && msg.payload?.operation === 'checkout') {
+      if (msg.type === 'operationComplete' && msg.payload.operation === 'checkout') {
         const resumeBase = pendingRebaseBase;
         pendingRebaseBase = null;
         openInteractiveRebase(resumeBase);
         contextMenuHash = null;
-      } else if (msg?.type === 'error') {
+      } else if (msg.type === 'error') {
         // Checkout failed — drop the pending rebase so a later unrelated checkout
         // does not wrongly reopen the editor.
         pendingRebaseBase = null;
         uiStore.exitMultiSelect();
         contextMenuHash = null;
       }
-    }
-    window.addEventListener('message', handleCheckoutForRebase);
+    });
     return () => {
-      window.removeEventListener('message', handleCheckoutForRebase);
+      offCheckoutForRebase();
       if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
     };
   });

@@ -10,6 +10,7 @@
    */
   import { onMount, untrack } from 'svelte';
   import { getVsCodeApi } from './lib/vscode-api';
+  import type { BranchViewCommand } from '@shared/protocol/messages';
   import { uiStore } from './lib/stores/ui.svelte';
   import { fileIconStore } from './lib/stores/fileIcons.svelte';
   import { t } from './lib/i18n/index.svelte';
@@ -28,6 +29,7 @@
   import VirtualRows from './components/common/VirtualRows.svelte';
   import ContextMenu, { type MenuItem } from './components/common/ContextMenu.svelte';
   import FileTreeList, { type ChangedFile } from './components/sidebar/FileTreeList.svelte';
+  import { onAnyMessage, type HostMessage } from './lib/host';
 
   interface CompareState {
     id: number;
@@ -129,7 +131,7 @@
   const SEP: MenuItem = { label: '', action: () => {}, separator: true };
 
   type Target = { branch?: { name: string; remote?: string }; remote?: { name: string } };
-  const run = (command: string, target: Target = {}) => vscode.postMessage({ type: 'runCommand', payload: { command, ...target } });
+  const run = (command: BranchViewCommand, target: Target = {}) => vscode.postMessage({ type: 'runCommand', payload: { command, ...target } });
   const copy = (text: string) => vscode.postMessage({ type: 'copyToClipboard', payload: { text } });
 
   /** The menu of a row: what the native tree's right-click offered, plus Copy. */
@@ -274,8 +276,7 @@
   const compareLineStats = $derived(compare && compareStats?.id === compare.id ? compareStats.stats : null);
 
   onMount(() => {
-    function onMessage(event: MessageEvent) {
-      const msg = event.data;
+    function onMessage(msg: HostMessage) {
       if (!msg || typeof msg.type !== 'string') return;
       switch (msg.type) {
         case 'branches':
@@ -304,9 +305,9 @@
           break;
       }
     }
-    window.addEventListener('message', onMessage);
+    const offMessages = onAnyMessage(onMessage);
     vscode.postMessage({ type: 'ready' });
-    return () => window.removeEventListener('message', onMessage);
+    return offMessages;
   });
 </script>
 

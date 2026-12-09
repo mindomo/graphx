@@ -5,6 +5,7 @@
   import { tooltip } from '../../lib/actions/tooltip';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { shortenRef } from '../../lib/utils/git-ref';
+  import { onMessage } from '../../lib/host';
 
   interface Props {
     /** Whether to create a `fixup!`, `squash!` or `amend!` marker commit. */
@@ -52,17 +53,12 @@
     if (isAmend) messageInput?.focus();
     const vscode = getVsCodeApi();
     const request = () => vscode.postMessage({ type: 'getUncommittedDiff' });
-    const handler = (event: MessageEvent) => {
-      const msg = event.data;
-      if (msg?.type === 'uncommittedDiffData') {
-        stagedCount = (msg.payload?.staged ?? []).length;
-      } else if (msg?.type === 'repoChanged') {
-        request();
-      }
-    };
-    window.addEventListener('message', handler);
+    const offs = [
+      onMessage('uncommittedDiffData', msg => { stagedCount = msg.payload.staged.length; }),
+      onMessage('repoChanged', () => request()),
+    ];
     request();
-    return () => window.removeEventListener('message', handler);
+    return () => offs.forEach(off => off());
   });
 
   // amend! may be message-only (nothing staged), but then the message must change.

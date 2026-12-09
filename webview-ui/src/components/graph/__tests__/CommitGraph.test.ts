@@ -10,6 +10,7 @@ import { avatarStore } from '../../../lib/stores/avatars.svelte';
 import { modalStore } from '../../../lib/stores/modals.svelte';
 import { i18n } from '../../../lib/i18n/index.svelte';
 import type { Commit, CommitGraphData } from '../../../lib/types';
+import { answerRpc, rpcCalls } from '../../../__tests__/rpc';
 
 function makeCommit(hash: string, subject: string, parents: string[] = []): Commit {
   return {
@@ -945,12 +946,7 @@ describe('Checkout Commit context menu (#75)', () => {
   }
 
   async function answerDirty(dirty: boolean) {
-    const req = globalThis.__postedMessages
-      .map(m => m.data as { type?: string; payload?: { requestId?: string } })
-      .filter(m => m.type === 'checkDirty');
-    for (const r of req) {
-      window.dispatchEvent(new MessageEvent('message', { data: { type: 'dirtyState', payload: { requestId: r.payload!.requestId, dirty } } }));
-    }
+    for (const call of rpcCalls('checkDirty')) answerRpc('checkDirty', dirty, call);
     await tick();
     await tick();
   }
@@ -1379,7 +1375,7 @@ describe('CommitGraph ref badge clicks (#117)', () => {
     await fireEvent.click(badges[0]);
     await fireEvent.dblClick(badges[0]);
     expect(uiStore.selectedCommitHash).toBeNull();
-    expect(globalThis.__postedMessages.some((m) => (m.data as { type?: string }).type === 'checkDirty')).toBe(true);
+    expect(rpcCalls('checkDirty').length).toBeGreaterThan(0);
   });
 
   it('clicking the commit row outside a badge still selects it', async () => {

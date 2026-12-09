@@ -1,4 +1,11 @@
-import type { CommitGraphData, BranchData, DiffData, Commit, WorktreeInfo, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, ChangedFile } from '../git/types';
+// Every message between the extension host and the webviews, defined once for
+// both sides (request/response calls are in rpc.ts). Types only.
+import type { BranchData, DiffData, Commit, WorktreeInfo, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
+import type { CommitGraphData } from '../model/graph';
+import type { FileIconTheme, LanguageMaps, SyntaxTheme, ThemeKind } from '../model/theme';
+
+export interface TreeSettings { indent: number; renderIndentGuides: 'none' | 'onHover' | 'always' }
+export interface UiPrefs { diffMode: 'inline' | 'side-by-side'; fileViewMode: 'tree' | 'list'; fileSortKey: 'path' | 'name' | 'status' }
 
 export interface LinkRule {
   pattern: string;
@@ -37,9 +44,6 @@ export type WebviewMessage =
     keepFilters?: boolean } }
   | { type: 'getBranches' }
   | { type: 'getRepoList' }
-  | { type: 'checkDirty'; payload?: { requestId?: string } }
-  | { type: 'predictConflicts'; payload: { ours: string; theirs: string; mode?: 'rebase'; mergeBase?: string; requestId?: string } }
-  | { type: 'predictCherryPickConflicts'; payload: { commits: string[]; requestId?: string } }
   | { type: 'checkout'; payload: { ref: string; pullAfter?: boolean; force?: boolean; merge?: boolean; stash?: boolean; stashUntracked?: boolean; clean?: boolean } }
   | { type: 'getCommitDiff'; payload: { hash: string } }
   // Compare two refs in the Branches view; base omitted = the current branch.
@@ -49,7 +53,6 @@ export type WebviewMessage =
   // prefetch: warm the diff ahead of a likely click (file-row hover). It
   // bypasses the sequence guard so it can never displace a real selection.
   | { type: 'getFileDiff'; payload: { hash: string; file: string; prefetch?: boolean } }
-  | { type: 'getGrammar'; payload: { requestId: number; languageId: string } }
   | { type: 'getCommitData'; payload: { hash: string } }
   | { type: 'getCommitSignature'; payload: { hash: string } }
   | { type: 'getSignatureStatuses'; payload: { hashes: string[] } }
@@ -115,7 +118,7 @@ export type WebviewMessage =
   | { type: 'getStats' }
   | { type: 'lsTree'; payload: { ref: string; path?: string } }
   | { type: 'checkFlowStatus' }
-  | { type: 'flowInit'; payload: { productionBranch: string; developBranch: string; featurePrefix: string; releasePrefix: string; hotfixPrefix: string; versionTagPrefix: string } }
+  | { type: 'flowInit'; payload: FlowConfig }
   | { type: 'flowAction'; payload: { flowType: string; action: string; name: string } }
   | { type: 'getFlowBranches' }
   | { type: 'getDefaultBranch' }
@@ -162,7 +165,7 @@ export type WebviewMessage =
   | { type: 'setMergeCollapsed'; payload: { hash: string; collapsed: boolean } }
   | { type: 'setAllMergesCollapsed'; payload: { collapsed: boolean } }
   | { type: 'revealHidden'; payload: { hash: string } }
-  | { type: 'setUiPref'; payload: { diffMode?: 'inline' | 'side-by-side'; fileViewMode?: 'tree' | 'list'; fileSortKey?: 'path' | 'name' | 'status' } };
+  | { type: 'setUiPref'; payload: Partial<UiPrefs> };
 
 // Messages from Extension → Webview
 export type ExtensionMessage =
@@ -171,6 +174,8 @@ export type ExtensionMessage =
   | { type: 'fullRefresh'; payload: { logData: CommitGraphData; branchData: BranchData } }
   | { type: 'commitDiffData'; payload: { hash?: string; diffs?: DiffData[]; files: Array<{ path: string; status: string; oldPath?: string }> } }
   | { type: 'fileDiffData'; payload: { hash: string; file: string; key?: string; diff: DiffData | null; compare?: { ref1: string; ref2: string | null } } }
+  /** Reply to getCommitData (sent only when the commit was found). */
+  | { type: 'commitData'; payload: { commit: Commit } }
   | { type: 'commitSignatureData'; payload: { hash: string; signature: CommitSignature } }
   | { type: 'signatureStatuses'; payload: { statuses: Record<string, SignatureStatus> } }
   | { type: 'rebaseCommitsData'; payload: { base: string; commits: Commit[] } }
@@ -183,8 +188,6 @@ export type ExtensionMessage =
   | { type: 'operationComplete'; payload: { operation: string; success: boolean } }
   | { type: 'operationPaused'; payload: { operation: 'rebase' } }
   | { type: 'checkoutBlocked'; payload: { ref: string; pullAfter?: boolean } }
-  | { type: 'dirtyState'; payload: { dirty: boolean; requestId?: string } }
-  | { type: 'conflictPrediction'; payload: { hasConflict: boolean; files: string[]; truncated?: boolean; requestId?: string } }
   | { type: 'bisectResult'; payload: { message: string } }
   /** The repository's bisect state (null = none in progress), sent with every branch refresh. */
   | { type: 'bisectState'; payload: { message: string | null } }
@@ -201,7 +204,7 @@ export type ExtensionMessage =
   | { type: 'commitFileStats'; payload: { hash: string; stats: Record<string, LineStat | null> | null } }
   /** A picture in the avatar folder changed: re-request the avatars shown. */
   | { type: 'avatarsChanged' }
-  | { type: 'setInteractiveRebaseMode'; payload: { mode: 'ui' | 'classic' } }
+  | { type: 'setInteractiveRebaseMode'; payload: { mode: InteractiveRebaseMode } }
   | { type: 'setDefaults'; payload: ModalDefaults }
   | { type: 'setLoadMoreCount'; payload: { count: number } }
   | { type: 'setGraphStyle'; payload: { style: 'rounded' | 'angular' } }
@@ -221,33 +224,37 @@ export type ExtensionMessage =
   | { type: 'imageData'; payload: { ref: string; path: string; base64: string; mimeType: string } }
   | { type: 'avatarData'; payload: { email: string; mode: 'online' | 'local' | 'off'; dataUri: string | null } }
   | { type: 'conflictData'; payload: { operation: string; files: Array<{ path: string; resolved: boolean }> } }
-  | { type: 'setTreeSettings'; payload: { indent: number; renderIndentGuides: 'none' | 'onHover' | 'always' } }
-  | { type: 'setFileIconTheme'; payload: { theme: import('./icon-theme').FileIconTheme | null; kind: 'light' | 'dark' | 'highContrast' | 'highContrastLight' } }
-  | { type: 'setSyntaxTheme'; payload: { theme: import('./color-theme').SyntaxTheme | null; languages: import('./icon-theme').LanguageMaps } }
-  | { type: 'grammarData'; payload: { requestId: number; languageId: string; registrations: import('./grammars').GrammarRegistration[] | null } }
+  | { type: 'setTreeSettings'; payload: TreeSettings }
+  | { type: 'setFileIconTheme'; payload: { theme: FileIconTheme | null; kind: ThemeKind } }
+  | { type: 'setSyntaxTheme'; payload: { theme: SyntaxTheme | null; languages: LanguageMaps } }
   | { type: 'revealCommit'; payload: { hash: string; detailsTab?: 'commit' | 'changes' } }
-  | { type: 'setUiPrefs'; payload: { diffMode: 'inline' | 'side-by-side'; fileViewMode: 'tree' | 'list'; fileSortKey: 'path' | 'name' | 'status' } }
-  | { type: 'flowStatus'; payload: { installed: boolean; initialized: boolean; config: { productionBranch: string; developBranch: string; featurePrefix: string; releasePrefix: string; hotfixPrefix: string; versionTagPrefix: string } | null } }
-  | { type: 'flowBranches'; payload: { features: string[]; releases: string[]; hotfixes: string[] } }
+  | { type: 'setUiPrefs'; payload: UiPrefs }
+  | { type: 'flowStatus'; payload: FlowStatus }
+  | { type: 'flowBranches'; payload: FlowBranches }
   | { type: 'defaultBranch'; payload: { name: string | null } }
   | { type: 'userDetailsData'; payload: UserDetails }
-  | { type: 'showModal'; payload:
-    | { modal: 'deleteBranch'; branchName: string }
-    | { modal: 'deleteTag'; tagName: string }
-    | { modal: 'stashDrop'; index: number; message: string }
-    | { modal: 'stashPop'; index: number; message: string }
-    | { modal: 'renameBranch'; branchName: string }
-    | { modal: 'mergeBranch'; branchName: string }
-    | { modal: 'createBranch' }
-    | { modal: 'createTag' }
-    | { modal: 'stashSave' }
-    | { modal: 'checkoutRemote'; remoteName: string; localName: string }
-    | { modal: 'deleteRemoteTag'; tagName: string }
-    | { modal: 'removeWorktree'; path: string; branch: string }
-    | { modal: 'deleteRemoteBranch'; remote: string; name: string }
-    | { modal: 'addWorktree'; defaultPath: string; startPoint?: string }
-    | { modal: 'manageRemotes' }
-  };
+  | { type: 'showModal'; payload: ShowModalPayload };
+
+/** A modal the extension asks the graph webview to open (commands, tree items). */
+export type ShowModalPayload =
+  | { modal: 'deleteBranch'; branchName: string }
+  | { modal: 'deleteTag'; tagName: string }
+  | { modal: 'stashDrop'; index: number; message: string }
+  | { modal: 'stashPop'; index: number; message: string }
+  | { modal: 'renameBranch'; branchName: string }
+  | { modal: 'mergeBranch'; branchName: string }
+  | { modal: 'createBranch' }
+  | { modal: 'createTag' }
+  | { modal: 'stashSave' }
+  | { modal: 'checkoutRemote'; remoteName: string; localName: string }
+  | { modal: 'deleteRemoteTag'; tagName: string }
+  | { modal: 'removeWorktree'; path: string; branch: string }
+  | { modal: 'deleteRemoteBranch'; remote: string; name: string }
+  | { modal: 'addWorktree'; defaultPath: string; startPoint?: string }
+  | { modal: 'manageRemotes' }
+  | { modal: 'fetch' }
+  | { modal: 'pull' }
+  | { modal: 'push' };
 
 // --- The Branches view (src/views/branches-webview.ts ↔ webview-ui/src/BranchesApp.svelte) ---
 
@@ -291,5 +298,5 @@ export type BranchesHostMessage =
   | { type: 'compareLineStats'; payload: { id: number; stats: Record<string, LineStat | null> } }
   /** The compared file whose diff is in front (exact path from the list). */
   | { type: 'compareActiveDiff'; payload: { id: number; path: string } }
-  | { type: 'setTreeSettings'; payload: { indent: number; renderIndentGuides: 'none' | 'onHover' | 'always' } }
-  | { type: 'setFileIconTheme'; payload: { theme: import('./icon-theme').FileIconTheme | null; kind: 'light' | 'dark' | 'highContrast' | 'highContrastLight' } };
+  | { type: 'setTreeSettings'; payload: TreeSettings }
+  | { type: 'setFileIconTheme'; payload: { theme: FileIconTheme | null; kind: ThemeKind } };

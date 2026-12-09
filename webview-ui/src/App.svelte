@@ -27,6 +27,7 @@
   import { fileIconStore } from './lib/stores/fileIcons.svelte';
   import { syntaxStore } from './lib/stores/syntax.svelte';
   import { warmHighlighterLanguages } from './lib/utils/highlighter';
+  import { onAnyMessage, type HostMessage } from './lib/host';
 
   // Banners slide in and out, unless the OS asks for reduced motion.
   const bannerSlideMs = $derived(prefersReducedMotion.current ? 0 : 150);
@@ -122,8 +123,7 @@
   }
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      const msg = event.data;
+    function handleMessage(msg: HostMessage) {
       switch (msg.type) {
         case 'logData':
           if (msg.payload.remoteFilter !== undefined) remoteFilter = msg.payload.remoteFilter;
@@ -240,7 +240,7 @@
       }
     }
 
-    window.addEventListener('message', handleMessage);
+    const offMessages = onAnyMessage(handleMessage);
     // Settings posted before this listener existed were dropped; ask for them again.
     vscode.postMessage({ type: 'webviewReady' });
     const cancelHighlighterWarmup = scheduleHighlighterWarmup();
@@ -266,7 +266,7 @@
     const stopDateClock = dateFormatStore.startClock();
     return () => {
       stopDateClock();
-      window.removeEventListener('message', handleMessage);
+      offMessages();
       window.removeEventListener('keydown', handleGlobalKeydown);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleVisibility);

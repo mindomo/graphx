@@ -6,6 +6,7 @@
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { defaultsStore } from '../../lib/stores/defaults.svelte';
   import { shortenRef } from '../../lib/utils/git-ref';
+  import { onMessage } from '../../lib/host';
 
   interface Props {
     hash: string;
@@ -37,17 +38,12 @@
   onMount(() => {
     const vscode = getVsCodeApi();
     const request = () => vscode.postMessage({ type: 'getUncommittedDiff' });
-    const handler = (event: MessageEvent) => {
-      const msg = event.data;
-      if (msg?.type === 'uncommittedDiffData') {
-        stagedCount = (msg.payload?.staged ?? []).length;
-      } else if (msg?.type === 'repoChanged') {
-        request();
-      }
-    };
-    window.addEventListener('message', handler);
+    const offs = [
+      onMessage('uncommittedDiffData', msg => { stagedCount = msg.payload.staged.length; }),
+      onMessage('repoChanged', () => request()),
+    ];
     request();
-    return () => window.removeEventListener('message', handler);
+    return () => offs.forEach(off => off());
   });
 
   function submit() {

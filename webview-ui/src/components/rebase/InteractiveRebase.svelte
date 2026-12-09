@@ -7,6 +7,7 @@
   import Modal from '../common/Modal.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
   import { applyAutosquash, hasAutosquashTargets } from '../../lib/autosquash';
+  import { onAnyMessage, type HostMessage } from '../../lib/host';
 
   interface Props {
     base: string;
@@ -171,8 +172,7 @@
   });
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      const msg = event.data;
+    function handleMessage(msg: HostMessage) {
       if (msg.type === 'rebaseCommitsData') {
         const picks: TodoEntry[] = msg.payload.commits.map((c: Commit) => ({
           action: 'pick' as const,
@@ -190,7 +190,7 @@
         rebuildTodos(hasAutosquashTargets(picks));
       }
     }
-    window.addEventListener('message', handleMessage);
+    const offMessages = onAnyMessage(handleMessage);
     vscode.postMessage({ type: 'getRebaseCommits', payload: { base } });
 
     function handleClickOutside() {
@@ -200,7 +200,7 @@
     window.addEventListener('keydown', handleKeydown);
 
     return () => {
-      window.removeEventListener('message', handleMessage);
+      offMessages();
       window.removeEventListener('click', handleClickOutside);
       window.removeEventListener('keydown', handleKeydown);
     };

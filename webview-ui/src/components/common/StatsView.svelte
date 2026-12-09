@@ -6,6 +6,7 @@
   import Avatar from './Avatar.svelte';
   import { t, i18n } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
+  import { onMessage } from '../../lib/host';
 
   interface AuthorStat { author: string; email: string; count: number; }
   interface HourStat { weekday: number; hour: number; count: number; }
@@ -38,18 +39,16 @@
   }
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      if (event.data.type === 'statsData') {
-        byAuthor = event.data.payload.byAuthor;
-        byWeekdayHour = event.data.payload.byWeekdayHour;
+    const offs = [
+      onMessage('statsData', msg => {
+        byAuthor = msg.payload.byAuthor;
+        byWeekdayHour = msg.payload.byWeekdayHour;
         loading = false;
-      } else if (event.data.type === 'repoChanged') {
-        load();
-      }
-    }
-    window.addEventListener('message', handleMessage);
+      }),
+      onMessage('repoChanged', () => load()),
+    ];
     load();
-    return () => window.removeEventListener('message', handleMessage);
+    return () => offs.forEach(off => off());
   });
 
   function getHeatColor(count: number): string {

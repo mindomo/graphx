@@ -7,6 +7,7 @@
   import { avatarStore } from '../../lib/stores/avatars.svelte';
   import Avatar from '../common/Avatar.svelte';
   import type { UserDetails, UserIdentity, UserConfigScope } from '../../lib/types';
+  import { onMessage } from '../../lib/host';
 
   interface Props {
     onClose: () => void;
@@ -37,18 +38,16 @@
   }
 
   onMount(() => {
-    function handler(event: MessageEvent) {
-      const msg = event.data;
-      if (msg?.type !== 'userDetailsData' || details) return;
-      details = msg.payload as UserDetails;
+    const off = onMessage('userDetailsData', msg => {
+      if (details) return;
+      details = msg.payload;
       // Always open on local: changing every repository's identity should be
       // a deliberate switch to global, never the default a quick save hits.
       selectScope('local');
       requestAnimationFrame(() => nameInput?.focus());
-    }
-    window.addEventListener('message', handler);
+    });
     vscode.postMessage({ type: 'getUserDetails' });
-    return () => window.removeEventListener('message', handler);
+    return off;
   });
 
   const trimmedName = $derived(name.trim());

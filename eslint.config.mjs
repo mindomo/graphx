@@ -34,6 +34,11 @@ export default tseslint.config(
     files: ['src/**/*.ts', '*.mjs', '*.mts'],
     languageOptions: { globals: globals.node },
   },
+  // shared/ runs on both sides: neither Node nor DOM globals.
+  {
+    files: ['shared/**/*.ts'],
+    languageOptions: { globals: globals['shared-node-browser'] },
+  },
   // Webview (browser).
   {
     files: ['webview-ui/**/*.{ts,js,svelte}'],

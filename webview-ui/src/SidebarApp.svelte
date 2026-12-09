@@ -22,6 +22,7 @@
   import BranchFocusBar from './components/graph/BranchFocusBar.svelte';
   import CommitFilesPanel, { type ChangedFile } from './components/sidebar/CommitFilesPanel.svelte';
   import SharedModals from './components/layout/SharedModals.svelte';
+  import { onAnyMessage, type HostMessage } from './lib/host';
 
   const vscode = getVsCodeApi();
 
@@ -80,8 +81,7 @@
     // The sidebar never shows the details panel.
     uiStore.showBottomPanel = false;
 
-    function handleMessage(event: MessageEvent) {
-      const msg = event.data;
+    function handleMessage(msg: HostMessage) {
       if (!msg || typeof msg.type !== 'string') return;
       switch (msg.type) {
         case 'logData':
@@ -168,7 +168,7 @@
       }
     }
 
-    window.addEventListener('message', handleMessage);
+    const offMessages = onAnyMessage(handleMessage);
     vscode.postMessage({ type: 'webviewReady' });
     commitStore.setLoading(true);
     vscode.postMessage({ type: 'getLog', payload: {} });
@@ -179,7 +179,7 @@
     const stopDateClock = dateFormatStore.startClock();
     return () => {
       stopDateClock();
-      window.removeEventListener('message', handleMessage);
+      offMessages();
     };
   });
 

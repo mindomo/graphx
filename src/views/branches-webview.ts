@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import type { GitService } from '../git/git-service';
 import type { BranchInfo, LineStat, RemoteInfo } from '../git/types';
-import type { BranchesHostMessage, BranchesViewMessage, BranchViewCommand, CompareViewState } from '../utils/message-bus';
+import type { BranchesHostMessage, BranchesViewMessage, BranchViewCommand, CompareViewState } from '@shared/protocol/messages';
 import type { FileIconTheme } from '../utils/icon-theme';
 import { baseResourceRoots, colorThemeKind, loadWebviewIconTheme, readTreeSettings, webviewHtml } from '../panels/webview-support';
 

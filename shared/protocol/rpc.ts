@@ -1,0 +1,39 @@
+// Request/response calls from a webview to the extension host. A request
+// carries an id; the host answers it with one `rpcResult` for that id (a
+// result, or an error), and drops it when the webview sends `rpcCancel`.
+// Pushed state (logs, branches, settings) stays an ExtensionMessage event.
+//
+// Add a method by declaring it here and giving MainPanel a handler for it
+// (the handler table's type lists every method, so a missing one is a type
+// error); call it from the webview with `request()` in lib/host.ts.
+
+import type { GrammarRegistration } from '../model/theme';
+
+/** What merging/rebasing/cherry-picking would conflict on (`git merge-tree`). */
+export interface ConflictPrediction {
+  hasConflict: boolean;
+  files: string[];
+  /** The file list was capped. */
+  truncated?: boolean;
+}
+
+export interface RpcMethods {
+  /** Whether the working tree or index has changes. */
+  checkDirty: { params: void; result: boolean };
+  /** Conflicts of merging `theirs` into `ours` (mode 'rebase': rebasing `ours` onto `theirs`). */
+  predictConflicts: { params: { ours: string; theirs: string; mode?: 'rebase'; mergeBase?: string }; result: ConflictPrediction };
+  /** Conflicts of cherry-picking `commits` onto HEAD, in order. */
+  predictCherryPickConflicts: { params: { commits: string[] }; result: ConflictPrediction };
+  /** The TextMate grammar an installed extension contributes for a language id (null: none). */
+  getGrammar: { params: { languageId: string }; result: GrammarRegistration[] | null };
+}
+
+export type RpcMethod = keyof RpcMethods;
+export type RpcParams<M extends RpcMethod> = RpcMethods[M]['params'];
+export type RpcResult<M extends RpcMethod> = RpcMethods[M]['result'];
+
+export type RpcRequest = { [M in RpcMethod]: { type: 'rpc'; id: number; method: M; params: RpcParams<M> } }[RpcMethod];
+export interface RpcCancel { type: 'rpcCancel'; id: number }
+export type RpcResponse =
+  | { type: 'rpcResult'; id: number; ok: true; result: unknown }
+  | { type: 'rpcResult'; id: number; ok: false; error: string };

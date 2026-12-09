@@ -4,21 +4,17 @@ import { tick } from 'svelte';
 import RebaseBranchModal from '../RebaseBranchModal.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
+import { answerRpc, lastRpc } from '../../../__tests__/rpc';
 
 afterEach(() => { defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS); });
 
 describe('RebaseBranchModal', () => {
-  it('on mount, posts predictConflicts with mode=rebase and ours=branch, theirs=onto', () => {
+  it('on mount, asks predictConflicts with mode=rebase and ours=branch, theirs=onto', () => {
     render(RebaseBranchModal, {
       branch: 'topic', onto: 'main',
       onClose: vi.fn(), onRebase: vi.fn(),
     });
-    const posted = globalThis.__postedMessages.map(m => m.data) as Array<{ type: string; payload?: Record<string, unknown> }>;
-    const predict = posted.find(p => p.type === 'predictConflicts');
-    expect(predict).toBeDefined();
-    expect(predict!.payload!.ours).toBe('topic');
-    expect(predict!.payload!.theirs).toBe('main');
-    expect(predict!.payload!.mode).toBe('rebase');
+    expect(lastRpc('predictConflicts').params).toEqual({ ours: 'topic', theirs: 'main', mode: 'rebase' });
   });
 
   it('shows spinner before conflict response arrives', () => {
@@ -34,13 +30,7 @@ describe('RebaseBranchModal', () => {
       branch: 'topic', onto: 'main',
       onClose: vi.fn(), onRebase: vi.fn(),
     });
-    const requestId = (globalThis.__postedMessages.find(m =>
-      (m.data as { type: string }).type === 'predictConflicts',
-    )!.data as { payload: { requestId: string } }).payload.requestId;
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: false, files: [], requestId } },
-    }));
+    answerRpc('predictConflicts', { hasConflict: false, files: [] });
     await tick();
 
     expect(container.querySelector('.conflict-status.is-success')).not.toBeNull();

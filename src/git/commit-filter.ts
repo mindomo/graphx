@@ -8,15 +8,8 @@ import type { Commit } from './types';
 // thousands of commits long, which would overflow the stack if walked
 // recursively.
 
-export type FoldState = 'collapsed' | 'expanded';
-
-/**
- * What folding a commit hides:
- * - `merge`: the commits a merge brought in (its non-first parents' side);
- * - `branch`: a branch tip's own commits (every parent's side), down to where
- *   they join a line that stays visible.
- */
-export type FoldKind = 'merge' | 'branch';
+export type { FoldState, FoldKind } from '@shared/model/graph';
+import type { FoldState, FoldKind } from '@shared/model/graph';
 
 /** hiddenBy value for commits hidden by Simplify (not by a collapsed merge). */
 export const SIMPLIFIED = '__simplified__';

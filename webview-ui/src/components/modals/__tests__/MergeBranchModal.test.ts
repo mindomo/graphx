@@ -5,21 +5,28 @@ import MergeBranchModal from '../MergeBranchModal.svelte';
 import { t } from '../../../lib/i18n/index.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
+import { answerRpc, failRpc, lastRpc } from '../../../__tests__/rpc';
 
 afterEach(() => { defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS); });
 
 describe('MergeBranchModal', () => {
-  it('on mount, posts predictConflicts with ours=target, theirs=source', () => {
+  it('on mount, asks predictConflicts with ours=target, theirs=source', () => {
     render(MergeBranchModal, {
       props: { source: 'feature/x', target: 'main', onClose: vi.fn(), onMerge: vi.fn() },
     });
-    const posted = globalThis.__postedMessages.map(m => m.data) as Array<{ type: string; payload?: Record<string, unknown> }>;
-    const predict = posted.find(p => p.type === 'predictConflicts');
-    expect(predict).toBeDefined();
     // For a merge, we apply `source` into `target`, so the prediction uses
     // ours=target, theirs=source.
-    expect(predict!.payload!.ours).toBe('main');
-    expect(predict!.payload!.theirs).toBe('feature/x');
+    expect(lastRpc('predictConflicts').params).toEqual({ ours: 'main', theirs: 'feature/x' });
+  });
+
+  it('stops the spinner when the prediction fails', async () => {
+    const { container } = render(MergeBranchModal, {
+      props: { source: 'feature/x', target: 'main', onClose: vi.fn(), onMerge: vi.fn() },
+    });
+    failRpc('predictConflicts', 'merge-tree failed');
+    await tick();
+    expect(container.querySelector('.spinner')).toBeNull();
+    expect(container.querySelector('.conflict-status.is-success')).not.toBeNull();
   });
 
   it('default click sends noFf=false, ffOnly=false, squash=false', async () => {
@@ -108,13 +115,7 @@ describe('MergeBranchModal', () => {
     const { container } = render(MergeBranchModal, {
       props: { source: 'feature/x', target: 'main', onClose: vi.fn(), onMerge: vi.fn() },
     });
-    const requestId = (globalThis.__postedMessages.find(m =>
-      (m.data as { type: string }).type === 'predictConflicts',
-    )!.data as { payload: { requestId: string } }).payload.requestId;
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: true, files: ['a.ts'], requestId } },
-    }));
+    answerRpc('predictConflicts', { hasConflict: true, files: ['a.ts'] });
     await tick();
 
     expect(container.querySelector('.conflict-status.is-warning')).not.toBeNull();
@@ -134,13 +135,7 @@ describe('MergeBranchModal', () => {
     const { container } = render(MergeBranchModal, {
       props: { source: 'feature/x', target: 'main', onClose: vi.fn(), onMerge: vi.fn() },
     });
-    const requestId = (globalThis.__postedMessages.find(m =>
-      (m.data as { type: string }).type === 'predictConflicts',
-    )!.data as { payload: { requestId: string } }).payload.requestId;
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: true, files: ['src/a.ts', 'src/b.ts'], requestId } },
-    }));
+    answerRpc('predictConflicts', { hasConflict: true, files: ['src/a.ts', 'src/b.ts'] });
     await tick();
 
     await fireEvent.mouseEnter(container.querySelector('.conflict-files-trigger')!);

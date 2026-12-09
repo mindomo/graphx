@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import CherryPickModal from '../CherryPickModal.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
+import { answerRpc, lastRpc } from '../../../__tests__/rpc';
 
 const ONE = [{ hash: 'abc1234def', abbreviatedHash: 'abc1234', subject: 'Fix login redirect' }];
 const TWO = [
@@ -21,11 +22,7 @@ describe('CherryPickModal', () => {
       onClose: vi.fn(),
       onCherryPick: vi.fn(),
     });
-    const posted = globalThis.__postedMessages.map(m => m.data) as Array<{ type: string; payload?: Record<string, unknown> }>;
-    const predict = posted.find(p => p.type === 'predictCherryPickConflicts');
-    expect(predict).toBeDefined();
-    expect(predict!.payload!.commits).toEqual(['abc1234def']);
-    expect(typeof predict!.payload!.requestId).toBe('string');
+    expect(lastRpc('predictCherryPickConflicts').params).toEqual({ commits: ['abc1234def'] });
   });
 
   it('shows the checking-conflicts spinner before a response arrives', () => {
@@ -36,35 +33,26 @@ describe('CherryPickModal', () => {
     expect(container.querySelector('.spinner')).not.toBeNull();
   });
 
-  it('updates the banner when a matching conflictPrediction response arrives', async () => {
+  it('updates the banner when the prediction arrives', async () => {
     const { container } = render(CherryPickModal, {
       commits: ONE, branch: 'main',
       onClose: vi.fn(), onCherryPick: vi.fn(),
     });
-    const posted = globalThis.__postedMessages.map(m => m.data) as Array<{ type: string; payload?: Record<string, unknown> }>;
-    const requestId = posted.find(p => p.type === 'predictCherryPickConflicts')!.payload!.requestId;
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: true, files: ['a.ts', 'b.ts'], requestId } },
-    }));
+    answerRpc('predictCherryPickConflicts', { hasConflict: true, files: ['a.ts', 'b.ts'] });
     await tick();
 
     expect(container.querySelector('.spinner')).toBeNull();
     expect(container.querySelector('.conflict-status.is-warning')).not.toBeNull();
   });
 
-  it('ignores responses with a non-matching requestId (stale from prior mount)', async () => {
-    const { container } = render(CherryPickModal, {
+  it('drops its call when closed, so a late answer changes nothing', async () => {
+    const { unmount } = render(CherryPickModal, {
       commits: ONE, branch: 'main',
       onClose: vi.fn(), onCherryPick: vi.fn(),
     });
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: true, files: ['x'], requestId: 'stale-id' } },
-    }));
-    await tick();
-    // Spinner should still be visible because the response was rejected.
-    expect(container.querySelector('.spinner')).not.toBeNull();
+    const call = lastRpc('predictCherryPickConflicts');
+    unmount();
+    expect(globalThis.__postedMessages.at(-1)!.data).toEqual({ type: 'rpcCancel', id: call.id });
   });
 
   it('falls back to no-conflict after 5s if no response arrives', async () => {
@@ -147,8 +135,7 @@ describe('CherryPickModal', () => {
     expect(container.querySelector('.modal-desc')!.textContent).toBe('Apply the selected commits onto the current branch.');
     const subjects = Array.from(container.querySelectorAll('.cp-commit-subject')).map(el => el.textContent);
     expect(subjects).toEqual(['Test search', 'Add search']);
-    const posted = globalThis.__postedMessages.map(m => m.data) as Array<{ type: string; payload?: Record<string, unknown> }>;
-    expect(posted.filter(p => p.type === 'predictCherryPickConflicts').at(-1)!.payload!.commits).toEqual(['aaaaaaa1', 'bbbbbbb2']);
+    expect(lastRpc('predictCherryPickConflicts').params.commits).toEqual(['aaaaaaa1', 'bbbbbbb2']);
   });
 
   it('multiple commits: forwards the checkbox options', async () => {

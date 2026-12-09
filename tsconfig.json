@@ -6,7 +6,6 @@
     // TypeScript 6 no longer loads every installed @types package by default.
     "types": ["node"],
     "outDir": "dist",
-    "rootDir": "src",
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -15,8 +14,10 @@
     "sourceMap": true,
     "declaration": true,
     "resolveJsonModule": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    // shared/: types and pure code used by both the extension host and the webview.
+    "paths": { "@shared/*": ["./shared/*"] }
   },
-  "include": ["src/**/*"],
+  "include": ["src/**/*", "shared/**/*"],
   "exclude": ["node_modules", "webview-ui", "dist"]
 }

@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { onMessage } from '../../lib/host';
   export type { ChangedFile } from './FileTreeList.svelte';
 </script>
 
@@ -43,13 +44,11 @@
   $effect(() => {
     if (commitStore.getCommit(hash) || fetched?.hash === hash) return;
     const want = hash;
-    const onMessage = (e: MessageEvent) => {
-      const c = e.data?.type === 'commitData' ? (e.data.payload?.commit as Commit | undefined) : undefined;
-      if (c && c.hash.startsWith(want)) fetched = c;
-    };
-    window.addEventListener('message', onMessage);
+    const off = onMessage('commitData', msg => {
+      if (msg.payload.commit.hash.startsWith(want)) fetched = msg.payload.commit;
+    });
     vscode.postMessage({ type: 'getCommitData', payload: { hash: want } });
-    return () => window.removeEventListener('message', onMessage);
+    return off;
   });
 
   // Message and details above the list; the choice is kept in the webview state.

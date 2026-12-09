@@ -3,6 +3,7 @@ import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import RevertModal from '../RevertModal.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
+import { answerRpc, lastRpc } from '../../../__tests__/rpc';
 
 const baseProps = {
   commit: 'abcdef1234567890',
@@ -59,18 +60,9 @@ describe('RevertModal — payload', () => {
 });
 
 describe('RevertModal — conflict prediction', () => {
-  it('posts a predictConflicts request on mount', () => {
-    globalThis.__postedMessages = [];
+  it('asks predictConflicts on mount', () => {
     render(RevertModal, baseProps);
-    const predictMsg = globalThis.__postedMessages.find(
-      (m) => (m.data as { type?: string }).type === 'predictConflicts'
-    );
-    expect(predictMsg).toBeDefined();
-    const payload = (predictMsg!.data as { payload: Record<string, string> }).payload;
-    expect(payload.ours).toBe('HEAD');
-    expect(payload.theirs).toBe('abcdef1234567890^');
-    expect(payload.mergeBase).toBe('abcdef1234567890');
-    expect(typeof payload.requestId).toBe('string');
+    expect(lastRpc('predictConflicts').params).toEqual({ ours: 'HEAD', theirs: 'abcdef1234567890^', mergeBase: 'abcdef1234567890' });
   });
 
   it('shows the checking spinner before a prediction arrives', () => {
@@ -80,10 +72,7 @@ describe('RevertModal — conflict prediction', () => {
 
   it('renders the success state when prediction reports no conflict', async () => {
     const { container } = render(RevertModal, baseProps);
-    const requestId = (globalThis.__postedMessages.at(-1)!.data as { payload: { requestId: string } }).payload.requestId;
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: false, files: [], requestId } },
-    }));
+    answerRpc('predictConflicts', { hasConflict: false, files: [] });
     await waitFor(() => {
       expect(container.querySelector('.conflict-status.is-success')).not.toBeNull();
     });
@@ -91,22 +80,10 @@ describe('RevertModal — conflict prediction', () => {
 
   it('renders the warning state when prediction reports conflicts', async () => {
     const { container } = render(RevertModal, baseProps);
-    const requestId = (globalThis.__postedMessages.at(-1)!.data as { payload: { requestId: string } }).payload.requestId;
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: true, files: ['a.ts', 'b.ts'], requestId } },
-    }));
+    answerRpc('predictConflicts', { hasConflict: true, files: ['a.ts', 'b.ts'] });
     await waitFor(() => {
       expect(container.querySelector('.conflict-status.is-warning')).not.toBeNull();
     });
-  });
-
-  it('ignores messages with a mismatching requestId', async () => {
-    const { container } = render(RevertModal, baseProps);
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'conflictPrediction', payload: { hasConflict: true, files: ['x'], requestId: 'unrelated' } },
-    }));
-    // Still spinning
-    expect(container.querySelector('.spinner')).not.toBeNull();
   });
 });
 

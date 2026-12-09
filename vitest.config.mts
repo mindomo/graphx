@@ -1,7 +1,12 @@
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { fileURLToPath } from 'node:url';
+
+const shared = fileURLToPath(new URL('./shared', import.meta.url));
 
 export default defineConfig({
+  // Projects `extends: true` inherit this.
+  resolve: { alias: { '@shared': shared } },
   test: {
     // JUnit output drives Codecov Test Analytics (flaky detection, slow-test
     // ranking, failure history). `default` keeps the local console output.
@@ -9,7 +14,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov', 'json-summary'],
-      include: ['src/**/*.ts', 'webview-ui/src/**/*.{ts,svelte}'],
+      include: ['src/**/*.ts', 'shared/**/*.ts', 'webview-ui/src/**/*.{ts,svelte}'],
       exclude: [
         '**/__tests__/**',
         '**/*.test.ts',
@@ -25,10 +30,9 @@ export default defineConfig({
         // reflect host plumbing rather than testable logic.
         'src/extension.ts',
         'src/panels/**',
-        // Only message-bus.ts is type-only; the other utils (buffer-stream,
-        // sequence-guard, path-validation) have real logic + tests, so keep
-        // them in the coverage report.
-        'src/utils/message-bus.ts',
+        // Type-only.
+        'shared/model/**',
+        'shared/protocol/messages.ts',
         'src/git/vscode-git-bridge.ts',
         // Webview entry + canvas-bound rendering + shiki-bound highlighter
         // are exercised manually in the running extension; not worth shimming
@@ -64,6 +68,7 @@ export default defineConfig({
         extends: true,
         plugins: [svelte({ hot: false })],
         resolve: {
+          alias: { '@shared': shared },
           conditions: ['browser'],
         },
         test: {

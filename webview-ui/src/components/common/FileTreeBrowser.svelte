@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { tooltip } from '../../lib/actions/tooltip';
+  import { onMessage } from '../../lib/host';
 
   interface Props {
     commitHash: string;
@@ -26,15 +27,12 @@
   let displayPath = $derived(currentPath.length > 0 ? currentPath.join('/') : '/');
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      if (event.data.type === 'lsTreeData') {
-        entries = event.data.payload.entries;
-        loading = false;
-      }
-    }
-    window.addEventListener('message', handleMessage);
+    const off = onMessage('lsTreeData', msg => {
+      entries = msg.payload.entries;
+      loading = false;
+    });
     loadTree();
-    return () => window.removeEventListener('message', handleMessage);
+    return off;
   });
 
   function loadTree(subpath?: string) {

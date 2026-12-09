@@ -1,5 +1,7 @@
 import * as path from 'path';
 import { parse as parseJsonc } from 'jsonc-parser';
+import type { GrammarRegistration } from '@shared/model/theme';
+export type { GrammarRegistration };
 
 // TextMate grammars contributed by installed extensions, so the diff view can
 // highlight every language the editor does (issue #60). Pure: no vscode import.
@@ -9,9 +11,6 @@ export interface GrammarContribution {
   scopeName: string;
   path: string;
 }
-
-/** A grammar ready for Shiki's `loadLanguage`: the grammar JSON plus a name. */
-export type GrammarRegistration = { name: string; scopeName: string } & Record<string, unknown>;
 
 type GrammarContributionRaw = { language?: string; scopeName?: string; path?: string };
 /** vscode.Extension's packageJSON is untyped; we read contributes.grammars. */

@@ -3,7 +3,7 @@
 // ships in THIRD_PARTY_NOTICES.md.
 
 import type { BranchInfo, Commit, GraphNode, ParentConnection } from './types';
-import type { FoldKind, FoldState } from './commit-filter';
+import type { FoldKind, FoldState } from './types';
 import { bundleIdleLanes } from './lane-bundling';
 
 const COLOR_PALETTE = [
@@ -14,39 +14,9 @@ const COLOR_PALETTE = [
 
 // ── SourceGit-faithful data structures ──
 
-export interface GraphPath {
-  /** `ease`: see lane-bundling.ts (the segment into this point is drawn as a symmetric S-curve). */
-  points: Array<{ x: number; y: number; ease?: boolean }>;
-  color: number;
-  colorOverride?: string;
-  /** Reflog-only segment (#64): drawn as a gray line. */
-  unreachable?: boolean;
-}
-
-export interface GraphLink {
-  start: { x: number; y: number };
-  control: { x: number; y: number };
-  end: { x: number; y: number };
-  color: number;
-  colorOverride?: string;
-  /** Leaves a reflog-only commit (#64). */
-  unreachable?: boolean;
-}
-
-export interface GraphDot {
-  center: { x: number; y: number };
-  color: number;
-  colorOverride?: string;
-  type: 'default' | 'head' | 'merge';
-  localOnly: boolean;
-  remoteTip: boolean;
-  /** Set on merges and branch tips that can be folded. */
-  fold?: FoldState;
-  /** What folding it hides (set with fold). */
-  foldKind?: FoldKind;
-  /** Reflog-only commit (#64): drawn as a dashed hollow gray node. */
-  unreachable?: boolean;
-}
+// The builder's output is the wire format (shared/model/graph.ts).
+export type { GraphPathData as GraphPath, GraphLinkData as GraphLink, GraphDotData as GraphDot } from './types';
+import type { GraphPathData as GraphPath, GraphLinkData as GraphLink, GraphDotData as GraphDot } from './types';
 
 export interface BuildGraphOptions {
   foldState?: ReadonlyMap<string, FoldState>;

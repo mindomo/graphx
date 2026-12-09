@@ -11,6 +11,7 @@
   import { modalStore } from '../../lib/stores/modals.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
   import LinkifiedText from './LinkifiedText.svelte';
+  import { onAnyMessage, type HostMessage } from '../../lib/host';
 
   const vscode = getVsCodeApi();
 
@@ -169,8 +170,7 @@
   $effect(() => { if (active) untrack(() => load()); });
 
   onMount(() => {
-    function handleMessage(e: MessageEvent) {
-      const msg = e.data;
+    function handleMessage(msg: HostMessage) {
       if (msg.type === 'reflogData') {
         entries = msg.payload.entries;
         hasMore = msg.payload.hasMore;
@@ -185,8 +185,8 @@
         if (active) load();
       }
     }
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
+    const offMessages = onAnyMessage(handleMessage);
+    return offMessages;
   });
 
   function clearSearch() {

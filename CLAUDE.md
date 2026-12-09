@@ -55,9 +55,10 @@ npm run package            # vsce package → .vsix file
 - **`git/cat-file-batch.ts`** — `CatFileReader`: a long-lived `git cat-file --batch` / `--batch-check` process (requests in on stdin, answers in order), closed after 5 s idle so it doesn't keep packs open (Windows `git gc`). GitService reads objects through `lookupObject()` (file snapshots, images, parents via `<sha>^N`, `resolveCommits`, `resolveDiffBaseRef`, `fileExistsAtRef`); `undefined` = reader unavailable → the old one-off command runs. Never send `:<path>` (the index is read once, so it would be stale). Unit tests that stub `exec` also stub `lookupObject` to `undefined`.
 - **`git/git-binary.ts`** — Holds the resolved path to the `git` executable (module-level, defaults to `'git'` on PATH). `extension.ts` resolves VS Code's `git.path` setting at activation and calls `setGitBinaryPath` so all spawn sites pick it up (matters on Windows portable/MSYS2 installs).
 - **`git/vscode-git-bridge.ts`** — Bridges to the built-in `vscode.git` extension API (only the bits we use) to delegate credential auth on fetch/push.
-- **`git/types.ts`** — Shared TypeScript types for git data structures.
-- **`panels/MainPanel.ts`** — Graph webview controller. Routes messages between the webview and GitService. Runs behind a `GraphHost` in either an editor tab (`MainPanel.currentPanel`) or the sidebar webview view (`MainPanel.sidebarView`, slim `sidebar.js` bundle, refreshes skipped while hidden).
-- **`utils/message-bus.ts`** — Typed message definitions for Extension ↔ Webview communication (discriminated union types).
+- **`git/types.ts`** — Re-exports `shared/model` (git + graph types) and adds the extension-only ones (`LogOptions`, `CompareResult`).
+- **`panels/MainPanel.ts`** — Graph webview controller: log/graph state, refreshes, repo switching; dispatches the webview's messages to the handler table (`features/`) and RPC calls to its `RpcServer`. Runs behind a `GraphHost` in either an editor tab (`MainPanel.currentPanel`) or the sidebar webview view (`MainPanel.sidebarView`, slim `sidebar.js` bundle, refreshes skipped while hidden).
+- **`features/`** — The graph webview's message handlers, one module per domain (`branches`, `rebase`, `commits`, `sync`, `remotes`, `tags`, `stash`, `worktrees`, `diff`, `conflicts`, `bisect`, `flow`, `lfs`, `misc`). Each `<x>Feature(ctx)` returns `handlers` for its message types (plus `onRepoSwap` if it keeps per-repo state, e.g. the diff sequence guards); `ctx` (`features/context.ts`, `FeatureContext`) is what it may use of the panel (`git`, `post`, `refreshAll`, path checks...). MainPanel spreads them with its own `graphHandlers()` (log, view state, search, reflog, stats, repos) into one `HandlerTable`: a message type without a handler is a type error, and `features/__tests__/features.test.ts` fails if two features handle the same type.
+- **`utils/rpc-server.ts`** — `RpcServer`, the extension side of the request/response calls in `shared/protocol/rpc.ts` (answers under the call id, aborts on `rpcCancel` and on dispose).
 - **`services/file-watcher.ts`** — Watches `.git/` directory for changes and triggers auto-refresh (`file-watcher-helpers.ts` resolves git dirs / classifies paths).
 - **`services/repo-discovery.ts`** — Discovers git repos and submodules in the workspace.
 - **`services/avatar-cache.ts`** — Caches Gravatar avatars for commit authors ("no picture" is cached too, as an empty entry; `get` returns null and the webview draws initials: `lib/utils/initials.ts`, `components/common/Avatar.svelte`, and the graph node's own disc). **`services/avatar-folder.ts`** — User pictures in `~/.config/git/avatars/<email>.<ext>`, checked first; matched against the folder listing, never a path built from the (untrusted) commit email.
@@ -84,10 +85,17 @@ npm run package            # vsce package → .vsix file
 - **`src/lib/stores/`** — Svelte stores for shared state management.
 - **`src/lib/actions/`** — Svelte `use:` actions (e.g. drag-to-rebase/merge interactions).
 - **`src/lib/i18n/`** — Webview UI strings (`en.ts`) and the `t()` lookup.
-- **`src/lib/vscode-api.ts`** — Typed wrapper for `acquireVsCodeApi()` messaging.
+- **`src/lib/vscode-api.ts`** — `acquireVsCodeApi()`; `postMessage` takes only the protocol's message types.
+- **`src/lib/host.ts`** — The one `window` message listener: `onMessage(type, fn)` / `onAnyMessage(fn)` subscribe (return the unsubscribe, for `onMount`/`$effect` cleanup; subscribers run in subscription order) and `request(method, params, { signal, timeoutMs })` calls an RPC method. Never add a `window.addEventListener('message', …)`. Tests answer calls with `answerRpc` / `failRpc` from `src/__tests__/rpc.ts`.
+
+### Shared code — `shared/` (import as `@shared/...` from both sides)
+- **`shared/model/`** — The data both sides see, defined once: `git.ts` (commits, refs, branches, diffs, flow...), `graph.ts` (the laid-out graph, `CommitGraphData`), `theme.ts` (file icon theme, syntax theme, grammars). `src/git/types.ts` and `webview-ui/src/lib/types.ts` re-export them (plus each side's own types). Types only.
+- **`shared/protocol/messages.ts`** — Every pushed message: `WebviewMessage` (graph webview → extension), `ExtensionMessage` (extension → graph webview), the Branches view's `BranchesViewMessage` / `BranchesHostMessage`, `ShowModalPayload`.
+- **`shared/protocol/rpc.ts`** — Request/response calls (`RpcMethods`: `checkDirty`, `predictConflicts`, `predictCherryPickConflicts`, `getGrammar`). Use one for anything that answers a single caller; pushed state stays a message.
+- The alias is set in both tsconfigs, the three Vite configs and `vitest.config.mts`; esbuild reads the tsconfig.
 
 ### Extension ↔ Webview Communication
-All communication is via `postMessage` / `onDidReceiveMessage`. Message types are defined in `src/utils/message-bus.ts` (`WebviewMessage` for webview→extension, `ExtensionMessage` for extension→webview). `MainPanel.ts` is the message router that dispatches webview requests to `GitService`.
+All communication is via `postMessage` / `onDidReceiveMessage`, typed by `shared/protocol/`. In the extension, `MainPanel.post` takes `ExtensionMessage`, and incoming messages go to the `RpcServer` (`rpc` / `rpcCancel`) or the handler table (`features/`). In the webview, everything goes through `lib/host.ts`.
 
 > ⚠️ Svelte 5 `$state` values are reactive proxies. Passing one directly to `postMessage` throws `DataCloneError` (silently failing). Spread/snapshot the value (`$state.snapshot(...)` or `{ ...value }`) before posting.
 

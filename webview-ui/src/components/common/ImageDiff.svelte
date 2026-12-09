@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { t } from '../../lib/i18n/index.svelte';
+  import { onMessage } from '../../lib/host';
 
   interface Props {
     file: string;
@@ -49,9 +50,8 @@
   });
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      const msg = event.data;
-      if (msg.type === 'imageData' && msg.payload.path === file) {
+    return onMessage('imageData', msg => {
+      if (msg.payload.path === file) {
         const dataUrl = msg.payload.base64
           ? `data:${msg.payload.mimeType};base64,${msg.payload.base64}`
           : null;
@@ -75,9 +75,7 @@
           }
         }
       }
-    }
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
+    });
   });
 
   function loadImageInfo(src: string, bytes: number, cb: (info: { width: number; height: number; bytes: number }) => void) {

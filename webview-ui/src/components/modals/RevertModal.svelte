@@ -4,8 +4,9 @@
   import Modal from '../common/Modal.svelte';
   import ConflictFilesPopover from '../common/ConflictFilesPopover.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import { loadConflictPrediction } from '../../lib/utils/conflict-prediction';
+  import type { ConflictPrediction } from '@shared/protocol/rpc';
   import { tooltip } from '../../lib/actions/tooltip';
-  import { getVsCodeApi } from '../../lib/vscode-api';
   import { defaultsStore } from '../../lib/stores/defaults.svelte';
 
   interface Props {
@@ -19,21 +20,11 @@
   let noCommit = $state(defaultsStore.current.revert.noCommit);
   let pushAfter = $state(defaultsStore.current.revert.pushAfter);
   let revertBtn: HTMLButtonElement | undefined = $state();
-  let conflictPrediction = $state<{ hasConflict: boolean; files: string[] } | null>(null);
+  let conflictPrediction = $state<ConflictPrediction | null>(null);
 
   onMount(() => {
     revertBtn?.focus();
-    const vscode = getVsCodeApi();
-    const requestId = `rv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    vscode.postMessage({ type: 'predictConflicts', payload: { ours: 'HEAD', theirs: commit + '^', mergeBase: commit, requestId } });
-    const handler = (event: MessageEvent) => {
-      if (event.data.type !== 'conflictPrediction') { return; }
-      if (event.data.payload?.requestId !== requestId) { return; }
-      conflictPrediction = event.data.payload;
-      window.removeEventListener('message', handler);
-    };
-    window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
+    return loadConflictPrediction('predictConflicts', { ours: 'HEAD', theirs: commit + '^', mergeBase: commit }, p => { conflictPrediction = p; });
   });
 </script>
 

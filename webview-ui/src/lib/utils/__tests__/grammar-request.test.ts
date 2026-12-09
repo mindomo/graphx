@@ -1,33 +1,30 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { requestGrammar } from '../grammar-request';
-
-function reply(requestId: number, languageId: string, registrations: unknown) {
-  window.dispatchEvent(new MessageEvent('message', { data: { type: 'grammarData', payload: { requestId, languageId, registrations } } }));
-}
-
-function lastRequest(): { requestId: number; languageId: string } {
-  const posted = globalThis.__postedMessages.at(-1)?.data as { type: string; payload: { requestId: number; languageId: string } };
-  expect(posted.type).toBe('getGrammar');
-  return posted.payload;
-}
+import { answerRpc, failRpc, lastRpc } from '../../../__tests__/rpc';
 
 describe('requestGrammar', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('resolves with the registrations of the matching reply', async () => {
+  it('resolves with the registrations the extension answers', async () => {
     const p = requestGrammar('lua');
-    const { requestId, languageId } = lastRequest();
-    expect(languageId).toBe('lua');
-    reply(requestId + 1000, 'lua', [{ name: 'other' }]);
-    reply(requestId, 'lua', [{ name: 'lua', scopeName: 'source.lua' }]);
+    expect(lastRpc('getGrammar').params).toEqual({ languageId: 'lua' });
+    answerRpc('getGrammar', [{ name: 'lua', scopeName: 'source.lua' }]);
     await expect(p).resolves.toEqual([{ name: 'lua', scopeName: 'source.lua' }]);
   });
 
-  it('resolves null when the extension has no grammar or never answers', async () => {
+  it('resolves null when the extension has no grammar, fails, or never answers', async () => {
     const a = requestGrammar('nope');
-    reply(lastRequest().requestId, 'nope', null);
+    answerRpc('getGrammar', null);
     await expect(a).resolves.toBeNull();
+
+    const empty = requestGrammar('empty');
+    answerRpc('getGrammar', []);
+    await expect(empty).resolves.toBeNull();
+
+    const failed = requestGrammar('bad');
+    failRpc('getGrammar', 'unreadable');
+    await expect(failed).resolves.toBeNull();
 
     const b = requestGrammar('slow');
     vi.advanceTimersByTime(15_000);

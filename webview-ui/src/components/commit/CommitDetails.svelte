@@ -1,5 +1,6 @@
 <script module lang="ts">
   import { statusColor as fileStatusColor } from '../../lib/utils/fileTree';
+  import { onAnyMessage, type HostMessage } from '../../lib/host';
   export const statusColor = fileStatusColor;
 </script>
 
@@ -388,8 +389,7 @@
   onDestroy(cancelPrefetch);
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      const msg = event.data;
+    function handleMessage(msg: HostMessage) {
       if (msg.type === 'uncommittedDiffData') {
         // Discard stale responses that arrive after the user has navigated to a
         // real commit — the data is only meaningful while viewing UNCOMMITTED.
@@ -466,8 +466,8 @@
         }
       }
     }
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
+    const offMessages = onAnyMessage(handleMessage);
+    return offMessages;
   });
 
   function formatFullDate(dateStr: string): string {

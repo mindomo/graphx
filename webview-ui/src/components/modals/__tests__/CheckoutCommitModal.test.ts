@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import CheckoutCommitModal from '../CheckoutCommitModal.svelte';
 import { defaultsStore } from '../../../lib/stores/defaults.svelte';
 import { DEFAULT_MODAL_DEFAULTS } from '../../../lib/defaults-shape';
+import { answerRpc, rpcCalls } from '../../../__tests__/rpc';
 
 afterEach(() => { defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS); });
 
@@ -11,12 +12,8 @@ afterEach(() => { defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS
 // modal awaits this before rendering the dirty-handling radio group, so most
 // tests must drive the response explicitly.
 function respondToDirtyCheck(dirty: boolean) {
-  const posted = globalThis.__postedMessages.map(m => m.data) as Array<{ type: string; payload?: Record<string, unknown> }>;
-  const req = posted.find(p => p.type === 'checkDirty');
-  if (!req) return;
-  window.dispatchEvent(new MessageEvent('message', {
-    data: { type: 'dirtyState', payload: { requestId: req.payload!.requestId, dirty } },
-  }));
+  const call = rpcCalls('checkDirty').at(-1);
+  if (call) answerRpc('checkDirty', dirty, call);
 }
 
 describe('CheckoutCommitModal — target selection', () => {

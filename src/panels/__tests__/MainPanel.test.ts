@@ -632,10 +632,17 @@ it('getLog fetches log + branches and posts logData', async () => {
     expect(H.git.pushCommit).toHaveBeenCalledWith('abc123', 'fork', { force: 'with-lease' });
   });
 
-  it('predictCherryPickConflicts replies with a conflictPrediction carrying the requestId', async () => {
-    await dispatch({ type: 'predictCherryPickConflicts', payload: { commits: ['a1', 'b2'], requestId: 'r1' } });
+  it('answers the predictCherryPickConflicts call with the prediction, under the call id', async () => {
+    await dispatch({ type: 'rpc', id: 11, method: 'predictCherryPickConflicts', params: { commits: ['a1', 'b2'] } });
     expect(H.git.predictCherryPickConflicts).toHaveBeenCalledWith(['a1', 'b2']);
-    expect(postedOfType('conflictPrediction').at(-1)!.payload).toEqual({ hasConflict: true, files: ['a.ts'], truncated: false, requestId: 'r1' });
+    expect(postedOfType('rpcResult').at(-1)).toEqual({ type: 'rpcResult', id: 11, ok: true, result: { hasConflict: true, files: ['a.ts'], truncated: false } });
+  });
+
+  it('answers a failed call with the error as the user sees it, and posts no error banner', async () => {
+    H.git.predictCherryPickConflicts.mockRejectedValueOnce(new Error('merge-tree failed'));
+    await dispatch({ type: 'rpc', id: 12, method: 'predictCherryPickConflicts', params: { commits: ['a1'] } });
+    expect(postedOfType('rpcResult').at(-1)).toEqual({ type: 'rpcResult', id: 12, ok: false, error: 'merge-tree failed' });
+    expect(postedOfType('error')).toEqual([]);
   });
 
   it('checkout with stash stashes before checking out', async () => {
@@ -1102,9 +1109,9 @@ describe('MainPanel syntax highlighting data', () => {
     });
   });
 
-  it('answers getGrammar with grammarData for the same request id', async () => {
-    await dispatch({ type: 'getGrammar', payload: { requestId: 7, languageId: 'lua' } });
-    expect(postedOfType('grammarData').at(-1)!.payload).toEqual({ requestId: 7, languageId: 'lua', registrations: null });
+  it('answers the getGrammar call (null: no installed grammar)', async () => {
+    await dispatch({ type: 'rpc', id: 7, method: 'getGrammar', params: { languageId: 'lua' } });
+    expect(postedOfType('rpcResult').at(-1)).toEqual({ type: 'rpcResult', id: 7, ok: true, result: null });
   });
 });
 

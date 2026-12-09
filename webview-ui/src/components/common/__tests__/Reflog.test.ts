@@ -42,6 +42,7 @@ beforeEach(() => {
 
 import { afterEach as _afterEach } from 'vitest';
 import { cleanup as _cleanup } from '@testing-library/svelte';
+import { answerRpc, rpcCalls } from '../../../__tests__/rpc';
 _afterEach(() => { _cleanup(); });
 
 describe('Reflog — loading & data flow', () => {
@@ -454,13 +455,7 @@ describe('Reflog — modal action callbacks', () => {
     await openContextMenuAndClick(container, /checkout/i);
     await waitFor(() => document.querySelector('.modal'));
     // CheckoutCommitModal fires checkDirty on mount; respond to it.
-    const posted = globalThis.__postedMessages.map(m => m.data) as Array<{ type: string; payload?: Record<string, unknown> }>;
-    const dirtyReq = posted.find(p => p.type === 'checkDirty');
-    if (dirtyReq) {
-      window.dispatchEvent(new MessageEvent('message', {
-        data: { type: 'dirtyState', payload: { requestId: dirtyReq.payload!.requestId, dirty: false } },
-      }));
-    }
+    for (const call of rpcCalls('checkDirty')) answerRpc('checkDirty', false, call);
     await waitFor(() => document.querySelector('.modal button.primary'));
     globalThis.__postedMessages = [];
     await fireEvent.click(document.querySelector<HTMLButtonElement>('.modal button.primary')!);

@@ -1,54 +1,13 @@
+import type { IconAssociations, IconGlyph, IconFont, FileIconTheme } from '@shared/model/theme';
+export type { IconAssociations, IconGlyph, IconFont, FileIconTheme };
+
 // Resolve file/folder icons from a VS Code file icon theme (issue #60), using
 // the same precedence VS Code applies: file name, then dotted extensions from
 // longest to shortest, then language id, then the default icon. Names are
 // matched lowercased; light/high-contrast overrides win for those themes.
 
-export interface IconAssociations {
-  file?: string;
-  folder?: string;
-  folderExpanded?: string;
-  fileExtensions?: Record<string, string>;
-  fileNames?: Record<string, string>;
-  folderNames?: Record<string, string>;
-  folderNamesExpanded?: Record<string, string>;
-  languageIds?: Record<string, string>;
-}
-
-/** A font theme's icon (e.g. Seti): a character of one of the theme's fonts. */
-export interface IconGlyph {
-  char: string;
-  color?: string;
-  /** Font id from {@link FileIconTheme.fonts}. */
-  font: string;
-  /** CSS font-size, e.g. `150%`. */
-  size?: string;
-}
-
-/** A font a font theme draws its icons with. */
-export interface IconFont {
-  id: string;
-  src: Array<{ uri: string; format?: string }>;
-  weight?: string;
-  style?: string;
-  size?: string;
-}
-
 /** A resolved icon: an image, or a glyph of an icon font. */
 export type ThemeIcon = { src: string } | { glyph: IconGlyph };
-
-export interface FileIconTheme extends IconAssociations {
-  /** Icon definition id -> webview URI of its image. */
-  iconUris: Record<string, string>;
-  /** Font themes: definition id -> glyph, and the fonts they use. */
-  iconGlyphs?: Record<string, IconGlyph>;
-  fonts?: IconFont[];
-  light?: IconAssociations;
-  highContrast?: IconAssociations;
-  /** Lowercased file name -> language id (from contributes.languages). */
-  languageByFileName: Record<string, string>;
-  /** Lowercased extension without the dot -> language id. */
-  languageByExtension: Record<string, string>;
-}
 
 export type ColorThemeKind = 'light' | 'dark' | 'highContrast' | 'highContrastLight';
 

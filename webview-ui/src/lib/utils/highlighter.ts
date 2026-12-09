@@ -1,18 +1,6 @@
 import type { HighlighterCore, ThemedToken, LanguageRegistration, GrammarState } from 'shiki';
-
-/** Mirrors src/utils/color-theme.ts SyntaxTheme. */
-export interface SyntaxTheme {
-  name: string;
-  type: 'light' | 'dark';
-  colors: Record<string, string>;
-  tokenColors: unknown[];
-}
-
-/** VS Code language ids by file name / extension (from contributes.languages). */
-export interface LanguageMaps {
-  languageByFileName: Record<string, string>;
-  languageByExtension: Record<string, string>;
-}
+import type { LanguageMaps, SyntaxTheme } from '@shared/model/theme';
+export type { LanguageMaps, SyntaxTheme };
 
 export type GrammarRequester = (languageId: string) => Promise<LanguageRegistration[] | null>;
 

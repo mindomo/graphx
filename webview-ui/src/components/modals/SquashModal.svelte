@@ -6,6 +6,7 @@
   import { getVsCodeApi } from '../../lib/vscode-api';
   import type { Commit } from '../../lib/types';
   import { buildDefaultSquashMessage, buildSquashTodos } from '../../lib/utils/squash';
+  import { onMessage } from '../../lib/host';
 
   interface Props {
     /** Selected commits ordered oldest→newest (from getSquashChain). */
@@ -33,15 +34,11 @@
   const canSquash = $derived(rebaseCommits !== null && editedMessage.trim().length > 0);
 
   onMount(() => {
-    function handleMessage(event: MessageEvent) {
-      const msg = event.data;
-      if (msg?.type === 'rebaseCommitsData' && msg.payload?.base === base) {
-        rebaseCommits = msg.payload.commits as Commit[];
-      }
-    }
-    window.addEventListener('message', handleMessage);
+    const off = onMessage('rebaseCommitsData', msg => {
+      if (msg.payload.base === base) rebaseCommits = msg.payload.commits;
+    });
     vscode.postMessage({ type: 'getRebaseCommits', payload: { base } });
-    return () => window.removeEventListener('message', handleMessage);
+    return off;
   });
 
   function submit() {
