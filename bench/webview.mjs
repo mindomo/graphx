@@ -221,6 +221,25 @@ if (opt('files')) {
   }
 }
 
+// --modal: opening a dialog (the modals are lazy chunks): right after load, and
+// once the page has been idle (when they're preloaded).
+if (args.includes('--modal')) {
+  const cold = [], warm = [];
+  for (let run = 0; run <= runs; run++) {
+    await freshPage();
+    await evaluate(`__bench.load('log-${Math.min(...windows)}')`);
+    const c = await evaluate('__bench.modal()');
+    await freshPage();
+    await evaluate(`__bench.load('log-${Math.min(...windows)}')`);
+    await evaluate('new Promise(r => setTimeout(r, 1500))');
+    const w = await evaluate('__bench.modal()');
+    if (run > 0) { cold.push(c); warm.push(w); }
+  }
+  const sample = { modalColdMs: r1(median(cold)), modalWarmMs: r1(median(warm)) };
+  results.push(sample);
+  console.log(`  open a dialog: ${sample.modalColdMs} ms right after load, ${sample.modalWarmMs} ms once idle`);
+}
+
 // --diff 1000,3000: a file diff of that many lines in the details panel (plain text: no
 // highlighting in the harness).
 if (opt('diff')) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modals } from '../../lib/lazy-modals';
   import { shortHash } from '../../lib/utils/hash-abbrev.svelte';
   import { dateFormatStore } from '../../lib/stores/date-format.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -18,23 +19,10 @@
   import { graphColorsStore } from '../../lib/stores/graph-colors.svelte';
   import ContextMenu from '../common/ContextMenu.svelte';
   import type { MenuItem } from '../common/ContextMenu.svelte';
-  import InteractiveRebase from '../rebase/InteractiveRebase.svelte';
-  import PullAfterCheckoutModal from '../modals/PullAfterCheckoutModal.svelte';
-  import FastForwardModal from '../modals/FastForwardModal.svelte';
-  import WorktreeBlockedModal from '../modals/WorktreeBlockedModal.svelte';
-  import RebaseBranchModal from '../modals/RebaseBranchModal.svelte';
-  import CherryPickModal from '../modals/CherryPickModal.svelte';
-  import RevertModal from '../modals/RevertModal.svelte';
-  import AutosquashCommitModal from '../modals/AutosquashCommitModal.svelte';
-  import ResetModal from '../modals/ResetModal.svelte';
-  import CheckoutCommitModal from '../modals/CheckoutCommitModal.svelte';
-  import SquashModal from '../modals/SquashModal.svelte';
   import { modalStore } from '../../lib/stores/modals.svelte';
   import { bodyStore } from '../../lib/stores/bodies.svelte';
   import type { Commit, GraphLinkData, GraphPathData } from '../../lib/types';
   import { tooltip } from '../../lib/actions/tooltip';
-  import RebaseTargetModal from '../modals/RebaseTargetModal.svelte';
-  import DirtyActionModal from '../modals/DirtyActionModal.svelte';
   import type { DirtyPayload } from '../../lib/utils/dirty-payload';
   import { resolveDrop } from '../../lib/utils/dragDrop';
   import { computeNavigationTarget, computeScrollTop, computeJumpTarget, isRowOffscreen, type ScrollAlign } from '../../lib/graph-navigation';
@@ -1881,197 +1869,223 @@
 {/if}
 
 {#if interactiveRebaseBase}
-  <InteractiveRebase
-    base={interactiveRebaseBase}
-    branchName={branchStore.currentBranch?.name ?? 'HEAD'}
-    baseSubject={commitStore.getCommit(interactiveRebaseBase)?.subject ?? ''}
-    onClose={() => { interactiveRebaseBase = null; uiStore.exitMultiSelect(); contextMenuHash = null; }}
-  />
+  {#await modals.InteractiveRebase() then InteractiveRebase}
+    <InteractiveRebase
+      base={interactiveRebaseBase}
+      branchName={branchStore.currentBranch?.name ?? 'HEAD'}
+      baseSubject={commitStore.getCommit(interactiveRebaseBase)?.subject ?? ''}
+      onClose={() => { interactiveRebaseBase = null; uiStore.exitMultiSelect(); contextMenuHash = null; }}
+    />
+  {/await}
 {/if}
 
 {#if rebaseTargetBranches}
-  <RebaseTargetModal
-    branches={rebaseTargetBranches}
-    currentBranch={branchStore.currentBranch?.name ?? ''}
-    base={pendingRebaseBase ?? ''}
-    onConfirm={(branch, dirty) => {
-      rebaseTargetBranches = null;
-      vscode.postMessage({ type: 'checkout', payload: { ref: branch, ...dirty } });
-    }}
-    onClose={() => {
-      if (rebaseTargetBranches) {
+  {#await modals.RebaseTargetModal() then RebaseTargetModal}
+    <RebaseTargetModal
+      branches={rebaseTargetBranches}
+      currentBranch={branchStore.currentBranch?.name ?? ''}
+      base={pendingRebaseBase ?? ''}
+      onConfirm={(branch, dirty) => {
         rebaseTargetBranches = null;
-        pendingRebaseBase = null;
-        uiStore.exitMultiSelect();
-        contextMenuHash = null;
-      }
-    }}
-  />
+        vscode.postMessage({ type: 'checkout', payload: { ref: branch, ...dirty } });
+      }}
+      onClose={() => {
+        if (rebaseTargetBranches) {
+          rebaseTargetBranches = null;
+          pendingRebaseBase = null;
+          uiStore.exitMultiSelect();
+          contextMenuHash = null;
+        }
+      }}
+    />
+  {/await}
 {/if}
 
 {#if rebaseDirtyBranch}
-  <DirtyActionModal
-    title={t('dirtyAction.title')}
-    confirmLabel={t('dirtyAction.continue')}
-    onConfirm={(dirty: DirtyPayload) => {
-      const branch = rebaseDirtyBranch!;
-      rebaseDirtyBranch = null;
-      vscode.postMessage({ type: 'checkout', payload: { ref: branch, ...dirty } });
-    }}
-    onClose={() => {
-      if (rebaseDirtyBranch) {
+  {#await modals.DirtyActionModal() then DirtyActionModal}
+    <DirtyActionModal
+      title={t('dirtyAction.title')}
+      confirmLabel={t('dirtyAction.continue')}
+      onConfirm={(dirty: DirtyPayload) => {
+        const branch = rebaseDirtyBranch!;
         rebaseDirtyBranch = null;
-        pendingRebaseBase = null;
-        uiStore.exitMultiSelect();
-        contextMenuHash = null;
-      }
-    }}
-  />
+        vscode.postMessage({ type: 'checkout', payload: { ref: branch, ...dirty } });
+      }}
+      onClose={() => {
+        if (rebaseDirtyBranch) {
+          rebaseDirtyBranch = null;
+          pendingRebaseBase = null;
+          uiStore.exitMultiSelect();
+          contextMenuHash = null;
+        }
+      }}
+    />
+  {/await}
 {/if}
 
 {#if showResetModal}
-  <ResetModal
-    hash={resetTarget}
-    branchName={branchStore.currentBranch?.name ?? 'HEAD'}
-    onConfirm={(mode) => { vscode.postMessage({ type: 'reset', payload: { ref: resetTarget, mode } }); contextMenuHash = null; }}
-    onClose={() => { showResetModal = false; contextMenuHash = null; }}
-  />
+  {#await modals.ResetModal() then ResetModal}
+    <ResetModal
+      hash={resetTarget}
+      branchName={branchStore.currentBranch?.name ?? 'HEAD'}
+      onConfirm={(mode) => { vscode.postMessage({ type: 'reset', payload: { ref: resetTarget, mode } }); contextMenuHash = null; }}
+      onClose={() => { showResetModal = false; contextMenuHash = null; }}
+    />
+  {/await}
 {/if}
 
 {#if showRebaseModal}
-  <RebaseBranchModal
-    branch={branchStore.currentBranch?.name ?? 'current branch'}
-    onto={rebaseTarget}
-    onClose={() => { showRebaseModal = false; contextMenuHash = null; }}
-    onRebase={(options) => { showRebaseModal = false; contextMenuHash = null; vscode.postMessage({ type: 'rebase', payload: { onto: rebaseTarget, autostash: options.autostash, pushAfter: options.pushAfter } }); }}
-  />
+  {#await modals.RebaseBranchModal() then RebaseBranchModal}
+    <RebaseBranchModal
+      branch={branchStore.currentBranch?.name ?? 'current branch'}
+      onto={rebaseTarget}
+      onClose={() => { showRebaseModal = false; contextMenuHash = null; }}
+      onRebase={(options) => { showRebaseModal = false; contextMenuHash = null; vscode.postMessage({ type: 'rebase', payload: { onto: rebaseTarget, autostash: options.autostash, pushAfter: options.pushAfter } }); }}
+    />
+  {/await}
 {/if}
 
 {#if cherryPickTargets}
-  <CherryPickModal
-    commits={cherryPickTargets.map(hash => {
-      const c = commitStore.getCommit(hash);
-      return { hash, abbreviatedHash: c?.abbreviatedHash ?? shortHash(hash), subject: c?.subject ?? '' };
-    })}
-    branch={branchStore.currentBranch?.name ?? 'current branch'}
-    onClose={() => { cherryPickTargets = null; contextMenuHash = null; }}
-    onCherryPick={({ noCommit, pushAfter }) => {
-      // Snapshot the $state proxy into a plain array — posting the proxy
-      // directly throws DataCloneError and the message silently never sends.
-      const commits = [...cherryPickTargets!];
-      cherryPickTargets = null;
-      contextMenuHash = null;
-      if (commits.length > 1) {
-        uiStore.exitMultiSelect();
-        vscode.postMessage({ type: 'cherryPick', payload: { commit: commits[0], commits, noCommit, pushAfter } });
-      } else {
-        vscode.postMessage({ type: 'cherryPick', payload: { commit: commits[0], noCommit, pushAfter } });
-      }
-    }}
-  />
+  {#await modals.CherryPickModal() then CherryPickModal}
+    <CherryPickModal
+      commits={cherryPickTargets.map(hash => {
+        const c = commitStore.getCommit(hash);
+        return { hash, abbreviatedHash: c?.abbreviatedHash ?? shortHash(hash), subject: c?.subject ?? '' };
+      })}
+      branch={branchStore.currentBranch?.name ?? 'current branch'}
+      onClose={() => { cherryPickTargets = null; contextMenuHash = null; }}
+      onCherryPick={({ noCommit, pushAfter }) => {
+        // Snapshot the $state proxy into a plain array — posting the proxy
+        // directly throws DataCloneError and the message silently never sends.
+        const commits = [...cherryPickTargets!];
+        cherryPickTargets = null;
+        contextMenuHash = null;
+        if (commits.length > 1) {
+          uiStore.exitMultiSelect();
+          vscode.postMessage({ type: 'cherryPick', payload: { commit: commits[0], commits, noCommit, pushAfter } });
+        } else {
+          vscode.postMessage({ type: 'cherryPick', payload: { commit: commits[0], noCommit, pushAfter } });
+        }
+      }}
+    />
+  {/await}
 {/if}
 
 {#if showRevertModal}
-  <RevertModal
-    commit={revertTarget}
-    branch={branchStore.currentBranch?.name ?? 'current branch'}
-    onClose={() => { showRevertModal = false; contextMenuHash = null; }}
-    onRevert={({ noCommit, pushAfter }) => { showRevertModal = false; contextMenuHash = null; vscode.postMessage({ type: 'revert', payload: { commit: revertTarget, noCommit, pushAfter } }); }}
-  />
+  {#await modals.RevertModal() then RevertModal}
+    <RevertModal
+      commit={revertTarget}
+      branch={branchStore.currentBranch?.name ?? 'current branch'}
+      onClose={() => { showRevertModal = false; contextMenuHash = null; }}
+      onRevert={({ noCommit, pushAfter }) => { showRevertModal = false; contextMenuHash = null; vscode.postMessage({ type: 'revert', payload: { commit: revertTarget, noCommit, pushAfter } }); }}
+    />
+  {/await}
 {/if}
 
 {#if autosquashTarget}
-  <AutosquashCommitModal
-    mode={autosquashTarget.mode}
-    commit={autosquashTarget.hash}
-    subject={autosquashTarget.subject}
-    message={autosquashTarget.message}
-    onClose={() => { autosquashTarget = null; contextMenuHash = null; }}
-    onConfirm={(message) => {
-      const target = autosquashTarget!;
-      autosquashTarget = null;
-      contextMenuHash = null;
-      if (target.mode === 'amend') {
-        vscode.postMessage({ type: 'commitAmendFixup', payload: { commit: target.hash, message: message ?? '' } });
-      } else {
-        vscode.postMessage({ type: target.mode === 'fixup' ? 'commitFixup' : 'commitSquash', payload: { commit: target.hash } });
-      }
-    }}
-  />
+  {#await modals.AutosquashCommitModal() then AutosquashCommitModal}
+    <AutosquashCommitModal
+      mode={autosquashTarget.mode}
+      commit={autosquashTarget.hash}
+      subject={autosquashTarget.subject}
+      message={autosquashTarget.message}
+      onClose={() => { autosquashTarget = null; contextMenuHash = null; }}
+      onConfirm={(message) => {
+        const target = autosquashTarget!;
+        autosquashTarget = null;
+        contextMenuHash = null;
+        if (target.mode === 'amend') {
+          vscode.postMessage({ type: 'commitAmendFixup', payload: { commit: target.hash, message: message ?? '' } });
+        } else {
+          vscode.postMessage({ type: target.mode === 'fixup' ? 'commitFixup' : 'commitSquash', payload: { commit: target.hash } });
+        }
+      }}
+    />
+  {/await}
 {/if}
 
 {#if squashChain}
-  <SquashModal
-    chain={squashChain}
-    base={squashChain[0].parents[0]}
-    hasPushedCommits={!!branchStore.currentBranch?.upstream
-      && squashChain.some(c => !currentBranchLocalOnly.has(c.hash))}
-    onClose={() => { squashChain = null; uiStore.exitMultiSelect(); contextMenuHash = null; }}
-  />
+  {#await modals.SquashModal() then SquashModal}
+    <SquashModal
+      chain={squashChain}
+      base={squashChain[0].parents[0]}
+      hasPushedCommits={!!branchStore.currentBranch?.upstream
+        && squashChain.some(c => !currentBranchLocalOnly.has(c.hash))}
+      onClose={() => { squashChain = null; uiStore.exitMultiSelect(); contextMenuHash = null; }}
+    />
+  {/await}
 {/if}
 
 {#if showCheckoutCommitModal}
   {@const commitForHash = commitStore.getCommit(checkoutCommitHash)}
   {@const linkedBranches = commitForHash && !checkoutCommitDetached ? commitForHash.refs.filter(r => r.type === 'branch' || r.type === 'head').map(r => r.name) : []}
   {@const linkedRemoteBranches = commitForHash && !checkoutCommitDetached ? commitForHash.refs.filter(r => r.type === 'remote-branch' && r.name !== 'HEAD').map(r => ({ remote: r.remote!, name: r.name })) : []}
-  <CheckoutCommitModal
-    hash={checkoutCommitHash}
-    {linkedBranches}
-    {linkedRemoteBranches}
-    currentBranch={branchStore.currentBranch?.name}
-    onCheckout={(ref, dirty) => {
-      if (linkedBranches.includes(ref)) {
-        doCheckout(ref, false, dirty);
-      } else if (linkedRemoteBranches.some(rb => `${rb.remote}/${rb.name}` === ref)) {
-        const rb = linkedRemoteBranches.find(rb => `${rb.remote}/${rb.name}` === ref)!;
-        doCheckoutRemote(`${rb.remote}/${rb.name}`, rb.name, dirty);
-      } else {
-        doCheckout(ref, false, dirty);
-      }
-    }}
-    onClose={() => { showCheckoutCommitModal = false; }}
-  />
+  {#await modals.CheckoutCommitModal() then CheckoutCommitModal}
+    <CheckoutCommitModal
+      hash={checkoutCommitHash}
+      {linkedBranches}
+      {linkedRemoteBranches}
+      currentBranch={branchStore.currentBranch?.name}
+      onCheckout={(ref, dirty) => {
+        if (linkedBranches.includes(ref)) {
+          doCheckout(ref, false, dirty);
+        } else if (linkedRemoteBranches.some(rb => `${rb.remote}/${rb.name}` === ref)) {
+          const rb = linkedRemoteBranches.find(rb => `${rb.remote}/${rb.name}` === ref)!;
+          doCheckoutRemote(`${rb.remote}/${rb.name}`, rb.name, dirty);
+        } else {
+          doCheckout(ref, false, dirty);
+        }
+      }}
+      onClose={() => { showCheckoutCommitModal = false; }}
+    />
+  {/await}
 {/if}
 
 {#if showFastForwardModal}
-  <FastForwardModal
-    localBranch={fastForwardLocalBranch}
-    remote={fastForwardRemote}
-    isCurrentBranch={fastForwardLocalBranch === branchStore.currentBranch?.name}
-    onClose={() => { showFastForwardModal = false; }}
-    onConfirm={(noCheckout) => {
-      showFastForwardModal = false;
-      const local = fastForwardLocalBranch;
-      const remote = fastForwardRemote;
-      // A no-checkout fast-forward leaves the working tree alone, so the dirty
-      // (stash/clean) payload is irrelevant there.
-      const dp = noCheckout ? {} : { ...pendingCheckoutDirtyPayload };
-      pendingCheckoutDirtyPayload = {};
-      vscode.postMessage({ type: 'fastForward', payload: { local, remote, noCheckout, ...dp } });
-    }}
-  />
+  {#await modals.FastForwardModal() then FastForwardModal}
+    <FastForwardModal
+      localBranch={fastForwardLocalBranch}
+      remote={fastForwardRemote}
+      isCurrentBranch={fastForwardLocalBranch === branchStore.currentBranch?.name}
+      onClose={() => { showFastForwardModal = false; }}
+      onConfirm={(noCheckout) => {
+        showFastForwardModal = false;
+        const local = fastForwardLocalBranch;
+        const remote = fastForwardRemote;
+        // A no-checkout fast-forward leaves the working tree alone, so the dirty
+        // (stash/clean) payload is irrelevant there.
+        const dp = noCheckout ? {} : { ...pendingCheckoutDirtyPayload };
+        pendingCheckoutDirtyPayload = {};
+        vscode.postMessage({ type: 'fastForward', payload: { local, remote, noCheckout, ...dp } });
+      }}
+    />
+  {/await}
 {/if}
 
 {#if showPullAfterCheckoutModal}
-  <PullAfterCheckoutModal
-    branchName={pullAfterCheckoutRef}
-    behind={pullAfterCheckoutBehind}
-    onClose={() => { showPullAfterCheckoutModal = false; }}
-    onCheckoutOnly={() => { showPullAfterCheckoutModal = false; doCheckout(pullAfterCheckoutRef, false, pendingCheckoutDirtyPayload, true); }}
-    onCheckoutAndPull={() => { showPullAfterCheckoutModal = false; doCheckout(pullAfterCheckoutRef, true, pendingCheckoutDirtyPayload, true); }}
-  />
+  {#await modals.PullAfterCheckoutModal() then PullAfterCheckoutModal}
+    <PullAfterCheckoutModal
+      branchName={pullAfterCheckoutRef}
+      behind={pullAfterCheckoutBehind}
+      onClose={() => { showPullAfterCheckoutModal = false; }}
+      onCheckoutOnly={() => { showPullAfterCheckoutModal = false; doCheckout(pullAfterCheckoutRef, false, pendingCheckoutDirtyPayload, true); }}
+      onCheckoutAndPull={() => { showPullAfterCheckoutModal = false; doCheckout(pullAfterCheckoutRef, true, pendingCheckoutDirtyPayload, true); }}
+    />
+  {/await}
 {/if}
 
 {#if showWorktreeBlockedModal}
-  <WorktreeBlockedModal
-    branchRef={worktreeBlockedRef}
-    displayPath={worktreeBlockedPath}
-    onClose={() => { showWorktreeBlockedModal = false; }}
-    onOpenInNewWindow={() => {
-      vscode.postMessage({ type: 'openWorktreeInNewWindow', payload: { path: worktreeBlockedAbsPath } });
-      showWorktreeBlockedModal = false;
-    }}
-  />
+  {#await modals.WorktreeBlockedModal() then WorktreeBlockedModal}
+    <WorktreeBlockedModal
+      branchRef={worktreeBlockedRef}
+      displayPath={worktreeBlockedPath}
+      onClose={() => { showWorktreeBlockedModal = false; }}
+      onOpenInNewWindow={() => {
+        vscode.postMessage({ type: 'openWorktreeInNewWindow', payload: { path: worktreeBlockedAbsPath } });
+        showWorktreeBlockedModal = false;
+      }}
+    />
+  {/await}
 {/if}
 
 <style>

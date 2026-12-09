@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modals } from '../../lib/lazy-modals';
   import { shortHash } from '../../lib/utils/hash-abbrev.svelte';
   import { dismissOutside } from '../../lib/actions/dismiss-outside';
   import { onMount } from 'svelte';
@@ -6,8 +7,6 @@
   import { branchStore } from '../../lib/stores/branches.svelte';
   import { uiStore } from '../../lib/stores/ui.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import AddRemoteModal from '../modals/AddRemoteModal.svelte';
-  import NoRemotesErrorModal from '../modals/NoRemotesErrorModal.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
   import { modalStore } from '../../lib/stores/modals.svelte';
   import { commitStore } from '../../lib/stores/commits.svelte';
@@ -521,17 +520,21 @@
 </div>
 
 {#if showAddRemote}
-  <AddRemoteModal
-    onClose={() => { showAddRemote = false; }}
-    onAdd={(name, url) => { showAddRemote = false; vscode.postMessage({ type: 'addRemote', payload: { name, url } }); }}
-  />
+  {#await modals.AddRemoteModal() then AddRemoteModal}
+    <AddRemoteModal
+      onClose={() => { showAddRemote = false; }}
+      onAdd={(name, url) => { showAddRemote = false; vscode.postMessage({ type: 'addRemote', payload: { name, url } }); }}
+    />
+  {/await}
 {/if}
 
 {#if showNoRemotesError}
-  <NoRemotesErrorModal
-    onClose={() => { showNoRemotesError = false; }}
-    onAddRemote={() => { showNoRemotesError = false; showAddRemote = true; }}
-  />
+  {#await modals.NoRemotesErrorModal() then NoRemotesErrorModal}
+    <NoRemotesErrorModal
+      onClose={() => { showNoRemotesError = false; }}
+      onAddRemote={() => { showNoRemotesError = false; showAddRemote = true; }}
+    />
+  {/await}
 {/if}
 
 <style>

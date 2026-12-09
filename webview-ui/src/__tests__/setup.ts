@@ -51,8 +51,15 @@ if (typeof Element !== 'undefined') {
 // Each test gets a fresh outbox so assertions don't see leftovers from a
 // previous file's setup. Use `globalThis` rather than module-scope so the
 // helper survives the cross-file boundary vitest puts between tests.
-import { beforeEach } from 'vitest';
+import { beforeAll, beforeEach } from 'vitest';
 import { uiPrefs } from '../lib/stores/uiPrefs.svelte';
+import { preloadLazy } from '../lib/lazy';
+import '../lib/lazy-modals';
+
+// The modals and the markdown lexer are lazy chunks; loaded up front (after the
+// test file's imports registered theirs), they render as synchronously as the
+// static imports they replaced, so tests can open one and query it at once.
+beforeAll(() => preloadLazy());
 beforeEach(() => {
   globalThis.__postedMessages = [];
   uiPrefs.reset();

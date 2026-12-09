@@ -1,12 +1,11 @@
 <script lang="ts">
+  import { modals } from '../../lib/lazy-modals';
   import { dismissOutside } from '../../lib/actions/dismiss-outside';
   import { dateFormatStore } from '../../lib/stores/date-format.svelte';
   import { onMount, untrack } from 'svelte';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { t } from '../../lib/i18n/index.svelte';
   import ContextMenu from './ContextMenu.svelte';
-  import ResetModal from '../modals/ResetModal.svelte';
-  import CheckoutCommitModal from '../modals/CheckoutCommitModal.svelte';
   import { branchStore } from '../../lib/stores/branches.svelte';
   import { modalStore } from '../../lib/stores/modals.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
@@ -38,7 +37,8 @@
   } = $props();
 
   // ── 데이터 ──────────────────────────────────────────────
-  let entries       = $state<ReflogEntry[]>([]);
+  // Raw: replaced whole by each reflogData reply, never edited in place.
+  let entries       = $state.raw<ReflogEntry[]>([]);
   let loading       = $state(true);
   let hasMore       = $state(false);
   let loadingMore   = $state(false);
@@ -394,7 +394,7 @@
             <span class="reflog-msg truncate" use:tooltip={entry.message}><LinkifiedText text={displayMsg} /></span>
           </div>
           <div class="col-hash" use:tooltip={entry.hash}>{entry.shortHash}</div>
-          <div class="col-date" use:tooltip={dateFormatStore.long(entry.date)}>{dateFormatStore.relative(entry.date, 'narrow')}</div>
+          <div class="col-date" use:tooltip={() => dateFormatStore.long(entry.date)}>{dateFormatStore.relative(entry.date, 'narrow')}</div>
         </div>
       {/each}
 
@@ -425,21 +425,25 @@
 {/if}
 
 {#if showCheckoutModal}
-  <CheckoutCommitModal
-    hash={checkoutTarget}
-    onCheckout={(ref, dirty) => { vscode.postMessage({ type: 'checkout', payload: { ref, ...dirty } }); }}
-    onClose={() => { showCheckoutModal = false; }}
-  />
+  {#await modals.CheckoutCommitModal() then CheckoutCommitModal}
+    <CheckoutCommitModal
+      hash={checkoutTarget}
+      onCheckout={(ref, dirty) => { vscode.postMessage({ type: 'checkout', payload: { ref, ...dirty } }); }}
+      onClose={() => { showCheckoutModal = false; }}
+    />
+  {/await}
 {/if}
 
 {#if showResetModal}
-  <ResetModal
-    hash={resetTarget}
-    branchName={branchStore.currentBranch?.name ?? 'HEAD'}
-    defaultMode="hard"
-    onConfirm={(mode) => { vscode.postMessage({ type: 'reset', payload: { ref: resetTarget, mode } }); }}
-    onClose={() => { showResetModal = false; }}
-  />
+  {#await modals.ResetModal() then ResetModal}
+    <ResetModal
+      hash={resetTarget}
+      branchName={branchStore.currentBranch?.name ?? 'HEAD'}
+      defaultMode="hard"
+      onConfirm={(mode) => { vscode.postMessage({ type: 'reset', payload: { ref: resetTarget, mode } }); }}
+      onClose={() => { showResetModal = false; }}
+    />
+  {/await}
 {/if}
 
 </div><!-- /reflog-wrapper -->
@@ -788,6 +792,9 @@
     display: flex;
     align-items: center;
     height: 28px;
+    /* Rows out of view skip style, layout and paint (the list grows by 200 per
+       Load more). */
+    content-visibility: auto;
     border-bottom: 1px solid var(--border-color);
     position: relative;
     cursor: default;

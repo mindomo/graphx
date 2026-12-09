@@ -4,6 +4,7 @@
    * the sidebar graph (SidebarApp): everything driven by modalStore, plus the
    * few the extension opens directly (`showModal`, `tagDetailsData`).
    */
+  import { modals } from '../../lib/lazy-modals';
   import { onMount } from 'svelte';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { branchStore } from '../../lib/stores/branches.svelte';
@@ -12,35 +13,6 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { dragRebaseMessage, dragMergeMessage } from '../../lib/utils/dragDrop';
   import type { FlowConfig } from '../../lib/types';
-  import AddWorktreeModal from '../modals/AddWorktreeModal.svelte';
-  import AmendModal from '../modals/AmendModal.svelte';
-  import CheckoutRemoteModal from '../modals/CheckoutRemoteModal.svelte';
-  import CreateBranchModal from '../modals/CreateBranchModal.svelte';
-  import CreateTagModal from '../modals/CreateTagModal.svelte';
-  import DeleteBranchModal from '../modals/DeleteBranchModal.svelte';
-  import DeleteRemoteBranchModal from '../modals/DeleteRemoteBranchModal.svelte';
-  import DeleteRemoteTagModal from '../modals/DeleteRemoteTagModal.svelte';
-  import DeleteTagModal from '../modals/DeleteTagModal.svelte';
-  import DirtyActionModal from '../modals/DirtyActionModal.svelte';
-  import FetchModal from '../modals/FetchModal.svelte';
-  import FlowFinishModal from '../modals/FlowFinishModal.svelte';
-  import FlowInitModal from '../modals/FlowInitModal.svelte';
-  import FlowStartModal from '../modals/FlowStartModal.svelte';
-  import ManageRemotesModal from '../modals/ManageRemotesModal.svelte';
-  import MergeBranchModal from '../modals/MergeBranchModal.svelte';
-  import PullModal from '../modals/PullModal.svelte';
-  import PushModal from '../modals/PushModal.svelte';
-  import PushTagModal from '../modals/PushTagModal.svelte';
-  import RemoveWorktreeModal from '../modals/RemoveWorktreeModal.svelte';
-  import RenameBranchModal from '../modals/RenameBranchModal.svelte';
-  import SetUpstreamModal from '../modals/SetUpstreamModal.svelte';
-  import StashApplyModal from '../modals/StashApplyModal.svelte';
-  import StashDropModal from '../modals/StashDropModal.svelte';
-  import StashRenameModal from '../modals/StashRenameModal.svelte';
-  import StashRestoreModal from '../modals/StashRestoreModal.svelte';
-  import StashSaveModal from '../modals/StashSaveModal.svelte';
-  import TagDetailsModal from '../modals/TagDetailsModal.svelte';
-  import UserDetailsModal from '../modals/UserDetailsModal.svelte';
   import { onAnyMessage, type HostMessage } from '../../lib/host';
 
   const vscode = getVsCodeApi();
@@ -118,328 +90,386 @@
 </script>
 
 {#if modalStore.deleteBranch.show}
-  <DeleteBranchModal
-    branchName={modalStore.deleteBranch.name}
-    onClose={() => { modalStore.closeDeleteBranch(); }}
-    onDelete={(force, deleteWorktreePath, deleteRemote) => { const name = modalStore.deleteBranch.name; modalStore.closeDeleteBranch(); vscode.postMessage({ type: 'deleteBranch', payload: { name, force, worktreePath: deleteWorktreePath, deleteRemote } }); }}
-  />
+  {#await modals.DeleteBranchModal() then DeleteBranchModal}
+    <DeleteBranchModal
+      branchName={modalStore.deleteBranch.name}
+      onClose={() => { modalStore.closeDeleteBranch(); }}
+      onDelete={(force, deleteWorktreePath, deleteRemote) => { const name = modalStore.deleteBranch.name; modalStore.closeDeleteBranch(); vscode.postMessage({ type: 'deleteBranch', payload: { name, force, worktreePath: deleteWorktreePath, deleteRemote } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.deleteTag.show}
-  <DeleteTagModal
-    tagName={modalStore.deleteTag.name}
-    hasRemote={branchStore.remotes.length > 0}
-    onClose={() => { modalStore.closeDeleteTag(); }}
-    onDelete={(deleteRemote) => { const name = modalStore.deleteTag.name; modalStore.closeDeleteTag(); vscode.postMessage({ type: 'deleteTag', payload: { name } }); if (deleteRemote) vscode.postMessage({ type: 'deleteRemoteTag', payload: { name } }); }}
-  />
+  {#await modals.DeleteTagModal() then DeleteTagModal}
+    <DeleteTagModal
+      tagName={modalStore.deleteTag.name}
+      hasRemote={branchStore.remotes.length > 0}
+      onClose={() => { modalStore.closeDeleteTag(); }}
+      onDelete={(deleteRemote) => { const name = modalStore.deleteTag.name; modalStore.closeDeleteTag(); vscode.postMessage({ type: 'deleteTag', payload: { name } }); if (deleteRemote) vscode.postMessage({ type: 'deleteRemoteTag', payload: { name } }); }}
+    />
+  {/await}
 {/if}
 
 {#if showStashDropModal}
-  <StashDropModal
-    message={stashDropMessage}
-    onClose={() => { showStashDropModal = false; }}
-    onDrop={() => { showStashDropModal = false; vscode.postMessage({ type: 'stashDrop', payload: { index: stashDropIndex } }); }}
-  />
+  {#await modals.StashDropModal() then StashDropModal}
+    <StashDropModal
+      message={stashDropMessage}
+      onClose={() => { showStashDropModal = false; }}
+      onDrop={() => { showStashDropModal = false; vscode.postMessage({ type: 'stashDrop', payload: { index: stashDropIndex } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.stashApply.show}
-  <StashApplyModal
-    index={modalStore.stashApply.index}
-    message={modalStore.stashApply.message}
-    drop={modalStore.stashApply.drop}
-    targetBranch={branchStore.currentBranch?.name ?? 'current branch'}
-    onClose={() => { modalStore.closeStashApply(); }}
-    onApply={() => { const { index, drop } = modalStore.stashApply; modalStore.closeStashApply(); vscode.postMessage({ type: 'stashApply', payload: { index, drop } }); }}
-  />
+  {#await modals.StashApplyModal() then StashApplyModal}
+    <StashApplyModal
+      index={modalStore.stashApply.index}
+      message={modalStore.stashApply.message}
+      drop={modalStore.stashApply.drop}
+      targetBranch={branchStore.currentBranch?.name ?? 'current branch'}
+      onClose={() => { modalStore.closeStashApply(); }}
+      onApply={() => { const { index, drop } = modalStore.stashApply; modalStore.closeStashApply(); vscode.postMessage({ type: 'stashApply', payload: { index, drop } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.stashRestore.show}
-  <StashRestoreModal
-    index={modalStore.stashRestore.index}
-    message={modalStore.stashRestore.message}
-    paths={modalStore.stashRestore.paths}
-    onClose={() => { modalStore.closeStashRestore(); }}
-    onRestore={() => { const { index, paths } = modalStore.stashRestore; const plainPaths = [...paths]; modalStore.closeStashRestore(); vscode.postMessage({ type: 'restoreStashFiles', payload: { index, paths: plainPaths } }); }}
-  />
+  {#await modals.StashRestoreModal() then StashRestoreModal}
+    <StashRestoreModal
+      index={modalStore.stashRestore.index}
+      message={modalStore.stashRestore.message}
+      paths={modalStore.stashRestore.paths}
+      onClose={() => { modalStore.closeStashRestore(); }}
+      onRestore={() => { const { index, paths } = modalStore.stashRestore; const plainPaths = [...paths]; modalStore.closeStashRestore(); vscode.postMessage({ type: 'restoreStashFiles', payload: { index, paths: plainPaths } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.renameBranch.show}
-  <RenameBranchModal
-    oldName={modalStore.renameBranch.oldName}
-    onClose={() => { modalStore.closeRenameBranch(); }}
-    onRename={(newName) => { const oldName = modalStore.renameBranch.oldName; modalStore.closeRenameBranch(); vscode.postMessage({ type: 'renameBranch', payload: { oldName, newName } }); }}
-  />
+  {#await modals.RenameBranchModal() then RenameBranchModal}
+    <RenameBranchModal
+      oldName={modalStore.renameBranch.oldName}
+      onClose={() => { modalStore.closeRenameBranch(); }}
+      onRename={(newName) => { const oldName = modalStore.renameBranch.oldName; modalStore.closeRenameBranch(); vscode.postMessage({ type: 'renameBranch', payload: { oldName, newName } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.stashRename.show}
-  <StashRenameModal
-    index={modalStore.stashRename.index}
-    initialMessage={modalStore.stashRename.message}
-    onClose={() => { modalStore.closeStashRename(); }}
-    onRename={(message) => { const index = modalStore.stashRename.index; modalStore.closeStashRename(); vscode.postMessage({ type: 'stashRename', payload: { index, message } }); }}
-  />
+  {#await modals.StashRenameModal() then StashRenameModal}
+    <StashRenameModal
+      index={modalStore.stashRename.index}
+      initialMessage={modalStore.stashRename.message}
+      onClose={() => { modalStore.closeStashRename(); }}
+      onRename={(message) => { const index = modalStore.stashRename.index; modalStore.closeStashRename(); vscode.postMessage({ type: 'stashRename', payload: { index, message } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.merge.show}
-  <MergeBranchModal
-    source={modalStore.merge.source}
-    target={modalStore.merge.target}
-    canDeleteSource={branchStore.localBranches.some(b => b.name === modalStore.merge.source) && modalStore.merge.source !== branchStore.currentBranch?.name}
-    onClose={() => { modalStore.closeMerge(); }}
-    onMerge={(options) => { const branch = modalStore.merge.source; modalStore.closeMerge(); vscode.postMessage({ type: 'merge', payload: { branch, ...options } }); }}
-  />
+  {#await modals.MergeBranchModal() then MergeBranchModal}
+    <MergeBranchModal
+      source={modalStore.merge.source}
+      target={modalStore.merge.target}
+      canDeleteSource={branchStore.localBranches.some(b => b.name === modalStore.merge.source) && modalStore.merge.source !== branchStore.currentBranch?.name}
+      onClose={() => { modalStore.closeMerge(); }}
+      onMerge={(options) => { const branch = modalStore.merge.source; modalStore.closeMerge(); vscode.postMessage({ type: 'merge', payload: { branch, ...options } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.createBranch.show}
-  <CreateBranchModal
-    startPoint={modalStore.createBranch.startPoint}
-    subject={modalStore.createBranch.subject}
-    onClose={() => { modalStore.closeCreateBranch(); }}
-    onCreate={(name, startPoint, checkout, publish) => { modalStore.closeCreateBranch(); vscode.postMessage({ type: 'createBranch', payload: { name, startPoint, checkout, publish } }); }}
-  />
+  {#await modals.CreateBranchModal() then CreateBranchModal}
+    <CreateBranchModal
+      startPoint={modalStore.createBranch.startPoint}
+      subject={modalStore.createBranch.subject}
+      onClose={() => { modalStore.closeCreateBranch(); }}
+      onCreate={(name, startPoint, checkout, publish) => { modalStore.closeCreateBranch(); vscode.postMessage({ type: 'createBranch', payload: { name, startPoint, checkout, publish } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.createTag.show}
-  <CreateTagModal
-    startPoint={modalStore.createTag.ref}
-    subject={modalStore.createTag.subject}
-    onClose={() => { modalStore.closeCreateTag(); }}
-    onCreate={(name, message, startPoint, push) => { modalStore.closeCreateTag(); vscode.postMessage({ type: 'createTag', payload: { name, ref: startPoint, message: message || undefined } }); if (push) vscode.postMessage({ type: 'pushTag', payload: { name } }); }}
-  />
+  {#await modals.CreateTagModal() then CreateTagModal}
+    <CreateTagModal
+      startPoint={modalStore.createTag.ref}
+      subject={modalStore.createTag.subject}
+      onClose={() => { modalStore.closeCreateTag(); }}
+      onCreate={(name, message, startPoint, push) => { modalStore.closeCreateTag(); vscode.postMessage({ type: 'createTag', payload: { name, ref: startPoint, message: message || undefined } }); if (push) vscode.postMessage({ type: 'pushTag', payload: { name } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.stashSave.show}
-  <StashSaveModal
-    onClose={() => { modalStore.closeStashSave(); }}
-    onSave={(message, includeUntracked, keepIndex) => { modalStore.closeStashSave(); vscode.postMessage({ type: 'stashSave', payload: { message: message || undefined, includeUntracked, keepIndex } }); }}
-  />
+  {#await modals.StashSaveModal() then StashSaveModal}
+    <StashSaveModal
+      onClose={() => { modalStore.closeStashSave(); }}
+      onSave={(message, includeUntracked, keepIndex) => { modalStore.closeStashSave(); vscode.postMessage({ type: 'stashSave', payload: { message: message || undefined, includeUntracked, keepIndex } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.amend.show}
-  <AmendModal
-    hash={modalStore.amend.hash}
-    subject={modalStore.amend.subject}
-    message={modalStore.amend.message}
-    isPushed={modalStore.amend.isPushed}
-    onClose={() => { modalStore.closeAmend(); }}
-    onAmend={(opts) => { modalStore.closeAmend(); vscode.postMessage({ type: 'amendCommit', payload: opts }); }}
-  />
+  {#await modals.AmendModal() then AmendModal}
+    <AmendModal
+      hash={modalStore.amend.hash}
+      subject={modalStore.amend.subject}
+      message={modalStore.amend.message}
+      isPushed={modalStore.amend.isPushed}
+      onClose={() => { modalStore.closeAmend(); }}
+      onAmend={(opts) => { modalStore.closeAmend(); vscode.postMessage({ type: 'amendCommit', payload: opts }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.checkoutRemote.show}
-  <CheckoutRemoteModal
-    remoteName={modalStore.checkoutRemote.remoteName}
-    defaultLocalName={modalStore.checkoutRemote.localName}
-    dirty={modalStore.checkoutRemote.dirty}
-    onClose={() => { modalStore.closeCheckoutRemote(); }}
-    onCheckout={(localName, dirtyOption) => {
-      const remote = modalStore.checkoutRemote.remoteName;
-      const existingPayload = modalStore.checkoutRemote.dirtyPayload;
-      const wasDirty = modalStore.checkoutRemote.dirty;
-      modalStore.closeCheckoutRemote();
-      const dp = Object.keys(existingPayload).length > 0 ? existingPayload
-        : !wasDirty ? {}
-        : dirtyOption === 'keep' ? { merge: true }
-        : dirtyOption === 'stash' ? { stash: true, stashUntracked: true }
-        : dirtyOption === 'discard' ? { force: true, clean: true }
-        : {};
-      vscode.postMessage({ type: 'createBranch', payload: { name: localName, startPoint: remote, checkout: true, ...dp } });
-    }}
-  />
+  {#await modals.CheckoutRemoteModal() then CheckoutRemoteModal}
+    <CheckoutRemoteModal
+      remoteName={modalStore.checkoutRemote.remoteName}
+      defaultLocalName={modalStore.checkoutRemote.localName}
+      dirty={modalStore.checkoutRemote.dirty}
+      onClose={() => { modalStore.closeCheckoutRemote(); }}
+      onCheckout={(localName, dirtyOption) => {
+        const remote = modalStore.checkoutRemote.remoteName;
+        const existingPayload = modalStore.checkoutRemote.dirtyPayload;
+        const wasDirty = modalStore.checkoutRemote.dirty;
+        modalStore.closeCheckoutRemote();
+        const dp = Object.keys(existingPayload).length > 0 ? existingPayload
+          : !wasDirty ? {}
+          : dirtyOption === 'keep' ? { merge: true }
+          : dirtyOption === 'stash' ? { stash: true, stashUntracked: true }
+          : dirtyOption === 'discard' ? { force: true, clean: true }
+          : {};
+        vscode.postMessage({ type: 'createBranch', payload: { name: localName, startPoint: remote, checkout: true, ...dp } });
+      }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.setUpstream.show}
-  <SetUpstreamModal
-    branchName={modalStore.setUpstream.branchName}
-    currentUpstream={modalStore.setUpstream.currentUpstream}
-    onClose={() => { modalStore.closeSetUpstream(); }}
-    onSet={(remote, remoteBranch, createRemote) => { const branch = modalStore.setUpstream.branchName; modalStore.closeSetUpstream(); vscode.postMessage({ type: 'setUpstream', payload: { branch, remote, remoteBranch, createRemote } }); }}
-  />
+  {#await modals.SetUpstreamModal() then SetUpstreamModal}
+    <SetUpstreamModal
+      branchName={modalStore.setUpstream.branchName}
+      currentUpstream={modalStore.setUpstream.currentUpstream}
+      onClose={() => { modalStore.closeSetUpstream(); }}
+      onSet={(remote, remoteBranch, createRemote) => { const branch = modalStore.setUpstream.branchName; modalStore.closeSetUpstream(); vscode.postMessage({ type: 'setUpstream', payload: { branch, remote, remoteBranch, createRemote } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.pushTag.show}
-  <PushTagModal
-    tagName={modalStore.pushTag.tagName}
-    remotes={branchStore.remotes}
-    initialRemote={modalStore.pushTag.remote}
-    onClose={() => { modalStore.closePushTag(); }}
-    onPush={(remote) => { const name = modalStore.pushTag.tagName; modalStore.closePushTag(); vscode.postMessage({ type: 'pushTag', payload: { name, remote } }); }}
-  />
+  {#await modals.PushTagModal() then PushTagModal}
+    <PushTagModal
+      tagName={modalStore.pushTag.tagName}
+      remotes={branchStore.remotes}
+      initialRemote={modalStore.pushTag.remote}
+      onClose={() => { modalStore.closePushTag(); }}
+      onPush={(remote) => { const name = modalStore.pushTag.tagName; modalStore.closePushTag(); vscode.postMessage({ type: 'pushTag', payload: { name, remote } }); }}
+    />
+  {/await}
 {/if}
 
 {#if tagDetails}
-  <TagDetailsModal
-    name={tagDetails.name}
-    message={tagDetails.message}
-    onClose={() => { tagDetails = null; }}
-  />
+  {#await modals.TagDetailsModal() then TagDetailsModal}
+    <TagDetailsModal
+      name={tagDetails.name}
+      message={tagDetails.message}
+      onClose={() => { tagDetails = null; }}
+    />
+  {/await}
 {/if}
 
 {#if showDeleteRemoteTagModal}
-  <DeleteRemoteTagModal
-    tagName={deleteRemoteTagName}
-    onClose={() => { showDeleteRemoteTagModal = false; }}
-    onDelete={() => { showDeleteRemoteTagModal = false; vscode.postMessage({ type: 'deleteRemoteTag', payload: { name: deleteRemoteTagName } }); }}
-  />
+  {#await modals.DeleteRemoteTagModal() then DeleteRemoteTagModal}
+    <DeleteRemoteTagModal
+      tagName={deleteRemoteTagName}
+      onClose={() => { showDeleteRemoteTagModal = false; }}
+      onDelete={() => { showDeleteRemoteTagModal = false; vscode.postMessage({ type: 'deleteRemoteTag', payload: { name: deleteRemoteTagName } }); }}
+    />
+  {/await}
 {/if}
 
 {#if showAddWorktreeModal}
-  <AddWorktreeModal
-    defaultPath={addWorktreeDefaultPath}
-    startPoint={addWorktreeStartPoint}
-    onClose={() => { showAddWorktreeModal = false; }}
-    onAdd={(path, branch, newBranch) => { showAddWorktreeModal = false; vscode.postMessage({ type: 'worktreeAdd', payload: { path, branch, newBranch } }); }}
-  />
+  {#await modals.AddWorktreeModal() then AddWorktreeModal}
+    <AddWorktreeModal
+      defaultPath={addWorktreeDefaultPath}
+      startPoint={addWorktreeStartPoint}
+      onClose={() => { showAddWorktreeModal = false; }}
+      onAdd={(path, branch, newBranch) => { showAddWorktreeModal = false; vscode.postMessage({ type: 'worktreeAdd', payload: { path, branch, newBranch } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.dragAction}
-  <DirtyActionModal
-    title={t('dirtyAction.title')}
-    confirmLabel={t('dirtyAction.continue')}
-    onConfirm={(dirty) => {
-      const d = modalStore.dragAction!;
-      modalStore.closeDragAction();
-      vscode.postMessage(d.op === 'rebase'
-        ? dragRebaseMessage(d.source, d.target, dirty)
-        : dragMergeMessage(d.source, d.target, dirty));
-    }}
-    onClose={() => { modalStore.closeDragAction(); }}
-  />
+  {#await modals.DirtyActionModal() then DirtyActionModal}
+    <DirtyActionModal
+      title={t('dirtyAction.title')}
+      confirmLabel={t('dirtyAction.continue')}
+      onConfirm={(dirty) => {
+        const d = modalStore.dragAction!;
+        modalStore.closeDragAction();
+        vscode.postMessage(d.op === 'rebase'
+          ? dragRebaseMessage(d.source, d.target, dirty)
+          : dragMergeMessage(d.source, d.target, dirty));
+      }}
+      onClose={() => { modalStore.closeDragAction(); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.deleteRemoteBranch.show}
-  <DeleteRemoteBranchModal
-    remote={modalStore.deleteRemoteBranch.remote}
-    branchName={modalStore.deleteRemoteBranch.name}
-    onClose={() => { modalStore.closeDeleteRemoteBranch(); }}
-    onDelete={() => { const { remote, name } = modalStore.deleteRemoteBranch; modalStore.closeDeleteRemoteBranch(); vscode.postMessage({ type: 'deleteRemoteBranch', payload: { remote, name } }); }}
-  />
+  {#await modals.DeleteRemoteBranchModal() then DeleteRemoteBranchModal}
+    <DeleteRemoteBranchModal
+      remote={modalStore.deleteRemoteBranch.remote}
+      branchName={modalStore.deleteRemoteBranch.name}
+      onClose={() => { modalStore.closeDeleteRemoteBranch(); }}
+      onDelete={() => { const { remote, name } = modalStore.deleteRemoteBranch; modalStore.closeDeleteRemoteBranch(); vscode.postMessage({ type: 'deleteRemoteBranch', payload: { remote, name } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.removeWorktree.show}
-  <RemoveWorktreeModal
-    path={modalStore.removeWorktree.path}
-    branch={modalStore.removeWorktree.branch}
-    onClose={() => { modalStore.closeRemoveWorktree(); }}
-    onRemove={(deleteBranch) => { const { path, branch } = modalStore.removeWorktree; modalStore.closeRemoveWorktree(); vscode.postMessage({ type: 'worktreeRemove', payload: { path, deleteBranch: deleteBranch ? branch : undefined } }); }}
-  />
+  {#await modals.RemoveWorktreeModal() then RemoveWorktreeModal}
+    <RemoveWorktreeModal
+      path={modalStore.removeWorktree.path}
+      branch={modalStore.removeWorktree.branch}
+      onClose={() => { modalStore.closeRemoveWorktree(); }}
+      onRemove={(deleteBranch) => { const { path, branch } = modalStore.removeWorktree; modalStore.closeRemoveWorktree(); vscode.postMessage({ type: 'worktreeRemove', payload: { path, deleteBranch: deleteBranch ? branch : undefined } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.flowInit.show}
-  <FlowInitModal
-    onClose={() => { modalStore.closeFlowInit(); }}
-    onInit={(options) => {
-      modalStore.closeFlowInit();
-      vscode.postMessage({ type: 'flowInit', payload: options });
-    }}
-  />
+  {#await modals.FlowInitModal() then FlowInitModal}
+    <FlowInitModal
+      onClose={() => { modalStore.closeFlowInit(); }}
+      onInit={(options) => {
+        modalStore.closeFlowInit();
+        vscode.postMessage({ type: 'flowInit', payload: options });
+      }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.flowStart.show && flowConfig}
   {@const flowType = modalStore.flowStart.flowType}
   {@const prefix = flowType === 'feature' ? flowConfig.featurePrefix : flowType === 'release' ? flowConfig.releasePrefix : flowConfig.hotfixPrefix}
   {@const baseBranch = flowType === 'hotfix' ? flowConfig.productionBranch : flowConfig.developBranch}
-  <FlowStartModal
-    {flowType}
-    {prefix}
-    {baseBranch}
-    onClose={() => { modalStore.closeFlowStart(); }}
-    onStart={(name) => {
-      const ft = flowType;
-      modalStore.closeFlowStart();
-      vscode.postMessage({ type: 'flowAction', payload: { flowType: ft, action: 'start', name } });
-    }}
-  />
+  {#await modals.FlowStartModal() then FlowStartModal}
+    <FlowStartModal
+      {flowType}
+      {prefix}
+      {baseBranch}
+      onClose={() => { modalStore.closeFlowStart(); }}
+      onStart={(name) => {
+        const ft = flowType;
+        modalStore.closeFlowStart();
+        vscode.postMessage({ type: 'flowAction', payload: { flowType: ft, action: 'start', name } });
+      }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.fetch.show}
-  <FetchModal
-    remotes={branchStore.remotes}
-    initialRemote={modalStore.fetch.remote}
-    onClose={() => { modalStore.closeFetch(); }}
-    onFetch={(remote) => {
-      modalStore.closeFetch();
-      uiStore.operating = 'fetch';
-      vscode.postMessage({ type: 'fetch', payload: { remote, prune: true } });
-    }}
-  />
+  {#await modals.FetchModal() then FetchModal}
+    <FetchModal
+      remotes={branchStore.remotes}
+      initialRemote={modalStore.fetch.remote}
+      onClose={() => { modalStore.closeFetch(); }}
+      onFetch={(remote) => {
+        modalStore.closeFetch();
+        uiStore.operating = 'fetch';
+        vscode.postMessage({ type: 'fetch', payload: { remote, prune: true } });
+      }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.pull.show}
-  <PullModal
-    upstream={branchStore.currentBranch?.upstream ?? 'origin'}
-    currentBranch={branchStore.currentBranch?.name ?? 'current branch'}
-    onClose={() => { modalStore.closePull(); }}
-    onPull={({ rebase, stash }) => {
-      modalStore.closePull();
-      uiStore.operating = 'pull';
-      vscode.postMessage({ type: 'pull', payload: { rebase, stash } });
-    }}
-  />
+  {#await modals.PullModal() then PullModal}
+    <PullModal
+      upstream={branchStore.currentBranch?.upstream ?? 'origin'}
+      currentBranch={branchStore.currentBranch?.name ?? 'current branch'}
+      onClose={() => { modalStore.closePull(); }}
+      onPull={({ rebase, stash }) => {
+        modalStore.closePull();
+        uiStore.operating = 'pull';
+        vscode.postMessage({ type: 'pull', payload: { rebase, stash } });
+      }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.push.show}
   {@const hasUpstream = !!branchStore.currentBranch?.upstream && !branchStore.currentBranch?.upstreamGone}
   {@const pushBranchName = branchStore.currentBranch?.name ?? 'branch'}
-  <PushModal
-    branchName={pushBranchName}
-    {hasUpstream}
-    upstream={branchStore.currentBranch?.upstream ?? ''}
-    remotes={branchStore.remotes}
-    remoteBranches={branchStore.remoteBranches.map(b => b.name)}
-    initialRemote={modalStore.push.remote}
-    commit={modalStore.push.commit}
-    onClose={() => { modalStore.closePush(); }}
-    onPush={({ forceMode, setUpstream, remote, allTags, toUpstream }) => {
-      const force = forceMode === 'none' ? undefined : forceMode;
-      // Pushing to the tracked upstream stays a bare `git push` (git resolves
-      // the target); any other remote gets an explicit remote + refspec (#68).
-      const remoteArg = toUpstream ? undefined : remote;
-      const branchArg = toUpstream ? undefined : pushBranchName;
-      const commitArg = modalStore.push.commit?.hash;
-      modalStore.closePush();
-      uiStore.operating = 'push';
-      vscode.postMessage({ type: 'push', payload: commitArg
-        // Push up to here: only the remote matters; the backend targets the current branch.
-        ? { commit: commitArg, remote: remoteArg, force }
-        : { remote: remoteArg, branch: branchArg, force, setUpstream: !toUpstream && setUpstream } });
-      if (allTags) vscode.postMessage({ type: 'pushAllTags', payload: { remote } });
-    }}
-  />
+  {#await modals.PushModal() then PushModal}
+    <PushModal
+      branchName={pushBranchName}
+      {hasUpstream}
+      upstream={branchStore.currentBranch?.upstream ?? ''}
+      remotes={branchStore.remotes}
+      remoteBranches={branchStore.remoteBranches.map(b => b.name)}
+      initialRemote={modalStore.push.remote}
+      commit={modalStore.push.commit}
+      onClose={() => { modalStore.closePush(); }}
+      onPush={({ forceMode, setUpstream, remote, allTags, toUpstream }) => {
+        const force = forceMode === 'none' ? undefined : forceMode;
+        // Pushing to the tracked upstream stays a bare `git push` (git resolves
+        // the target); any other remote gets an explicit remote + refspec (#68).
+        const remoteArg = toUpstream ? undefined : remote;
+        const branchArg = toUpstream ? undefined : pushBranchName;
+        const commitArg = modalStore.push.commit?.hash;
+        modalStore.closePush();
+        uiStore.operating = 'push';
+        vscode.postMessage({ type: 'push', payload: commitArg
+          // Push up to here: only the remote matters; the backend targets the current branch.
+          ? { commit: commitArg, remote: remoteArg, force }
+          : { remote: remoteArg, branch: branchArg, force, setUpstream: !toUpstream && setUpstream } });
+        if (allTags) vscode.postMessage({ type: 'pushAllTags', payload: { remote } });
+      }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.manageRemotes.show}
-  <ManageRemotesModal
-    remotes={branchStore.remotes}
-    onClose={() => { modalStore.closeManageRemotes(); }}
-    onAdd={(name, url) => { vscode.postMessage({ type: 'addRemote', payload: { name, url } }); }}
-    onRemove={(name) => { vscode.postMessage({ type: 'removeRemote', payload: { name } }); }}
-    onSetUrl={(name, url) => { vscode.postMessage({ type: 'setRemoteUrl', payload: { name, url } }); }}
-    onOpenInBrowser={(name) => { vscode.postMessage({ type: 'openRemoteInBrowser', payload: { remote: name } }); }}
-  />
+  {#await modals.ManageRemotesModal() then ManageRemotesModal}
+    <ManageRemotesModal
+      remotes={branchStore.remotes}
+      onClose={() => { modalStore.closeManageRemotes(); }}
+      onAdd={(name, url) => { vscode.postMessage({ type: 'addRemote', payload: { name, url } }); }}
+      onRemove={(name) => { vscode.postMessage({ type: 'removeRemote', payload: { name } }); }}
+      onSetUrl={(name, url) => { vscode.postMessage({ type: 'setRemoteUrl', payload: { name, url } }); }}
+      onOpenInBrowser={(name) => { vscode.postMessage({ type: 'openRemoteInBrowser', payload: { remote: name } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.userDetails.show}
-  <UserDetailsModal
-    onClose={() => { modalStore.closeUserDetails(); }}
-    onSave={(scope, name, email) => { vscode.postMessage({ type: 'setUserDetails', payload: { scope, name, email } }); }}
-    onRemove={(scope) => { vscode.postMessage({ type: 'removeUserDetails', payload: { scope } }); }}
-  />
+  {#await modals.UserDetailsModal() then UserDetailsModal}
+    <UserDetailsModal
+      onClose={() => { modalStore.closeUserDetails(); }}
+      onSave={(scope, name, email) => { vscode.postMessage({ type: 'setUserDetails', payload: { scope, name, email } }); }}
+      onRemove={(scope) => { vscode.postMessage({ type: 'removeUserDetails', payload: { scope } }); }}
+    />
+  {/await}
 {/if}
 
 {#if modalStore.flowFinish.show && flowConfig}
-  <FlowFinishModal
-    flowType={modalStore.flowFinish.flowType}
-    branchName={modalStore.flowFinish.branchName}
-    config={flowConfig}
-    onClose={() => { modalStore.closeFlowFinish(); }}
-    onFinish={() => {
-      const ft = modalStore.flowFinish.flowType;
-      const bn = modalStore.flowFinish.branchName;
-      const prefix = ft === 'feature' ? flowConfig!.featurePrefix : ft === 'release' ? flowConfig!.releasePrefix : flowConfig!.hotfixPrefix;
-      const name = bn.replace(prefix, '');
-      modalStore.closeFlowFinish();
-      vscode.postMessage({ type: 'flowAction', payload: { flowType: ft, action: 'finish', name } });
-    }}
-  />
+  {#await modals.FlowFinishModal() then FlowFinishModal}
+    <FlowFinishModal
+      flowType={modalStore.flowFinish.flowType}
+      branchName={modalStore.flowFinish.branchName}
+      config={flowConfig}
+      onClose={() => { modalStore.closeFlowFinish(); }}
+      onFinish={() => {
+        const ft = modalStore.flowFinish.flowType;
+        const bn = modalStore.flowFinish.branchName;
+        const prefix = ft === 'feature' ? flowConfig!.featurePrefix : ft === 'release' ? flowConfig!.releasePrefix : flowConfig!.hotfixPrefix;
+        const name = bn.replace(prefix, '');
+        modalStore.closeFlowFinish();
+        vscode.postMessage({ type: 'flowAction', payload: { flowType: ft, action: 'finish', name } });
+      }}
+    />
+  {/await}
 {/if}

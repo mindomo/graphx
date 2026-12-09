@@ -11,6 +11,8 @@ webview-ui/tsconfig.json
 webview-ui/vite.config.ts
 webview-ui/vite.sidebar.config.ts
 webview-ui/vite.branches.config.ts
+webview-ui/vite.base.ts
+webview-ui/dist-bench/**
 webview-ui/svelte.config.js
 webview-ui/index.html
 node_modules/**

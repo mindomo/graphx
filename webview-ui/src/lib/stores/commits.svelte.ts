@@ -42,10 +42,11 @@ class CommitStore {
   notGitRepo = $state(false);
   // Graph view state (#95 Simplify + collapsed merges), owned by the extension.
   simplifyGraph = $state(false);
-  collapsedCount = $state<Record<string, number>>({});
-  simplifiedCount = $state<Record<string, number>>({});
-  hiddenHashes = $state<Set<string>>(new Set());
-  graphParents = $state<Record<string, string[]>>({});
+  // Raw: replaced whole with each log payload, never edited in place.
+  collapsedCount = $state.raw<Record<string, number>>({});
+  simplifiedCount = $state.raw<Record<string, number>>({});
+  hiddenHashes = $state.raw<Set<string>>(new Set());
+  graphParents = $state.raw<Record<string, string[]>>({});
   /** The full ref the graph shows alone (a branch label was clicked); null shows all branches. */
   focusBranch = $state<string | null>(null);
   /** The version of the log payload shown (CommitGraphData.version); Load more sends it as `have`. */

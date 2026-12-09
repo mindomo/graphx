@@ -1,0 +1,67 @@
+{
+  "label": "phase7-bundles",
+  "date": "2026-12-09T17:11:53.972Z",
+  "repo": "synthetic-100000",
+  "browser": "chrome.exe",
+  "runs": 5,
+  "results": [
+    {
+      "window": 200,
+      "rows": 48,
+      "nodes": 448,
+      "heapMB": 16.9,
+      "loadMs": 25,
+      "loadScriptMs": 10.9,
+      "loadLayoutMs": 2.8,
+      "loadStyleMs": 1.6,
+      "scrollTaskMsPerFrame": 2.4,
+      "scrollScriptMsPerFrame": 0.7,
+      "scrollLayoutMsPerFrame": 0.2,
+      "scrollStyleMsPerFrame": 0.3,
+      "frameP50": 17.8,
+      "frameP95": 18.3,
+      "frameMax": 19.4
+    },
+    {
+      "window": 1000,
+      "rows": 48,
+      "nodes": 448,
+      "heapMB": 27.3,
+      "loadMs": 25.7,
+      "loadScriptMs": 13.2,
+      "loadLayoutMs": 2.8,
+      "loadStyleMs": 1.9,
+      "scrollTaskMsPerFrame": 6.1,
+      "scrollScriptMsPerFrame": 2.1,
+      "scrollLayoutMsPerFrame": 0.7,
+      "scrollStyleMsPerFrame": 0.4,
+      "frameP50": 17.7,
+      "frameP95": 18.3,
+      "frameMax": 27.1
+    },
+    {
+      "window": 5000,
+      "rows": 48,
+      "nodes": 448,
+      "heapMB": 41.7,
+      "loadMs": 26.2,
+      "loadScriptMs": 12.7,
+      "loadLayoutMs": 1.7,
+      "loadStyleMs": 1.3,
+      "scrollTaskMsPerFrame": 5,
+      "scrollScriptMsPerFrame": 1.8,
+      "scrollLayoutMsPerFrame": 0.6,
+      "scrollStyleMsPerFrame": 0.4,
+      "frameP50": 17.8,
+      "frameP95": 18.5,
+      "frameMax": 33.7,
+      "appendMs": 31.5,
+      "appendScriptMs": 3.7,
+      "appendLayoutMs": 0.2
+    },
+    {
+      "modalColdMs": 2.6,
+      "modalWarmMs": 4.3
+    }
+  ]
+}

@@ -3,12 +3,14 @@ import type { BranchInfo, TagInfo, RemoteInfo, StashEntry, WorktreeInfo, BranchD
 const UNKNOWN_HEAD: HeadInfo = { detached: false, hash: '' };
 
 class BranchStore {
-  head = $state<HeadInfo>(UNKNOWN_HEAD);
-  branches = $state<BranchInfo[]>([]);
-  tags = $state<TagInfo[]>([]);
-  remotes = $state<RemoteInfo[]>([]);
-  stashes = $state<StashEntry[]>([]);
-  worktrees = $state<WorktreeInfo[]>([]);
+  // Raw: each update replaces the arrays whole (setData), and nothing edits
+  // them in place, so deep proxies over hundreds of refs would only cost.
+  head = $state.raw<HeadInfo>(UNKNOWN_HEAD);
+  branches = $state.raw<BranchInfo[]>([]);
+  tags = $state.raw<TagInfo[]>([]);
+  remotes = $state.raw<RemoteInfo[]>([]);
+  stashes = $state.raw<StashEntry[]>([]);
+  worktrees = $state.raw<WorktreeInfo[]>([]);
 
   // Derived so they only recompute when `branches` changes, not on every
   // access. currentBranch in particular is read many times while building a

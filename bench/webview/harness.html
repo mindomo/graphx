@@ -121,6 +121,16 @@
         await painted();
         return performance.now() - t0;
       },
+      /** Opens Create Branch as the extension does (showModal): ms until the dialog is in the DOM. */
+      async modal() {
+        const t0 = performance.now();
+        send({ type: 'showModal', payload: { modal: 'createBranch' } });
+        for (let i = 0; i < 500; i++) {
+          if (document.querySelector('[role="dialog"]')) return performance.now() - t0;
+          await new Promise(r => setTimeout(r, 2));
+        }
+        return -1;
+      },
       /** Element count per class of the biggest subtrees (debugging). */
       census() {
         const counts = {};
