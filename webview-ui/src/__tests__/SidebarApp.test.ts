@@ -57,6 +57,23 @@ describe('SidebarApp', () => {
     expect(container.querySelector('.col-author')).toBeNull();
   });
 
+  it('logAppend adds the new rows below the shown ones', async () => {
+    const { container } = render(SidebarApp);
+    const a = makeCommit('a'.repeat(40), 'first row');
+    postMsg('logData', logData([a], { version: 3, hasMore: true }));
+    await waitFor(() => expect(container.textContent).toContain('first row'));
+    const b = makeCommit('b'.repeat(40), 'appended row');
+    postMsg('logAppend', {
+      base: 3, version: 4, fromRow: 1, commits: [b],
+      dots: [{ center: { x: 0, y: 1 }, color: 0, type: 'default', localOnly: false, remoteTip: false }],
+      commitLeftMargin: [24], fromLink: 0, links: [], pathCount: 0, paths: [], hasMore: false,
+    });
+    await waitFor(() => expect(container.textContent).toContain('appended row'));
+    expect(container.textContent).toContain('first row');
+    expect(commitStore.version).toBe(4);
+    expect(commitStore.hasMore).toBe(false);
+  });
+
   it('double-click swaps the graph for the commit’s changed files, and Back returns', async () => {
     const { container, getByLabelText } = render(SidebarApp);
     const c = makeCommit('b'.repeat(40), 'pick me');

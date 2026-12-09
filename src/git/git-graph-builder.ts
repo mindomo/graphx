@@ -142,6 +142,15 @@ class PathHelper {
     return this.path;
   }
 
+  /** The path as end() would leave it, without ending this one (it goes on). */
+  endedCopy(x: number, y: number, halfH: number): GraphPath {
+    const copy: PathHelper = Object.create(PathHelper.prototype);
+    Object.assign(copy, this);
+    copy.path = { ...this.path, points: this.path.points.slice() };
+    copy.end(x, y, halfH);
+    return copy.path;
+  }
+
   /** Path ends at this row */
   end(x: number, y: number, halfH: number) {
     if (x > this.lastX) {
@@ -178,7 +187,7 @@ function buildUpstreamMap(branches: BranchInfo[]): Map<string, string> {
   return map;
 }
 
-function buildRemoteOnlyData(commits: Commit[], branches: BranchInfo[], hashIndex: Map<string, number>): { tipSet: Set<string>; allSet: Set<string> } {
+function buildRemoteOnlyData(commits: readonly Commit[], branches: BranchInfo[], hashIndex: Map<string, number>): { tipSet: Set<string>; allSet: Set<string> } {
   // upstream map: "origin/main" → local branch hash
   const upstreamMap = buildUpstreamMap(branches);
 
@@ -259,7 +268,7 @@ function buildRemoteOnlyData(commits: Commit[], branches: BranchInfo[], hashInde
 
 // ── Local-only detection ──
 
-function buildPushedSet(commits: Commit[], hashIndex: Map<string, number>): Set<string> {
+function buildPushedSet(commits: readonly Commit[], hashIndex: Map<string, number>): Set<string> {
   const pushed = new Set<string>();
   const queue: number[] = [];
 
@@ -309,172 +318,174 @@ function pickColor(unsolved: PathHelper[], overflow: { n: number }): number {
 
 // ── Main parse function (SourceGit CommitGraph.Parse port) ──
 
-export function buildFullGraph(
-  commits: Commit[],
-  branches: BranchInfo[] = [],
-  resolveBranchColor?: (refName: string) => string | undefined,
-  options: BuildGraphOptions = {},
-): FullGraphData {
-  const UNIT_W = 12;
-  const HALF_W = 6;
-  const UNIT_H = 1;
-  const HALF_H = 0.5;
+const UNIT_W = 12;
+const HALF_W = 6;
+const UNIT_H = 1;
+const HALF_H = 0.5;
 
-  const result: FullGraphData = {
-    paths: [],
-    links: [],
-    dots: [],
-    commitLeftMargin: [],
-  };
+/** A row's commit node as laid out; the rest of its dot is filled in by result(). */
+interface DotBase {
+  position: { x: number; y: number };
+  color: number;
+  /** The rail's pattern colour when the row was laid out (see result()). */
+  colorOverride: string | undefined;
+  /** The commit's own pattern colour as a branch tip. */
+  tipColor: string | undefined;
+  type: GraphDot['type'];
+  unreachable: boolean;
+  /** The rail carrying the commit (null for a root commit). */
+  rail: PathHelper | null;
+}
 
-  const unsolved: PathHelper[] = [];
-  const ended: PathHelper[] = [];
-  // Rotating fallback index for pickColor: advances each time the palette is
-  // fully in use so overflow lanes cycle through colors instead of all reusing 0.
-  const colorOverflow = { n: 0 };
-  // Track the rail (PathHelper) each dot sits on so we can backfill the dot's
-  // pattern color after the loop. A rail's override may be set by a tip that
-  // appears lower on the rail than commits already processed top-to-bottom;
-  // the path object is recolored retroactively, but the dots above it were
-  // already snapshotted, so we resolve them once the loop has finished.
-  const dotPaths: (PathHelper | null)[] = [];
+/**
+ * The graph laid out row by row, so a longer window of the same walk (Load
+ * more) continues from the last row instead of starting over: push() runs
+ * the lane assignment for the new rows; result() adds what looks at the
+ * whole window (remote-only and pushed commits, rail colours set by a tip
+ * lower down, folds, the lines still open at the bottom, bundling). The
+ * layout of rows 0..n-1 is the same whether they came in one push() or
+ * several. result() never changes what an earlier result() returned.
+ */
+export class GraphLayout {
+  private readonly unsolved: PathHelper[] = [];
   // Index `unsolved` by `.next` for O(1) merge-parent lookup. Matches `.find()`
   // "first wins" semantics: if multiple paths share the same `next`, the
   // earliest-inserted one is kept in the map.
-  const nextMap = new Map<string, PathHelper>();
-  const trackNext = (l: PathHelper) => { if (!nextMap.has(l.next)) nextMap.set(l.next, l); };
-  const untrackNext = (l: PathHelper) => { if (nextMap.get(l.next) === l) nextMap.delete(l.next); };
-  let offsetY = -HALF_H;
-  // Build the hash→index map once and share it across the two reachability
-  // passes below instead of letting each rebuild its own O(n) copy.
-  const hashIndex = new Map<string, number>();
-  for (let i = 0; i < commits.length; i++) {
-    hashIndex.set(commits[i].hash, i);
-  }
-  const { tipSet: remoteTipSet, allSet: remoteOnlySet } = buildRemoteOnlyData(commits, branches, hashIndex);
-  const pushedSet = buildPushedSet(commits, hashIndex);
+  private readonly nextMap = new Map<string, PathHelper>();
+  // Rotating fallback index for pickColor: advances each time the palette is
+  // fully in use so overflow lanes cycle through colors instead of all reusing 0.
+  private readonly colorOverflow = { n: 0 };
+  private offsetY = -HALF_H;
+  private readonly paths: GraphPath[] = [];
+  private readonly links: GraphLink[] = [];
+  private readonly dots: DotBase[] = [];
+  private readonly margins: number[] = [];
 
-  // Map each commit that is a (local or remote) branch tip to its pattern color.
-  // First matching ref on a commit wins; the resolver enforces config-order priority.
-  const tipColorMap = new Map<string, string>();
-  if (resolveBranchColor) {
+  constructor(private readonly resolveBranchColor?: (refName: string) => string | undefined) {}
+
+  /** Rows laid out so far. */
+  get rows(): number {
+    return this.dots.length;
+  }
+
+  private trackNext(l: PathHelper) { if (!this.nextMap.has(l.next)) this.nextMap.set(l.next, l); }
+  private untrackNext(l: PathHelper) { if (this.nextMap.get(l.next) === l) this.nextMap.delete(l.next); }
+
+  /** Lays out `commits` as the next rows. */
+  push(commits: readonly Commit[]): void {
+    const { unsolved } = this;
+    const ended: PathHelper[] = [];
+    // Next lane slot for an existing rail. When rails to its left end, a rail
+    // slides left at most one lane per row instead of jumping the whole gap in a
+    // single row: a multi-lane jump squeezes the curve almost flat, and every
+    // rail jumping in the same row piles into one horizontal band (#84).
+    const nextLaneX = (offsetX: number, l: PathHelper) =>
+      Math.max(offsetX + UNIT_W, l.lastX - UNIT_W);
+    // Lane slot for the rail that carries this row's commit. While the rails to
+    // its left are still sliding it holds its column, so its commits stay in a
+    // straight line instead of stepping left one lane per row with a wiggle at
+    // each node; once they have settled it moves to its compact slot in one go,
+    // so a lone rail never stays stranded on the right.
+    const commitLaneX = (offsetX: number, compactX: number, l: PathHelper) =>
+      offsetX + UNIT_W === compactX ? compactX : Math.max(offsetX + UNIT_W, l.lastX);
+
     for (const commit of commits) {
-      for (const ref of commit.refs) {
-        if (ref.type !== 'branch' && ref.type !== 'remote-branch') continue;
-        const c = resolveBranchColor(ref.name);
-        if (c) { tipColorMap.set(commit.hash, c); break; }
-      }
-    }
-  }
+      let major: PathHelper | null = null;
+      this.offsetY += UNIT_H;
+      const offsetY = this.offsetY;
 
-  // Next lane slot for an existing rail. When rails to its left end, a rail
-  // slides left at most one lane per row instead of jumping the whole gap in a
-  // single row: a multi-lane jump squeezes the curve almost flat, and every
-  // rail jumping in the same row piles into one horizontal band (#84).
-  const nextLaneX = (offsetX: number, l: PathHelper) =>
-    Math.max(offsetX + UNIT_W, l.lastX - UNIT_W);
-  // Lane slot for the rail that carries this row's commit. While the rails to
-  // its left are still sliding it holds its column, so its commits stay in a
-  // straight line instead of stepping left one lane per row with a wiggle at
-  // each node; once they have settled it moves to its compact slot in one go,
-  // so a lone rail never stays stranded on the right.
-  const commitLaneX = (offsetX: number, compactX: number, l: PathHelper) =>
-    offsetX + UNIT_W === compactX ? compactX : Math.max(offsetX + UNIT_W, l.lastX);
+      let offsetX = 4 - HALF_W;
+      // Where offsetX would be if every rail so far sat in its compact slot.
+      let compactX = offsetX;
+      const maxOffsetOld = unsolved.length > 0 ? unsolved[unsolved.length - 1].lastX : offsetX + UNIT_W;
 
-  for (const commit of commits) {
-    let major: PathHelper | null = null;
-    offsetY += UNIT_H;
-
-    let offsetX = 4 - HALF_W;
-    // Where offsetX would be if every rail so far sat in its compact slot.
-    let compactX = offsetX;
-    const maxOffsetOld = unsolved.length > 0 ? unsolved[unsolved.length - 1].lastX : offsetX + UNIT_W;
-
-    for (const l of unsolved) {
-      if (l.next === commit.hash) {
-        if (major === null) {
-          compactX += UNIT_W;
-          offsetX = commitLaneX(offsetX, compactX, l);
-          major = l;
-          if (commit.parents.length > 0) {
-            untrackNext(major);
-            major.next = commit.parents[0];
-            trackNext(major);
-            major.goto(offsetX, offsetY, HALF_H);
-            // Nothing reachable has a reflog-only parent, so a rail only ever
-            // turns from reflog-only to reachable, at its first reachable commit.
-            if (major.path.unreachable && !commit.unreachable) result.paths.push(major.restart());
+      for (const l of unsolved) {
+        if (l.next === commit.hash) {
+          if (major === null) {
+            compactX += UNIT_W;
+            offsetX = commitLaneX(offsetX, compactX, l);
+            major = l;
+            if (commit.parents.length > 0) {
+              this.untrackNext(major);
+              major.next = commit.parents[0];
+              this.trackNext(major);
+              major.goto(offsetX, offsetY, HALF_H);
+              // Nothing reachable has a reflog-only parent, so a rail only ever
+              // turns from reflog-only to reachable, at its first reachable commit.
+              if (major.path.unreachable && !commit.unreachable) this.paths.push(major.restart());
+            } else {
+              major.end(offsetX, offsetY, HALF_H);
+              ended.push(l);
+            }
           } else {
-            major.end(offsetX, offsetY, HALF_H);
+            l.end(major.lastX, offsetY, HALF_H);
             ended.push(l);
           }
         } else {
-          l.end(major.lastX, offsetY, HALF_H);
-          ended.push(l);
+          compactX += UNIT_W;
+          offsetX = nextLaneX(offsetX, l);
+          l.pass(offsetX, offsetY, HALF_H);
         }
-      } else {
-        compactX += UNIT_W;
-        offsetX = nextLaneX(offsetX, l);
-        l.pass(offsetX, offsetY, HALF_H);
       }
-    }
 
-    // Remove ended paths in a single O(n) pass
-    if (ended.length > 0) {
-      const toRemove = new Set(ended);
-      let w = 0;
-      for (let r = 0; r < unsolved.length; r++) {
-        if (!toRemove.has(unsolved[r])) unsolved[w++] = unsolved[r];
+      // Remove ended paths in a single O(n) pass
+      if (ended.length > 0) {
+        const toRemove = new Set(ended);
+        let w = 0;
+        for (let r = 0; r < unsolved.length; r++) {
+          if (!toRemove.has(unsolved[r])) unsolved[w++] = unsolved[r];
+        }
+        unsolved.length = w;
+        for (const e of ended) this.untrackNext(e);
+        ended.length = 0;
       }
-      unsolved.length = w;
-      for (const e of ended) untrackNext(e);
-      ended.length = 0;
-    }
 
-    // New branch head
-    if (major === null) {
-      offsetX += UNIT_W;
-      if (commit.parents.length > 0) {
-        major = new PathHelper(commit.parents[0], pickColor(unsolved, colorOverflow), { x: offsetX, y: offsetY });
-        if (commit.unreachable) major.path.unreachable = true;
-        unsolved.push(major);
-        trackNext(major);
-        result.paths.push(major.path);
+      // New branch head
+      if (major === null) {
+        offsetX += UNIT_W;
+        if (commit.parents.length > 0) {
+          major = new PathHelper(commit.parents[0], pickColor(unsolved, this.colorOverflow), { x: offsetX, y: offsetY });
+          if (commit.unreachable) major.path.unreachable = true;
+          unsolved.push(major);
+          this.trackNext(major);
+          this.paths.push(major.path);
+        }
       }
-    }
 
-    // Pattern color: recolor this commit's rail. The tip sets it once; first set
-    // wins so the topmost tip on a shared rail takes precedence.
-    if (major && tipColorMap.size > 0 && major.path.colorOverride === undefined) {
-      const override = tipColorMap.get(commit.hash);
-      if (override) major.path.colorOverride = override;
-    }
+      // Pattern color: the first (local or remote) branch ref on the commit with
+      // one; the resolver enforces config-order priority. It recolors this
+      // commit's rail once: first set wins, so the topmost tip on a shared rail
+      // takes precedence.
+      let tipColor: string | undefined;
+      if (this.resolveBranchColor) {
+        for (const ref of commit.refs) {
+          if (ref.type !== 'branch' && ref.type !== 'remote-branch') continue;
+          tipColor = this.resolveBranchColor(ref.name);
+          if (tipColor) break;
+        }
+      }
+      if (major && tipColor && major.path.colorOverride === undefined) major.path.colorOverride = tipColor;
 
-    // Dot
-    const position = { x: major?.lastX ?? offsetX, y: offsetY };
-    const dotColor = major?.path.color ?? 0;
-    // For parentless (root) commits major is null and carries no path; fall back to tipColorMap.
-    const dotColorOverride = major?.path.colorOverride ?? tipColorMap.get(commit.hash);
-    const isRemoteOnly = remoteOnlySet.has(commit.hash);
-    const isLocalOnly = !pushedSet.has(commit.hash);
-    let dotType: GraphDot['type'] = 'default';
-    if (commit.refs.some(r => r.type === 'head')) dotType = 'head';
-    else if (commit.parents.length > 1) dotType = 'merge';
-    const dot: GraphDot = { center: position, color: dotColor, colorOverride: dotColorOverride, type: dotType, localOnly: isLocalOnly, remoteTip: isRemoteOnly };
-    const fold = options.foldState?.get(commit.hash);
-    if (fold) {
-      dot.fold = fold;
-      dot.foldKind = options.foldKind?.get(commit.hash) ?? 'merge';
-    }
-    if (commit.unreachable) dot.unreachable = true;
-    result.dots.push(dot);
-    dotPaths.push(major);
+      // Dot
+      const position = { x: major?.lastX ?? offsetX, y: offsetY };
+      let dotType: GraphDot['type'] = 'default';
+      if (commit.refs.some(r => r.type === 'head')) dotType = 'head';
+      else if (commit.parents.length > 1) dotType = 'merge';
+      this.dots.push({
+        position,
+        color: major?.path.color ?? 0,
+        // For parentless (root) commits major is null and carries no path; fall back to the tip's colour.
+        colorOverride: major?.path.colorOverride ?? tipColor,
+        tipColor,
+        type: dotType,
+        unreachable: !!commit.unreachable,
+        rail: major,
+      });
 
-    // Merge parents - skip for remote-tip commits unless they are merge commits
-    if (!remoteTipSet.has(commit.hash) || commit.parents.length > 1) {
+      // Merge parents
       for (let j = 1; j < commit.parents.length; j++) {
         const parentHash = commit.parents[j];
-        const parent = nextMap.get(parentHash);
+        const parent = this.nextMap.get(parentHash);
 
         if (parent) {
           // Existing path → create link
@@ -486,43 +497,88 @@ export function buildFullGraph(
             colorOverride: parent.path.colorOverride,
           };
           if (commit.unreachable) link.unreachable = true;
-          result.links.push(link);
+          this.links.push(link);
         } else {
           // New path for merge parent
           offsetX += UNIT_W;
-          const l = new PathHelper(parentHash, pickColor(unsolved, colorOverflow), position, { x: offsetX, y: position.y + HALF_H });
+          const l = new PathHelper(parentHash, pickColor(unsolved, this.colorOverflow), position, { x: offsetX, y: position.y + HALF_H });
           if (commit.unreachable) l.path.unreachable = true;
           unsolved.push(l);
-          trackNext(l);
-          result.paths.push(l.path);
+          this.trackNext(l);
+          this.paths.push(l.path);
         }
       }
+
+      this.margins.push(Math.max(offsetX, maxOffsetOld) + HALF_W + 2);
+    }
+  }
+
+  /**
+   * The graph of the rows laid out so far. `commits` are those rows (the same
+   * commits push() was given; the Working Changes row may have new counts).
+   */
+  result(commits: readonly Commit[], branches: BranchInfo[] = [], options: BuildGraphOptions = {}): FullGraphData {
+    const rows = this.rows;
+    if (commits.length !== rows) throw new Error(`GraphLayout.result: ${commits.length} commits for ${rows} rows`);
+    const hashIndex = new Map<string, number>();
+    for (let i = 0; i < rows; i++) hashIndex.set(commits[i].hash, i);
+    const { allSet: remoteOnlySet } = buildRemoteOnlyData(commits, branches, hashIndex);
+    const pushedSet = buildPushedSet(commits, hashIndex);
+
+    const dots: GraphDot[] = new Array(rows);
+    for (let i = 0; i < rows; i++) {
+      const base = this.dots[i];
+      const hash = commits[i].hash;
+      // A rail's colour may be set by a tip lower on it than this commit, so
+      // it is read now rather than when the row was laid out: the node matches
+      // its line. Root commits (no rail) keep their own tip colour.
+      const colorOverride = base.rail?.path.colorOverride ?? base.tipColor ?? base.colorOverride;
+      const dot: GraphDot = {
+        center: base.position,
+        color: base.color,
+        colorOverride,
+        type: base.type,
+        localOnly: !pushedSet.has(hash),
+        remoteTip: remoteOnlySet.has(hash),
+      };
+      const fold = options.foldState?.get(hash);
+      if (fold) {
+        dot.fold = fold;
+        dot.foldKind = options.foldKind?.get(hash) ?? 'merge';
+      }
+      if (base.unreachable) dot.unreachable = true;
+      dots[i] = dot;
     }
 
-    result.commitLeftMargin.push(Math.max(offsetX, maxOffsetOld) + HALF_W + 2);
-  }
+    // Lines still open end at the bottom of the graph, on their own rail
+    // (path.lastX) rather than on their position in the `unsolved` array (the
+    // two only coincidentally line up). Copies: the open paths go on when
+    // more rows are pushed.
+    const open = new Map<GraphPath, GraphPath>();
+    const endY = (rows - 0.5) * UNIT_H;
+    for (const l of this.unsolved) {
+      if (l.path.points.length === 1 && Math.abs(l.path.points[0].y - endY) < 0.0001) {
+        open.set(l.path, { ...l.path, points: l.path.points.slice() });
+        continue;
+      }
+      open.set(l.path, l.endedCopy(l.lastX, endY + HALF_H, HALF_H));
+    }
+    const paths = open.size > 0 ? this.paths.map(p => open.get(p) ?? p) : this.paths.slice();
 
-  // Backfill dot overrides from each rail's final color. Dots are 1:1 with
-  // commits in order; a dot on a rail whose override was set after the dot was
-  // created (a tip lower on the same rail) now picks up the rail color, so the
-  // node matches its line. Root commits (no rail) fall back to tipColorMap.
-  for (let i = 0; i < result.dots.length; i++) {
-    const override = dotPaths[i]?.path.colorOverride ?? tipColorMap.get(commits[i].hash);
-    if (override) result.dots[i].colorOverride = override;
+    const result: FullGraphData = { paths, links: this.links.slice(), dots, commitLeftMargin: this.margins.slice() };
+    return options.bundleIdleLanes ? bundleIdleLanes(result) : result;
   }
+}
 
-  // End remaining paths at the bottom of the graph. End them on their own rail
-  // (path.lastX) rather than on their position in the `unsolved` array — the two
-  // only coincidentally line up, so the array-index form bent the trailing line
-  // sideways when they didn't.
-  for (let i = 0; i < unsolved.length; i++) {
-    const path = unsolved[i];
-    const endY = (commits.length - 0.5) * UNIT_H;
-    if (path.path.points.length === 1 && Math.abs(path.path.points[0].y - endY) < 0.0001) continue;
-    path.end(path.lastX, endY + HALF_H, HALF_H);
-  }
-
-  return options.bundleIdleLanes ? bundleIdleLanes(result) : result;
+export function buildFullGraph(
+  commits: Commit[],
+  branches: BranchInfo[] = [],
+  resolveBranchColor?: (refName: string) => string | undefined,
+  options: BuildGraphOptions = {},
+): FullGraphData {
+  const layout = new GraphLayout(resolveBranchColor);
+  layout.push(commits);
+  return layout.result(commits, branches, options);
 }
 
 // ── Legacy adapter: convert FullGraphData to GraphNode[] for existing rendering ──

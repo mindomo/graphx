@@ -8,12 +8,14 @@
 // need a browser and come with the renderer work (rewrite plan, Phase 5).
 import { GitService } from '../src/git/git-service';
 import { applyGraphFilters } from '../src/git/commit-filter';
-import { buildFullGraph } from '../src/git/git-graph-builder';
+import { buildFullGraph, GraphLayout, type FullGraphData } from '../src/git/git-graph-builder';
 import type { BranchInfo, Commit, LogOptions } from '../src/git/types';
 import { RepoState } from '../src/repo/repo-state';
 import { ALL_DOMAINS } from '../src/repo/domains';
 import { uncommittedRowFromCounts } from '../src/git/service/history';
 import type { LogCursor } from '../src/git/log-cursor';
+import { diffGraph } from '../shared/graph/append';
+import type { CommitGraphData } from '../shared/model/graph';
 import { resolveGitDirs } from '../src/services/file-watcher-helpers';
 
 export interface Sample {
@@ -39,13 +41,17 @@ const now = () => performance.now();
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 /** MainPanel.buildLogPayload without the vscode-bound parts (colour overrides). */
-function layoutAndPayload(commits: Commit[], branches: BranchInfo[], limit: number) {
+/** MainPanel.buildLogPayload; `kept` = the GraphLayout of a prefix of these rows (layoutRows), continued. */
+function layoutAndPayload(commits: Commit[], branches: BranchInfo[], limit: number, kept?: GraphLayout): CommitGraphData {
   const filtered = applyGraphFilters(commits, { collapsed: new Set(), simplify: false });
-  const layout = buildFullGraph(filtered.commits, branches, undefined, {
-    foldState: filtered.foldState,
-    foldKind: filtered.foldKind,
-    bundleIdleLanes: true,
-  });
+  const options = { foldState: filtered.foldState, foldKind: filtered.foldKind, bundleIdleLanes: true };
+  let layout: FullGraphData;
+  if (kept) {
+    kept.push(filtered.commits.slice(kept.rows));
+    layout = kept.result(filtered.commits, branches, options);
+  } else {
+    layout = buildFullGraph(filtered.commits, branches, undefined, options);
+  }
   return {
     commits: filtered.commits, hasMore: true, currentLimit: limit, graph: [],
     paths: layout.paths, links: layout.links, dots: layout.dots, commitLeftMargin: layout.commitLeftMargin,
@@ -66,14 +72,19 @@ async function logPageWithRepoState(git: GitService, state: RepoState, options: 
   return git.logPage({ ...options, stashes, workingChanges, tagRefs });
 }
 
-/** Load more: MainPanel.loadLogWindow continuing the walk, then the whole window's layout and payload. */
-async function loadMore(loaded: { commits: Commit[]; cursor: LogCursor | null }, n: number): Promise<StepResult> {
-  if (!loaded.cursor) throw new Error('no cursor: the window is the whole history');
+type Loaded = { commits: Commit[]; cursor: LogCursor | null; posted: CommitGraphData | null; layout: GraphLayout | null };
+
+/** Load more: MainPanel.loadLogWindow continuing the walk, the window's layout, and the logAppend against what was posted. */
+async function loadMore(loaded: Loaded, n: number): Promise<StepResult> {
+  if (!loaded.cursor || !loaded.posted || !loaded.layout) throw new Error('no cursor: the window is the whole history');
   const t0 = now();
   const page = await loaded.cursor.take(n);
   const commits = [...loaded.commits, ...page.commits];
   const t1 = now();
-  return finish(t0, t1, layoutAndPayload(commits, [], commits.length), commits.length);
+  const next = layoutAndPayload(commits, [], commits.length, loaded.layout);
+  const delta = diffGraph(loaded.posted, next, 1, 2);
+  if (!delta) throw new Error('Load more was not an append');
+  return finish(t0, t1, delta, commits.length);
 }
 
 /** A window of `limit` rows walked from the top (first load, or after a refresh). */
@@ -190,11 +201,16 @@ export async function runSuite(
     // Load more: the next page read from the paused walk of the loaded window
     // (the whole window is still laid out and posted: Phase 5).
     for (const w of [1000, opts.windows[opts.windows.length - 1]]) {
-      let loaded: { commits: Commit[]; cursor: LogCursor | null } = { commits: [], cursor: null };
+      // Nothing to load more when the window is the whole history.
+      const probe = await logPageWithRepoState(git, state, { limit: w, sortOrder: 'topological' });
+      probe.cursor?.close();
+      if (!probe.hasMore) continue;
+      let loaded: Loaded = { commits: [], cursor: null, posted: null, layout: null };
       await measure(`load more (+${LOAD_MORE} after ${w})`, () => loadMore(loaded, LOAD_MORE), async () => {
         loaded.cursor?.close();
         const page = await logPageWithRepoState(git, state, { limit: w, sortOrder: 'topological' });
-        loaded = { commits: page.commits, cursor: page.cursor };
+        const layout = new GraphLayout();
+        loaded = { commits: page.commits, cursor: page.cursor, layout, posted: layoutAndPayload(page.commits, [], w, layout) };
       });
       loaded.cursor?.close();
     }

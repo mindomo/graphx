@@ -5,9 +5,10 @@ import { GitService, GitError } from '../git/git-service';
 import { formatGitError, isAuthFailure, transportFromRemoteUrl } from '../git/git-error-formatter';
 import { samePath } from '../utils/path';
 import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readInteractiveRebaseMode, readShowReflogCommits, readShowSignatureStatus, readAvatarMode, readDateFormat, readCommitDetailsDefaultTab, readDiffEncoding, readGraphStyle, readAutoWriteCommitGraph, readBundleParallelLines } from '../utils/config';
-import { buildFullGraph, type FullGraphData } from '../git/git-graph-builder';
+import { buildFullGraph, GraphLayout, type BuildGraphOptions, type FullGraphData } from '../git/git-graph-builder';
 import { uncommittedRowFromCounts } from '../git/service/history';
 import type { LogCursor } from '../git/log-cursor';
+import { diffGraph } from '@shared/graph/append';
 
 type LogPage = { commits: Commit[]; hasMore: boolean; cursor: LogCursor | null };
 import { applyGraphFilters, expandableMerges, SIMPLIFIED } from '../git/commit-filter';
@@ -96,6 +97,19 @@ function viewHost(view: vscode.WebviewView): GraphHost {
   };
 }
 
+/**
+ * Whether `rows` begins with the commits of `prefix` (the same objects; the
+ * Working Changes row may have been swapped for new counts, which doesn't
+ * change its layout).
+ */
+function startsWith(rows: readonly Commit[], prefix: readonly Commit[]): boolean {
+  if (rows.length < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    if (rows[i] !== prefix[i] && !(rows[i].hash === 'UNCOMMITTED' && prefix[i].hash === 'UNCOMMITTED')) return false;
+  }
+  return true;
+}
+
 /** A failure as the user sees it. GitError: its stderr, without the "git xxx failed (exit N):" prefix. */
 function describeError(err: unknown): string {
   return err instanceof GitError ? formatGitError(err.stderr) : err instanceof Error ? err.message : String(err);
@@ -150,6 +164,11 @@ export class MainPanel {
   private rawLog: { commits: Commit[]; branches: BranchInfo[]; hasMore: boolean; remoteFilter: string[] | undefined; branchFilter: string[] | undefined; focus: string | undefined; limit: number } | null = null;
   /** Layout of the unfiltered rawLog, reused when every view filter is off. */
   private fullGraphCache: { raw: Commit[]; data: FullGraphData } | null = null;
+  /** The lane assignment of the last laid-out rows, continued by layoutRows. */
+  private graphLayout: { layout: GraphLayout; rows: Commit[]; colorKey: string } | null = null;
+  /** The last log payload posted (its `version`): getLog replies may be a delta against it. */
+  private posted: CommitGraphData | null = null;
+  private logVersion = 0;
   /** The walk behind rawLog, paused after its last commit: Load more reads on from it. */
   private logCursor: { cursor: LogCursor; key: string } | null = null;
   private logSequence = 0;
@@ -632,6 +651,8 @@ export class MainPanel {
     this.collapsedMerges.clear();
     this.rawLog = null;
     this.fullGraphCache = null;
+    this.graphLayout = null;
+    this.posted = null;
     this.dropLogCursor();
 
     this.detachRepo();
@@ -896,10 +917,12 @@ export class MainPanel {
           this.repo.state.branches(),
         ]);
         if (seq !== this.logSequence) return;
-        this.post({
-          type: 'logData',
-          payload: this.buildLogPayload(commits, logBranches, hasMore, effectiveFilter, effectiveBranchFilter, requestedLimit),
-        });
+        const prev = this.posted;
+        const payload = this.buildLogPayload(commits, logBranches, hasMore, effectiveFilter, effectiveBranchFilter, requestedLimit);
+        // Load more: the webview has `prev`, so only the rows below it (and
+        // the line tails reaching them) go over.
+        const delta = prev && message.payload.have === prev.version ? diffGraph(prev, payload, prev.version!, payload.version!) : null;
+        this.post(delta ? { type: 'logAppend', payload: delta } : { type: 'logData', payload });
       },
       setSimplifyGraph: async (message) => {
         this.simplifyGraph = message.payload.enabled === true;
@@ -970,8 +993,10 @@ export class MainPanel {
             dots: pinnedGraph.dots,
             commitLeftMargin: pinnedGraph.commitLeftMargin,
             pinnedHash: found.hash,
+            version: ++this.logVersion,
           },
         });
+        this.posted = null;
       },
       getBranches: async () => {
         await this.repo.state.settled();
@@ -1286,7 +1311,7 @@ export class MainPanel {
     } else if (filtered.commits === commits && this.fullGraphCache?.raw === commits) {
       layout = this.fullGraphCache.data;
     } else {
-      layout = buildFullGraph(filtered.commits, branches, this.makeBranchColorResolver(), {
+      layout = this.layoutRows(filtered.commits, branches, {
         foldState: filtered.foldState,
         foldKind: filtered.foldKind,
         bundleIdleLanes: readBundleParallelLines(),
@@ -1329,7 +1354,29 @@ export class MainPanel {
     if (filtered.hiddenBy.size > 0) payload.hiddenHashes = [...filtered.hiddenBy.keys()];
     if (graphParents) payload.graphParents = graphParents;
     if (viewOnly) payload.viewOnly = true;
+    payload.version = ++this.logVersion;
+    this.posted = payload;
     return payload;
+  }
+
+  /**
+   * The layout of `rows`: continued from the last one when `rows` starts
+   * with the rows laid out then (Load more), so only the new rows go through
+   * the lane assignment; laid out from the top otherwise.
+   */
+  private layoutRows(rows: Commit[], branches: BranchInfo[], options: BuildGraphOptions): FullGraphData {
+    const colorKey = JSON.stringify(vscode.workspace.getConfiguration('gitGraphPlus').get('branchColors') ?? null);
+    const kept = this.graphLayout;
+    let layout: GraphLayout;
+    if (kept && kept.colorKey === colorKey && rows.length >= kept.layout.rows && startsWith(rows, kept.rows)) {
+      layout = kept.layout;
+      layout.push(rows.slice(layout.rows));
+    } else {
+      layout = new GraphLayout(this.makeBranchColorResolver());
+      layout.push(rows);
+    }
+    this.graphLayout = { layout, rows, colorKey };
+    return layout.result(rows, branches, options);
   }
 
   /**

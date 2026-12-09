@@ -23,6 +23,7 @@
   import CommitFilesPanel, { type ChangedFile } from './components/sidebar/CommitFilesPanel.svelte';
   import SharedModals from './components/layout/SharedModals.svelte';
   import { onAnyMessage, type HostMessage } from './lib/host';
+  import type { CommitGraphData } from './lib/types';
 
   const vscode = getVsCodeApi();
 
@@ -81,27 +82,37 @@
     // The sidebar never shows the details panel.
     uiStore.showBottomPanel = false;
 
+    /** A log payload: a logData, or a logAppend applied to the shown one. */
+    function onLogData(payload: CommitGraphData) {
+      if (payload.remoteFilter !== undefined) remoteFilter = payload.remoteFilter;
+      commitStore.setData(payload);
+      if (uiStore.selectedCommitHash && !commitStore.getCommit(uiStore.selectedCommitHash)) uiStore.selectCommit(null);
+      signatureStore.retryMissing();
+      if (payload.pinnedHash) {
+        uiStore.pinnedHash = payload.pinnedHash;
+        uiStore.selectCommit(payload.pinnedHash);
+        requestReveal(payload.pinnedHash);
+      } else {
+        uiStore.pinnedHash = null;
+        if (pendingRevealHash) {
+          const hash = pendingRevealHash;
+          pendingRevealHash = null;
+          showInGraph(hash);
+        }
+      }
+    }
+
     function handleMessage(msg: HostMessage) {
       if (!msg || typeof msg.type !== 'string') return;
       switch (msg.type) {
         case 'logData':
-          if (msg.payload.remoteFilter !== undefined) remoteFilter = msg.payload.remoteFilter;
-          commitStore.setData(msg.payload);
-          if (uiStore.selectedCommitHash && !commitStore.getCommit(uiStore.selectedCommitHash)) uiStore.selectCommit(null);
-          signatureStore.retryMissing();
-          if (msg.payload.pinnedHash) {
-            uiStore.pinnedHash = msg.payload.pinnedHash;
-            uiStore.selectCommit(msg.payload.pinnedHash);
-            requestReveal(msg.payload.pinnedHash);
-          } else {
-            uiStore.pinnedHash = null;
-            if (pendingRevealHash) {
-              const hash = pendingRevealHash;
-              pendingRevealHash = null;
-              showInGraph(hash);
-            }
-          }
+          onLogData(msg.payload);
           break;
+        case 'logAppend': {
+          const data = commitStore.appendData(msg.payload);
+          if (data) onLogData(data);
+          break;
+        }
         case 'workingChanges':
           commitStore.setWorkingChanges(msg.payload.row);
           break;

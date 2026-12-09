@@ -2,6 +2,7 @@
 // both sides (request/response calls are in rpc.ts). Types only.
 import type { BranchData, DiffData, Commit, WorktreeInfo, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
 import type { CommitGraphData } from '../model/graph';
+import type { GraphAppendData } from '../graph/append';
 import type { FileIconTheme, LanguageMaps, SyntaxTheme, ThemeKind } from '../model/theme';
 
 export interface TreeSettings { indent: number; renderIndentGuides: 'none' | 'onHover' | 'always' }
@@ -44,7 +45,10 @@ export type WebviewMessage =
     refresh?: boolean;
     /** Keep the current branch/remote filters (`branches`/`remoteFilter` are ignored):
      *  Load more and branch focus, whose senders don't know the filters. */
-    keepFilters?: boolean } }
+    keepFilters?: boolean;
+    /** The log payload version the webview holds (CommitGraphData.version):
+     *  the reply may then be a `logAppend` against it. */
+    have?: number } }
   | { type: 'getBranches' }
   | { type: 'getRepoList' }
   | { type: 'checkout'; payload: { ref: string; pullAfter?: boolean; force?: boolean; merge?: boolean; stash?: boolean; stashUntracked?: boolean; clean?: boolean } }
@@ -173,6 +177,10 @@ export type WebviewMessage =
 // Messages from Extension → Webview
 export type ExtensionMessage =
   | { type: 'logData'; payload: CommitGraphData }
+  /** A getLog reply as a change to the payload the webview has (`have`):
+   *  rows added below (Load more). Applied with applyGraphAppend, then
+   *  handled like logData; a webview not at `base` asks for the log again. */
+  | { type: 'logAppend'; payload: GraphAppendData }
   /** The Working Changes row's new counts (a save, a stage): the webview
    *  swaps just that row; the graph's layout doesn't depend on it. */
   | { type: 'workingChanges'; payload: { row: Commit } }

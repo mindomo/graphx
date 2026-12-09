@@ -1,6 +1,7 @@
 import type { Commit, GraphNode, CommitGraphData, GraphPathData, GraphLinkData, GraphDotData } from '../types';
 import { getVsCodeApi } from '../vscode-api';
 import { setAbbrevLength } from '../utils/hash-abbrev.svelte';
+import { applyGraphAppend, type GraphAppendData } from '@shared/graph/append';
 
 export interface WorkingChangeCounts {
   staged: number;
@@ -47,6 +48,10 @@ class CommitStore {
   graphParents = $state<Record<string, string[]>>({});
   /** The full ref the graph shows alone (a branch label was clicked); null shows all branches. */
   focusBranch = $state<string | null>(null);
+  /** The version of the log payload shown (CommitGraphData.version); Load more sends it as `have`. */
+  version: number | undefined = undefined;
+  /** That payload, for the fields outside the rows (logAppend keeps them). */
+  private shown: CommitGraphData | null = null;
 
   /** Commits with parents as the graph draws them (across hidden commits).
    *  For topology walks only; git actions and details use `commits`. */
@@ -72,7 +77,31 @@ class CommitStore {
     return m;
   });
 
+  /**
+   * The payload a logAppend makes of the one shown, or null when the webview
+   * isn't at its `base` (then the whole log is asked for again).
+   */
+  appendData(delta: GraphAppendData): CommitGraphData | null {
+    if (!this.shown || this.version !== delta.base) {
+      getVsCodeApi().postMessage({ type: 'getLog', payload: { limit: delta.currentLimit || this.currentLimit || undefined, keepFilters: true } });
+      return null;
+    }
+    const prev: CommitGraphData = {
+      ...this.shown,
+      commits: this.commits,
+      graph: this.graphNodes,
+      paths: this.paths,
+      links: this.links,
+      dots: this.dots,
+      commitLeftMargin: this.commitLeftMargin,
+    };
+    return applyGraphAppend(prev, delta);
+  }
+
   setData(data: CommitGraphData) {
+    this.version = data.version;
+    // Without the row arrays: they live in the fields below.
+    this.shown = { ...data, commits: [], graph: [], paths: [], links: [], dots: [], commitLeftMargin: [] };
     this.commits = data.commits;
     // git lengthens %h past the repo's abbreviation only to keep a hash
     // unique, so the shortest one is that abbreviation.

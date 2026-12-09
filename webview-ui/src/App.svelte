@@ -28,6 +28,7 @@
   import { syntaxStore } from './lib/stores/syntax.svelte';
   import { warmHighlighterLanguages } from './lib/utils/highlighter';
   import { onAnyMessage, type HostMessage } from './lib/host';
+  import type { CommitGraphData } from './lib/types';
 
   // Banners slide in and out, unless the OS asks for reduced motion.
   const bannerSlideMs = $derived(prefersReducedMotion.current ? 0 : 150);
@@ -123,32 +124,42 @@
   }
 
   onMount(() => {
+    /** A log payload: a logData, or a logAppend applied to the shown one. */
+    function onLogData(payload: CommitGraphData) {
+      if (payload.remoteFilter !== undefined) remoteFilter = payload.remoteFilter;
+      if (payload.branches !== undefined) branchFilter = payload.branches;
+      commitStore.setData(payload);
+      pruneInvalidSelection();
+      // Let a failed signature batch retry for rows still on screen.
+      signatureStore.retryMissing();
+      if (payload.pinnedHash) {
+        // "Show in Graph" landed a pinned slice: select and scroll to the commit.
+        uiStore.pinnedHash = payload.pinnedHash;
+        // selectCommit, not selectSingle: a reveal must never toggle the
+        // selection off when the commit is already selected.
+        uiStore.selectCommit(payload.pinnedHash);
+        requestReveal(payload.pinnedHash);
+      } else {
+        // A normal payload ends any pinned view.
+        uiStore.pinnedHash = null;
+        if (pendingRevealHash) {
+          const hash = pendingRevealHash;
+          pendingRevealHash = null;
+          handleShowInGraph(hash);
+        }
+      }
+    }
+
     function handleMessage(msg: HostMessage) {
       switch (msg.type) {
         case 'logData':
-          if (msg.payload.remoteFilter !== undefined) remoteFilter = msg.payload.remoteFilter;
-          if (msg.payload.branches !== undefined) branchFilter = msg.payload.branches;
-          commitStore.setData(msg.payload);
-          pruneInvalidSelection();
-          // Let a failed signature batch retry for rows still on screen.
-          signatureStore.retryMissing();
-          if (msg.payload.pinnedHash) {
-            // "Show in Graph" landed a pinned slice: select and scroll to the commit.
-            uiStore.pinnedHash = msg.payload.pinnedHash;
-            // selectCommit, not selectSingle: a reveal must never toggle the
-            // selection off when the commit is already selected.
-            uiStore.selectCommit(msg.payload.pinnedHash);
-            requestReveal(msg.payload.pinnedHash);
-          } else {
-            // A normal payload ends any pinned view.
-            uiStore.pinnedHash = null;
-            if (pendingRevealHash) {
-              const hash = pendingRevealHash;
-              pendingRevealHash = null;
-              handleShowInGraph(hash);
-            }
-          }
+          onLogData(msg.payload);
           break;
+        case 'logAppend': {
+          const data = commitStore.appendData(msg.payload);
+          if (data) onLogData(data);
+          break;
+        }
         case 'workingChanges':
           commitStore.setWorkingChanges(msg.payload.row);
           break;

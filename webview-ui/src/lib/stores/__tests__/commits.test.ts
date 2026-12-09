@@ -214,3 +214,50 @@ describe('commitStore.setWorkingChanges', () => {
     expect(commitStore.commits.map(c => c.hash)).toEqual(['a']);
   });
 });
+
+describe('commitStore.appendData (logAppend)', () => {
+  const dot = (row: number) => ({ center: { x: 10, y: row + 0.5 }, color: 0, type: 'default' as const, localOnly: false, remoteTip: false });
+
+  it('rebuilds the payload from the shown one: kept rows, new rows, extended line tails', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map(makeCommit);
+    const kept = { points: [{ x: 22, y: 0.5 }, { x: 22, y: 1 }], color: 2 };
+    commitStore.setData({
+      commits: [a, b], graph: [], version: 4, remoteFilter: ['origin'], hasMore: true, currentLimit: 2,
+      paths: [{ points: [{ x: 10, y: 0.5 }, { x: 10, y: 2 }], color: 1 }, kept],
+      links: [], dots: [dot(0), dot(1)], commitLeftMargin: [18, 18],
+    });
+    const data = commitStore.appendData({
+      base: 4, version: 5, fromRow: 2, commits: [c], dots: [dot(2)], commitLeftMargin: [18],
+      fromLink: 0, links: [], pathCount: 2, hasMore: false, currentLimit: 3,
+      paths: [{ index: 0, keep: 1, points: [{ x: 10, y: 3 }], color: 1 }],
+    })!;
+    expect(data.commits).toEqual([a, b, c]);
+    expect(data.commits[0]).toBe(a);
+    expect(data.paths![0].points).toEqual([{ x: 10, y: 0.5 }, { x: 10, y: 3 }]);
+    expect(data.paths![1]).toBe(kept);
+    expect(data.dots).toHaveLength(3);
+    expect(data).toMatchObject({ version: 5, remoteFilter: ['origin'], hasMore: false, currentLimit: 3 });
+  });
+
+  it('keeps a Working Changes row swapped in since', () => {
+    const row = { ...makeCommit('UNCOMMITTED'), body: '{"staged":0,"unstaged":1,"files":1}' };
+    commitStore.setData({ commits: [makeCommit('UNCOMMITTED'), makeCommit('a')], graph: [], version: 1, dots: [dot(0), dot(1)], commitLeftMargin: [18, 18] });
+    commitStore.setWorkingChanges(row);
+    const data = commitStore.appendData({
+      base: 1, version: 2, fromRow: 2, commits: [makeCommit('b')], dots: [dot(2)], commitLeftMargin: [18],
+      fromLink: 0, links: [], pathCount: 0, paths: [], hasMore: false,
+    })!;
+    expect(data.commits[0]).toBe(row);
+  });
+
+  it('asks for the whole log when it is not at the base version', () => {
+    commitStore.setData({ commits: [makeCommit('a')], graph: [], version: 7, currentLimit: 1 });
+    globalThis.__postedMessages.length = 0;
+    const data = commitStore.appendData({
+      base: 6, version: 8, fromRow: 1, commits: [makeCommit('b')], dots: [], commitLeftMargin: [],
+      fromLink: 0, links: [], pathCount: 0, paths: [], hasMore: false, currentLimit: 2,
+    });
+    expect(data).toBeNull();
+    expect(globalThis.__postedMessages.map(m => m.data)).toEqual([{ type: 'getLog', payload: { limit: 2, keepFilters: true } }]);
+  });
+});

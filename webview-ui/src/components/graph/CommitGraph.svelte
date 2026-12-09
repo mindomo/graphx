@@ -29,7 +29,7 @@
   import CheckoutCommitModal from '../modals/CheckoutCommitModal.svelte';
   import SquashModal from '../modals/SquashModal.svelte';
   import { modalStore } from '../../lib/stores/modals.svelte';
-  import type { Commit, GraphStyle, GraphLinkData } from '../../lib/types';
+  import type { Commit, GraphStyle, GraphLinkData, GraphPathData } from '../../lib/types';
   import { tooltip } from '../../lib/actions/tooltip';
   import { getSquashChain } from '../../lib/utils/squash';
   import { chainBranches } from '../../lib/utils/branchChain';
@@ -728,7 +728,21 @@
 
   // Path geometry never changes, only which paths are on screen does. Precompute the
   // SVG "d" string once per path (on data change) so scrolling never rebuilds them.
-  let pathDs = $derived(displayPaths.map(p => buildPathD(p.points, uiStore.graphStyle)));
+  // Cached per path object: a logAppend keeps the objects of the paths it
+  // didn't change, so only the changed ones are rebuilt. The key holds every
+  // input of buildPathD (read here, so the derived tracks them on cache hits too).
+  let pathDCache: { key: string; map: WeakMap<GraphPathData, string> } = { key: '', map: new WeakMap() };
+  let pathDs = $derived.by(() => {
+    const style = uiStore.graphStyle;
+    const key = `${style}|${GUTTER_W}|${LANE_SHIFT}|${X_SCALE}|${ROW_HEIGHT}`;
+    if (pathDCache.key !== key) pathDCache = { key, map: new WeakMap() };
+    const { map } = pathDCache;
+    return displayPaths.map(p => {
+      let d = map.get(p);
+      if (d === undefined) { d = buildPathD(p.points, style); map.set(p, d); }
+      return d;
+    });
+  });
   // Miter joins keep angular elbows sharp; rounded mode leaves the attribute unset (prior DOM).
   let lineJoin = $derived(uiStore.graphStyle === 'angular' ? ('miter' as const) : undefined);
 
@@ -863,7 +877,8 @@
     if (!commitStore.hasMore || commitStore.loadingMore) return;
     commitStore.setLoadingMore(true);
     // keepFilters: this component doesn't know the host's branch/remote filters.
-    vscode.postMessage({ type: 'getLog', payload: { limit: commitStore.currentLimit + uiStore.loadMoreCount, keepFilters: true } });
+    // have: the reply can then be just the rows below (logAppend).
+    vscode.postMessage({ type: 'getLog', payload: { limit: commitStore.currentLimit + uiStore.loadMoreCount, keepFilters: true, have: commitStore.version } });
   }
 
   // Issue #61: with the opt-in setting on, fetch the next chunk as soon as the

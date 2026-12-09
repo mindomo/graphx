@@ -94,4 +94,7 @@ export interface CommitGraphData {
   /** A re-render of the loaded log after a view toggle, not a reply to a
    *  getLog/refresh: leaves the webview's loading flags alone. */
   viewOnly?: boolean;
+  /** Which log payload this is (per graph host): a getLog naming it as
+   *  `have` may be answered with a `logAppend` against it. */
+  version?: number;
 }

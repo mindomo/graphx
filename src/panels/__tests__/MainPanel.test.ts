@@ -177,6 +177,7 @@ vi.mock('../../services/file-icon-theme', () => ({
 }));
 
 import { MainPanel } from '../MainPanel';
+import { GraphLayout } from '../../git/git-graph-builder';
 import { GitError } from '../../git/git-service';
 import { RepoDiscoveryService } from '../../services/repo-discovery';
 import { AvatarCache } from '../../services/avatar-cache';
@@ -1425,6 +1426,48 @@ describe('MainPanel status-only refresh', () => {
     await dispatch({ type: 'getLog', payload: { limit: 3, remoteFilter: ['origin'] } });
     expect(H.git.logPage).toHaveBeenCalledTimes(2);
     expect(close).toHaveBeenCalled();
+  });
+
+  it('Load more naming the posted version gets only the new rows (logAppend)', async () => {
+    const [a, b, c] = ['a', 'b', 'c'].map(h => ({ ...commit(h), parents: h === 'c' ? [] : [String.fromCharCode(h.charCodeAt(0) + 1)] }));
+    const cursor = { alive: true, taken: 2, take: vi.fn(async () => ({ commits: [c], hasMore: false })), close: vi.fn() };
+    H.git.logPage.mockResolvedValueOnce({ commits: [a, b], hasMore: true, cursor });
+    await dispatch({ type: 'getLog', payload: { limit: 2 } });
+    const shown = postedOfType('logData').at(-1)!.payload as { version: number };
+    expect(shown.version).toEqual(expect.any(Number));
+
+    await dispatch({ type: 'getLog', payload: { limit: 3, keepFilters: true, have: shown.version } });
+    const append = postedOfType('logAppend').at(-1)!.payload as { base: number; version: number; fromRow: number; commits: Array<{ hash: string }> };
+    expect(append.base).toBe(shown.version);
+    expect(append.version).toBeGreaterThan(shown.version);
+    expect(append.fromRow).toBeGreaterThanOrEqual(1);
+    expect(append.commits.at(-1)!.hash).toBe('c');
+  });
+
+  it('Load more lays out only the new rows; a new walk lays out from the top', async () => {
+    const push = vi.spyOn(GraphLayout.prototype, 'push');
+    try {
+      const cursor = { alive: true, taken: 2, take: vi.fn(async () => ({ commits: [commit('c')], hasMore: true })), close: vi.fn() };
+      H.git.logPage.mockResolvedValueOnce({ commits: [commit('a'), commit('b')], hasMore: true, cursor });
+      await dispatch({ type: 'getLog', payload: { limit: 2 } });
+      await dispatch({ type: 'getLog', payload: { limit: 3, keepFilters: true } });
+      expect(push.mock.calls.map(([rows]) => rows.map(r => r.hash))).toEqual([['a', 'b'], ['c']]);
+
+      H.git.log.mockResolvedValueOnce([commit('x'), commit('a'), commit('b')]);
+      await dispatch({ type: 'getLog', payload: { limit: 3, remoteFilter: ['origin'] } });
+      expect(push.mock.calls.at(-1)![0].map(r => r.hash)).toEqual(['x', 'a', 'b']);
+    } finally {
+      push.mockRestore();
+    }
+  });
+
+  it('a getLog without the posted version gets the whole log', async () => {
+    H.git.log.mockResolvedValue([commit('a'), commit('b')]);
+    await dispatch({ type: 'getLog', payload: { limit: 1 } });
+    const v = (postedOfType('logData').at(-1)!.payload as { version: number }).version;
+    await dispatch({ type: 'getLog', payload: { limit: 2, keepFilters: true, have: v - 1 } });
+    expect(postedOfType('logAppend')).toHaveLength(0);
+    expect(postedOfType('logData')).toHaveLength(2);
   });
 
   it('Load more walks again when the paused walk closed meanwhile', async () => {
