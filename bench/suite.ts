@@ -12,6 +12,8 @@ import { buildFullGraph } from '../src/git/git-graph-builder';
 import type { BranchInfo, Commit, LogOptions } from '../src/git/types';
 import { RepoState } from '../src/repo/repo-state';
 import { ALL_DOMAINS } from '../src/repo/domains';
+import { uncommittedRowFromCounts } from '../src/git/service/history';
+import type { LogCursor } from '../src/git/log-cursor';
 import { resolveGitDirs } from '../src/services/file-watcher-helpers';
 
 export interface Sample {
@@ -57,36 +59,53 @@ function finish(t0: number, t1: number, payload: unknown, rows: number): StepRes
   return { gitMs: t1 - t0, layoutMs: t2 - t1, serializeMs: t3 - t2, payloadBytes: Buffer.byteLength(json), rows };
 }
 
-/** MainPanel.logWithRepoState: stash list and working counts from RepoState. */
-async function logWithRepoState(git: GitService, state: RepoState, options: LogOptions): Promise<Commit[]> {
-  const [stashes, workingChanges] = await Promise.all([state.stashList(), state.workingCounts().catch(() => undefined)]);
-  return git.log({ ...options, stashes, workingChanges });
+const LOAD_MORE = 50; // gitGraphPlus.loadMoreCommitCount's default
+
+async function logPageWithRepoState(git: GitService, state: RepoState, options: LogOptions & { limit: number }) {
+  const [stashes, workingChanges, tagRefs] = await Promise.all([state.stashList(), state.workingCounts().catch(() => undefined), state.tagRefsForLog()]);
+  return git.logPage({ ...options, stashes, workingChanges, tagRefs });
 }
 
-/** Load (or Load more) of a window of `limit` rows: today one `git log` over the whole window. */
+/** Load more: MainPanel.loadLogWindow continuing the walk, then the whole window's layout and payload. */
+async function loadMore(loaded: { commits: Commit[]; cursor: LogCursor | null }, n: number): Promise<StepResult> {
+  if (!loaded.cursor) throw new Error('no cursor: the window is the whole history');
+  const t0 = now();
+  const page = await loaded.cursor.take(n);
+  const commits = [...loaded.commits, ...page.commits];
+  const t1 = now();
+  return finish(t0, t1, layoutAndPayload(commits, [], commits.length), commits.length);
+}
+
+/** A window of `limit` rows walked from the top (first load, or after a refresh). */
 async function loadWindow(git: GitService, state: RepoState, limit: number): Promise<StepResult> {
   const t0 = now();
-  const [log, branches] = await Promise.all([
-    logWithRepoState(git, state, { limit: limit + 1, sortOrder: 'topological' }),
+  const [page, branches] = await Promise.all([
+    logPageWithRepoState(git, state, { limit, sortOrder: 'topological' }),
     state.branches(),
   ]);
-  const commits = log.slice(0, limit);
+  page.cursor?.close();
+  const commits = page.commits;
   const t1 = now();
   return finish(t0, t1, layoutAndPayload(commits, branches, limit), commits.length);
 }
 
 /**
- * A save in the working tree: MainPanel's fast path swaps a fresh "Working
- * Changes" row into the last log, which is a new array, so the layout cache
- * misses and the whole window is laid out and posted again.
+ * A save in the working tree: MainPanel re-reads the counts (here `git
+ * status`; in the editor VS Code's git extension has them) and, the Working
+ * Changes row being there already, posts just that row. No log, no layout.
  */
-async function saveRefresh(git: GitService, loaded: Commit[], branches: BranchInfo[], limit: number): Promise<StepResult> {
+async function saveRefresh(state: RepoState, loaded: Commit[]): Promise<StepResult> {
   const t0 = now();
-  const row = await git.uncommittedRow();
-  const real = loaded[0]?.hash === 'UNCOMMITTED' ? loaded.slice(1) : loaded;
-  const commits = row ? [row, ...real] : real;
+  await state.refresh(['workingTree']);
+  const row = uncommittedRowFromCounts(await state.workingCounts());
   const t1 = now();
-  return finish(t0, t1, layoutAndPayload(commits, branches, limit), commits.length);
+  if (loaded[0]?.hash === 'UNCOMMITTED') {
+    loaded[0] = row;
+    const t2 = now();
+    const json = JSON.stringify({ type: 'workingChanges', payload: { row } });
+    return { gitMs: t1 - t0, layoutMs: 0, serializeMs: now() - t2, payloadBytes: Buffer.byteLength(json), rows: loaded.length };
+  }
+  throw new Error('no Working Changes row in the loaded log');
 }
 
 /**
@@ -100,15 +119,16 @@ async function saveRefresh(git: GitService, loaded: Commit[], branches: BranchIn
 async function fullRefresh(git: GitService, state: RepoState, limit: number): Promise<StepResult> {
   const t0 = now();
   const refreshed = state.refresh(ALL_DOMAINS).then(() => {});
-  const [log, branchData] = await Promise.all([
-    state.freshStashList().then(stashes => git.log({
-      limit: limit + 1, sortOrder: 'topological', stashes,
+  const [page, branchData] = await Promise.all([
+    Promise.all([state.freshStashList(), state.tagRefsForLog()]).then(([stashes, tagRefs]) => git.logPage({
+      limit, sortOrder: 'topological', stashes, tagRefs,
       workingChanges: refreshed.then(() => state.workingCounts()).catch(() => undefined),
     })),
     refreshed.then(() => state.snapshot()),
     git.bisectStatus().catch(() => null),
   ]);
-  const commits = log.slice(0, limit);
+  page.cursor?.close();
+  const commits = page.commits;
   const t1 = now();
   const payload = { logData: layoutAndPayload(commits, branchData.branches, limit), branchData };
   return finish(t0, t1, payload, commits.length);
@@ -131,12 +151,14 @@ export async function runSuite(
   // editor between watcher events.
   const state = new RepoState({ git, ...resolveGitDirs(repoPath) });
   const samples: Sample[] = [];
-  const measure = async (scenario: string, step: () => Promise<StepResult>) => {
+  const measure = async (scenario: string, step: () => Promise<StepResult>, setup?: () => Promise<void>) => {
+    await setup?.();
     await step(); // warm-up: OS file cache, git's commit-graph, cat-file readers
     const results: StepResult[] = [];
     const totals: number[] = [];
     let spawns = 0;
     for (let i = 0; i < opts.runs; i++) {
+      await setup?.(); // untimed: e.g. the window Load more extends
       const before = opts.countSpawns();
       const t = now();
       results.push(await step());
@@ -165,10 +187,21 @@ export async function runSuite(
     // grows with what is already loaded.
     for (const w of opts.windows.slice(1)) await measure(`load window (${w})`, () => loadWindow(git, state, w));
 
-    const branches = await git.branches();
+    // Load more: the next page read from the paused walk of the loaded window
+    // (the whole window is still laid out and posted: Phase 5).
+    for (const w of [1000, opts.windows[opts.windows.length - 1]]) {
+      let loaded: { commits: Commit[]; cursor: LogCursor | null } = { commits: [], cursor: null };
+      await measure(`load more (+${LOAD_MORE} after ${w})`, () => loadMore(loaded, LOAD_MORE), async () => {
+        loaded.cursor?.close();
+        const page = await logPageWithRepoState(git, state, { limit: w, sortOrder: 'topological' });
+        loaded = { commits: page.commits, cursor: page.cursor };
+      });
+      loaded.cursor?.close();
+    }
+
     for (const w of [first, opts.windows[opts.windows.length - 1]]) {
       const loaded = (await git.log({ limit: w, sortOrder: 'topological' })).slice(0, w);
-      await measure(`save refresh (${w})`, () => saveRefresh(git, loaded, branches, w));
+      await measure(`save refresh (${w})`, () => saveRefresh(state, loaded));
     }
     await measure(`full refresh (${first})`, () => fullRefresh(git, state, first));
     await measure('echo refresh', () => echoRefresh(state));

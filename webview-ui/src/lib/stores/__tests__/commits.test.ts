@@ -193,3 +193,24 @@ describe('commitStore view-only payloads and ensureVisible (#95)', () => {
     expect(ran).toBe(0);
   });
 });
+
+describe('commitStore.setWorkingChanges', () => {
+  const row = (files: number): Commit => ({ ...makeCommit('UNCOMMITTED'), body: JSON.stringify({ staged: 0, unstaged: files, files }) });
+
+  it('swaps only the Working Changes row', () => {
+    const a = makeCommit('a');
+    const paths = [{ points: [], color: '#000' }] as unknown as CommitGraphData['paths'];
+    commitStore.setData({ commits: [row(0), a], graph: [], paths });
+    expect(commitStore.hasWorkingChanges).toBe(false);
+    commitStore.setWorkingChanges(row(3));
+    expect(commitStore.hasWorkingChanges).toBe(true);
+    expect(commitStore.commits[1]).toBe(a);
+    expect(commitStore.paths).toBe(paths);
+  });
+
+  it('ignores it when the log has no Working Changes row', () => {
+    commitStore.setData({ commits: [makeCommit('a')], graph: [] });
+    commitStore.setWorkingChanges(row(3));
+    expect(commitStore.commits.map(c => c.hash)).toEqual(['a']);
+  });
+});

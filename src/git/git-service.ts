@@ -9,6 +9,7 @@ import { GitRunner, NETWORK_TIMEOUT_MS, type GitActivity } from './runner';
 import type { GitPriority } from './scheduler';
 import { LOG_RECORD_SEP } from './log-format';
 import { parseLogStream } from './git-parser';
+import { LogCursor } from './log-cursor';
 import type { Commit, DiffData } from './types';
 import { historyMethods } from './service/history';
 import { refsMethods } from './service/refs';
@@ -349,6 +350,12 @@ export class GitService {
    *  `remoteNames` is called once git has been started. */
   execLog(args: string[], remoteNames: () => Promise<string[]>, options?: { stdin?: string; priority?: GitPriority; signal?: AbortSignal }): Promise<Commit[]> {
     return parseLogStream(this.runner.records(args, LOG_RECORD_SEP, options), remoteNames);
+  }
+
+  /** A LOG_FORMAT walk read page by page (LogCursor); git isn't started until the first page. */
+  openLogCursor(args: string[], remoteNames: () => Promise<string[]>, options?: { stdin?: string }): LogCursor {
+    // No time limit: the cursor closes itself when unused.
+    return new LogCursor(this.runner.records(args, LOG_RECORD_SEP, { ...options, timeoutMs: 0 }), remoteNames);
   }
 
   async getRemoteNames(): Promise<string[]> {

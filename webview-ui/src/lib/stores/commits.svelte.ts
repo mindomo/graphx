@@ -129,6 +129,12 @@ class CommitStore {
     getVsCodeApi().postMessage({ type: 'getLog', payload: { limit: this.currentLimit || undefined, focusBranch: ref, keepFilters: true } });
   }
 
+  /** New counts for the Working Changes row (the top row); nothing else changes. */
+  setWorkingChanges(row: Commit) {
+    if (this.commits[0]?.hash !== 'UNCOMMITTED') return;
+    this.commits = [row, ...this.commits.slice(1)];
+  }
+
   setLoading(value: boolean) {
     this.loading = value;
   }

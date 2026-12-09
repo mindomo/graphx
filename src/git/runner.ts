@@ -200,7 +200,8 @@ export class GitRunner {
       settle.resolve({ code: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
     };
 
-    const timer = setTimeout(() => fail(new GitError(`Command timed out after ${timeoutMs}ms`, null, args)), timeoutMs);
+    // 0 = no time limit (a paused log cursor; its owner closes it when idle).
+    const timer = timeoutMs > 0 ? setTimeout(() => fail(new GitError(`Command timed out after ${timeoutMs}ms`, null, args)), timeoutMs) : undefined;
     const onAbort = () => fail(new GitAbortError(args));
     options.signal?.addEventListener('abort', onAbort, { once: true });
 

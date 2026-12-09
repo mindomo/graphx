@@ -149,6 +149,9 @@
             }
           }
           break;
+        case 'workingChanges':
+          commitStore.setWorkingChanges(msg.payload.row);
+          break;
         case 'fullRefresh':
           remoteFilter = msg.payload.logData.remoteFilter ?? [];
           branchFilter = msg.payload.logData.branches ?? [];

@@ -17,6 +17,15 @@ export interface LogOptions {
    *  the HEAD and local-branch reflogs, so otherwise-unreachable commits
    *  (e.g. pre-rebase copies) appear in the graph, flagged `unreachable`. */
   includeReflog?: boolean;
+  /**
+   * Tags to start the walk from, as full ref names. Undefined = every tag
+   * (`--glob=refs/tags`). With topo order, a tag deep in history makes git
+   * explore down to it before printing anything (1.1 s instead of 70 ms for
+   * 200 rows of a 500K-commit repo), and tags on commits a branch reaches
+   * show up through the decorations anyway: callers that know which tags no
+   * branch reaches (RepoState, from unreachableTagRefs) pass just those.
+   */
+  tagRefs?: string[];
   /** The stash list, when the caller already has a fresh one (RepoState):
    *  saves the `git stash list` the walk would otherwise wait for. */
   stashes?: StashEntry[];

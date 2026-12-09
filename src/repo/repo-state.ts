@@ -29,6 +29,8 @@ export interface RepoReader {
   stashList(): Promise<StashEntry[]>;
   worktreeList(): Promise<WorktreeInfo[]>;
   workingCounts(): Promise<WorkingCounts>;
+  /** Tags no branch reaches (full ref names); optional: without it every tag is walked. */
+  unreachableTagRefs?(): Promise<string[]>;
 }
 
 /** The reads the sidebar views use: a RepoState (cached) or a GitService. */
@@ -81,6 +83,10 @@ export class RepoState {
 
   private readonly stale = new Set<RepoDomain>(ALL_DOMAINS);
   private refs: Refs | undefined;
+  /** unreachableTagRefs, and the refs it was found for. */
+  private tagRefs: { for: Refs; refs: string[] | undefined; running: boolean } | undefined;
+  /** What the last tagRefsForLog() answered, to tell whether a walk missed tags. */
+  private tagRefsGiven: string[] | undefined;
   private stashes: StashEntry[] | undefined;
   private worktrees: WorktreeInfo[] | undefined;
   private remotesList: RemoteInfo[] | undefined;
@@ -187,6 +193,48 @@ export class RepoState {
       this.counts = await this.git.workingCounts();
       return this.counts;
     });
+  }
+
+  /**
+   * The tags the graph walk should start from (LogOptions.tagRefs): those no
+   * branch reaches. Answers at once, never holding the walk up: with what is
+   * known for the current refs, else what was found before (tags rarely
+   * change reach), else none; the probe then runs in the background, and
+   * should it find tags the walk went without, a `refs` change is emitted so
+   * the graph walks again with them. Undefined (= walk every tag) when the
+   * reader can't probe.
+   */
+  async tagRefsForLog(): Promise<string[] | undefined> {
+    if (!this.git.unreachableTagRefs) return undefined;
+    const refs = this.refs && !this.isStale('refs') ? this.refs : undefined;
+    const known = refs ? this.tagRefsKnownFor(refs) : undefined;
+    const given = known ?? this.tagRefsGiven ?? [];
+    this.tagRefsGiven = given;
+    if (!known) void this.readRefs().then(r => this.probeTagRefs(r), () => {});
+    return given;
+  }
+
+  private tagRefsKnownFor(refs: Refs): string[] | undefined {
+    if (refs.tags.length === 0) return [];
+    const entry = this.tagRefs;
+    return entry && entry.refs && (entry.for === refs || sameData(entry.for, refs)) ? entry.refs : undefined;
+  }
+
+  private probeTagRefs(refs: Refs): void {
+    if (this.tagRefsKnownFor(refs) || !this.git.unreachableTagRefs) return;
+    const current = this.tagRefs;
+    if (current?.running && (current.for === refs || sameData(current.for, refs))) return;
+    const entry = { for: refs, refs: undefined as string[] | undefined, running: true };
+    this.tagRefs = entry;
+    this.git.unreachableTagRefs().then(found => {
+      entry.refs = found;
+      entry.running = false;
+      const given = this.tagRefsGiven ?? [];
+      // A walk ran without tags it needed: walk again (as a refs change).
+      if (this.tagRefs === entry && !this.disposed && found.some(r => !given.includes(r))) {
+        this.emit({ domains: new Set<RepoDomain>(['refs']), verified: true });
+      }
+    }, () => { entry.running = false; });
   }
 
   /** Everything the graph's branchData carries, each part fresh. */

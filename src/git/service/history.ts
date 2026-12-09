@@ -10,6 +10,7 @@ import { GitError } from '../git-error';
 import { parseLog, parseStatusPorcelainZ, mapSignatureStatus } from '../git-parser';
 import { LOG_FORMAT_ARG } from '../log-format';
 import { markUnreachable } from '../reachability';
+import { LogCursor, spliceStashRows } from '../log-cursor';
 import { NETWORK_TIMEOUT_MS } from '../runner';
 import type { Commit, StashEntry, LogOptions, WorkingCounts, CommitSignature, SignatureStatus, CompareMode, CompareResult } from '../types';
 
@@ -69,20 +70,6 @@ const SIGNATURE_BATCH_SIZE = 100;
  * more, and then the stash reappears attached. They stay in the sidebar
  * Stash view. Mutates `commits`.
  */
-function spliceStashRows(commits: Commit[], stashCommits: Commit[]): void {
-  if (stashCommits.length === 0) return;
-  const commitHashIndex = new Map<string, number>();
-  for (let i = 0; i < commits.length; i++) commitHashIndex.set(commits[i].hash, i);
-  const insertions: Array<{ idx: number; commit: Commit }> = [];
-  for (const sc of stashCommits) {
-    const parentIdx = commitHashIndex.get(sc.parents[0]);
-    if (parentIdx !== undefined) insertions.push({ idx: parentIdx, commit: sc });
-  }
-  // Descending, so earlier splices don't shift later indices.
-  insertions.sort((a, b) => b.idx - a.idx);
-  for (const { idx, commit } of insertions) commits.splice(idx, 0, commit);
-}
-
 function sortOrderFlag(sortOrder: LogOptions['sortOrder']): string {
   return sortOrder === 'topological' ? '--topo-order'
     : sortOrder === 'date' ? '--date-order'
@@ -277,6 +264,36 @@ export const historyMethods = {
    * `git log --no-walk`, none of which the walk waits for.
    */
   async log(this: GitService, options?: LogOptions): Promise<Commit[]> {
+    return (await this.runLog(options, false)).commits;
+  },
+
+  /**
+   * The first `options.limit` commits of the graph walk (stash rows and the
+   * Working Changes row added, not counted), whether more follow, and a
+   * cursor that reads the next pages without walking these again (null when
+   * there are none, or with reflog commits shown: their reachability needs
+   * the whole list). `skip` is not supported.
+   */
+  async logPage(this: GitService, options: LogOptions & { limit: number }): Promise<{ commits: Commit[]; hasMore: boolean; cursor: LogCursor | null }> {
+    if (options.includeReflog || options.skip) {
+      const fetched = await this.runLog({ ...options, limit: options.limit + 1 }, false);
+      const commits = fetched.commits;
+      const extra = commits[0]?.hash === 'UNCOMMITTED' ? 1 : 0;
+      const walked = commits.filter(c => !c.refs.some(r => r.type === 'stash')).length - extra;
+      if (walked <= options.limit) return { commits, hasMore: false, cursor: null };
+      // Drop the look-ahead commit (the last walked one).
+      for (let i = commits.length - 1; i >= 0; i--) {
+        if (!commits[i].refs.some(r => r.type === 'stash')) { commits.splice(i, 1); break; }
+      }
+      return { commits, hasMore: true, cursor: null };
+    }
+    const { commits, hasMore, cursor } = await this.runLog(options, true);
+    return { commits, hasMore, cursor: hasMore ? cursor : null };
+  },
+
+  async runLog(this: GitService, options: LogOptions | undefined, paged: boolean): Promise<{ commits: Commit[]; hasMore: boolean; cursor: LogCursor | null }> {
+    // Start points passed on stdin (no command-line length limit).
+    const extraTips: string[] = [];
     const args = [
       'log',
       LOG_FORMAT_ARG,
@@ -293,7 +310,9 @@ export const historyMethods = {
       // Include HEAD itself as a start point: in a detached HEAD the current
       // commit is reachable from no branch/tag, so the globs alone would omit
       // it entirely (issue #63).
-      args.push('--glob=refs/heads', '--glob=refs/remotes', '--glob=refs/tags', 'HEAD');
+      args.push('--glob=refs/heads', '--glob=refs/remotes', 'HEAD');
+      if (!options?.tagRefs) args.push('--glob=refs/tags');
+      else extraTips.push(...options.tagRefs);
     } else {
       for (const source of options.remoteFilter) {
         if (source === 'local') {
@@ -308,7 +327,8 @@ export const historyMethods = {
 
     args.push(sortOrderFlag(options?.sortOrder));
 
-    if (options?.limit) {
+    // A paged walk reads as far as it needs (the cursor pauses git).
+    if (options?.limit && !paged) {
       args.push(`--max-count=${options.limit}`);
     }
 
@@ -363,20 +383,42 @@ export const historyMethods = {
       }
     }
 
-    // Reflog tips go through --stdin: a long reflog would overflow the Windows
-    // command-line limit as arguments.
-    if (reflogTips.length > 0) args.push('--stdin');
+    // Reflog tips (and given tags) go through --stdin: a long list would
+    // overflow the Windows command-line limit as arguments.
+    for (const ref of extraTips) this.assertSafeRef(ref, 'log');
+    const stdinTips = [...extraTips, ...reflogTips];
+    if (stdinTips.length > 0) args.push('--stdin');
 
     // A selected branch can share its name with a working-tree path. Must come
     // after every revision option (including --stdin): anything past `--` is a path.
     args.push('--');
 
-    // execLog starts git log before asking for the remote names.
-    const log = this.execLog(args, () => this.getRemoteNames(), reflogTips.length > 0 ? { stdin: reflogTips.join('\n') + '\n' } : undefined);
-    const stashRows = this.stashRowCommits(stashes, this.getRemoteNames());
-    const commits = await log;
-
-    spliceStashRows(commits, await stashRows);
+    const stdin = stdinTips.length > 0 ? { stdin: stdinTips.join('\n') + '\n' } : undefined;
+    let commits: Commit[];
+    let hasMore = false;
+    let cursor: LogCursor | null = null;
+    if (paged) {
+      cursor = this.openLogCursor(args, () => this.getRemoteNames(), stdin);
+      // The first page starts git before the stash rows' own log.
+      const first = cursor.take(options?.limit ?? Infinity);
+      const stashRows = this.stashRowCommits(stashes, this.getRemoteNames());
+      let page: { commits: Commit[]; hasMore: boolean };
+      try {
+        page = await first;
+      } catch (err) {
+        cursor.close();
+        throw err;
+      }
+      ({ commits, hasMore } = page);
+      cursor.holdStashRows(spliceStashRows(commits, await stashRows));
+      if (!hasMore) { cursor.close(); cursor = null; }
+    } else {
+      // execLog starts git log before asking for the remote names.
+      const log = this.execLog(args, () => this.getRemoteNames(), stdin);
+      const stashRows = this.stashRowCommits(stashes, this.getRemoteNames());
+      commits = await log;
+      spliceStashRows(commits, await stashRows);
+    }
 
     if (reflogTips.length > 0) markUnreachable(commits);
 
@@ -386,7 +428,7 @@ export const historyMethods = {
       if (row) commits.unshift(row);
     }
 
-    return commits;
+    return { commits, hasMore, cursor };
   },
 
   /**
@@ -488,6 +530,28 @@ export const historyMethods = {
    * doesn't apply to `--reflog`. Empty when there is no reflog to read
    * (e.g. an unborn branch), so the graph falls back to its normal content.
    */
+  /**
+   * The tags no branch, remote branch or HEAD reaches, as full ref names
+   * (usually none): the only tags the graph walk needs as start points
+   * (LogOptions.tagRefs). Costs a walk of the history (~0.4 s at 500K
+   * commits), so it runs at background priority and RepoState caches it per
+   * refs snapshot.
+   */
+  async unreachableTagRefs(this: GitService): Promise<string[]> {
+    const [reachedOnlyByTags, tags] = await Promise.all([
+      this.exec(['rev-list', '--glob=refs/tags', '--not', '--glob=refs/heads', '--glob=refs/remotes', 'HEAD'], { priority: 'background' }),
+      this.exec(['for-each-ref', '--format=%(refname)%00%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)', 'refs/tags'], { priority: 'background' }),
+    ]);
+    const commits = new Set(reachedOnlyByTags.split('\n').map(l => l.trim()).filter(Boolean));
+    if (commits.size === 0) return [];
+    const refs: string[] = [];
+    for (const line of tags.split('\n')) {
+      const [ref, target] = line.split('\0');
+      if (ref && target && commits.has(target.trim())) refs.push(ref.trim());
+    }
+    return refs;
+  },
+
   async reflogTips(this: GitService): Promise<string[]> {
     try {
       const raw = await this.exec(['log', '-g', '--format=%H', 'HEAD', '--glob=refs/heads'], { silent: true });

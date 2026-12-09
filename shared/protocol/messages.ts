@@ -173,6 +173,9 @@ export type WebviewMessage =
 // Messages from Extension → Webview
 export type ExtensionMessage =
   | { type: 'logData'; payload: CommitGraphData }
+  /** The Working Changes row's new counts (a save, a stage): the webview
+   *  swaps just that row; the graph's layout doesn't depend on it. */
+  | { type: 'workingChanges'; payload: { row: Commit } }
   | { type: 'branchData'; payload: BranchData }
   | { type: 'fullRefresh'; payload: { logData: CommitGraphData; branchData: BranchData } }
   | { type: 'commitDiffData'; payload: { hash?: string; diffs?: DiffData[]; files: Array<{ path: string; status: string; oldPath?: string }> } }

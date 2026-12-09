@@ -7,6 +7,9 @@ import { samePath } from '../utils/path';
 import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readInteractiveRebaseMode, readShowReflogCommits, readShowSignatureStatus, readAvatarMode, readDateFormat, readCommitDetailsDefaultTab, readDiffEncoding, readGraphStyle, readAutoWriteCommitGraph, readBundleParallelLines } from '../utils/config';
 import { buildFullGraph, type FullGraphData } from '../git/git-graph-builder';
 import { uncommittedRowFromCounts } from '../git/service/history';
+import type { LogCursor } from '../git/log-cursor';
+
+type LogPage = { commits: Commit[]; hasMore: boolean; cursor: LogCursor | null };
 import { applyGraphFilters, expandableMerges, SIMPLIFIED } from '../git/commit-filter';
 import type { BranchInfo, Commit, CommitGraphData, LogOptions } from '../git/types';
 import { compileBranchColorRules, makeBranchColorResolver } from '../git/branch-color-resolver';
@@ -93,20 +96,9 @@ function viewHost(view: vscode.WebviewView): GraphHost {
   };
 }
 
-/**
- * A log fetched with `limit + 1` commits, cut to `limit`: hasMore when git
- * returned more. The Working Changes row on top isn't a commit, so it doesn't
- * count against the limit.
- */
 /** A failure as the user sees it. GitError: its stderr, without the "git xxx failed (exit N):" prefix. */
 function describeError(err: unknown): string {
   return err instanceof GitError ? formatGitError(err.stderr) : err instanceof Error ? err.message : String(err);
-}
-
-export function trimToLimit<T extends { hash: string }>(fetched: T[], limit: number): { hasMore: boolean; commits: T[] } {
-  const extra = fetched[0]?.hash === 'UNCOMMITTED' ? 1 : 0;
-  const hasMore = fetched.length - extra > limit;
-  return { hasMore, commits: hasMore ? fetched.slice(0, limit + extra) : fetched };
 }
 
 /** "Compare with current branch" from a graph; base undefined = the current branch. */
@@ -158,6 +150,8 @@ export class MainPanel {
   private rawLog: { commits: Commit[]; branches: BranchInfo[]; hasMore: boolean; remoteFilter: string[] | undefined; branchFilter: string[] | undefined; focus: string | undefined; limit: number } | null = null;
   /** Layout of the unfiltered rawLog, reused when every view filter is off. */
   private fullGraphCache: { raw: Commit[]; data: FullGraphData } | null = null;
+  /** The walk behind rawLog, paused after its last commit: Load more reads on from it. */
+  private logCursor: { cursor: LogCursor; key: string } | null = null;
   private logSequence = 0;
   private searchSequence = 0;
   private reflogSequence = 0;
@@ -638,6 +632,7 @@ export class MainPanel {
     this.collapsedMerges.clear();
     this.rawLog = null;
     this.fullGraphCache = null;
+    this.dropLogCursor();
 
     this.detachRepo();
     this.repo = this.attachRepo(newPath);
@@ -891,15 +886,16 @@ export class MainPanel {
         this.currentRemoteFilter = effectiveFilter;
         this.currentBranchFilter = effectiveBranchFilter;
         const { refresh: _refresh, ...requested } = message.payload;
-        const logPayload = { ...requested, remoteFilter: effectiveFilter, branches: effectiveBranchFilter, limit: requestedLimit + 1, sortOrder, includeReflog: readShowReflogCommits() };
+        const logPayload = { ...requested, remoteFilter: effectiveFilter, branches: effectiveBranchFilter, limit: requestedLimit, sortOrder, includeReflog: readShowReflogCommits() };
         const seq = ++this.logSequence;
         await forced;
-        const [allFetched, logBranches] = await Promise.all([
-          this.logWithRepoState(logPayload),
+        // A manual Refresh walks again even when the window size didn't change.
+        if (forced) this.dropLogCursor();
+        const [{ hasMore, commits }, logBranches] = await Promise.all([
+          this.loadLogWindow(logPayload, () => seq === this.logSequence),
           this.repo.state.branches(),
         ]);
         if (seq !== this.logSequence) return;
-        const { hasMore, commits } = trimToLimit(allFetched, requestedLimit);
         this.post({
           type: 'logData',
           payload: this.buildLogPayload(commits, logBranches, hasMore, effectiveFilter, effectiveBranchFilter, requestedLimit),
@@ -1341,30 +1337,78 @@ export class MainPanel {
    * When that log fails (the branch was deleted or renamed) the focus ends
    * and the normal log runs, so the graph never gets stuck on an error.
    */
-  private async focusedLog(options: LogOptions): Promise<Commit[]> {
+  private async focusedLog(options: LogOptions & { limit: number }): Promise<LogPage> {
     const focus = this.focusedBranch;
-    if (!focus) return this.gitService.log(options);
+    if (!focus) return this.gitService.logPage(options);
     try {
-      return await this.gitService.log({ ...options, branches: [focus] });
+      return await this.gitService.logPage({ ...options, branches: [focus] });
     } catch (err) {
       if (this.focusedBranch !== focus) throw err;
       this.focusedBranch = undefined;
-      return this.gitService.log(options);
+      return this.gitService.logPage(options);
     }
   }
 
+  /** What makes two walks the same walk (Load more may continue one). */
+  private logKey(options: LogOptions): string {
+    return JSON.stringify([
+      options.remoteFilter ?? [], options.branches ?? [], options.branch ?? null,
+      this.focusedBranch ?? null, options.sortOrder ?? null, !!options.includeReflog,
+    ]);
+  }
+
+  private dropLogCursor(): void {
+    this.logCursor?.cursor.close();
+    this.logCursor = null;
+  }
+
+  /** Keeps a new walk's cursor for Load more, if its page is the one shown. */
+  private keepLogCursor(page: LogPage, options: LogOptions, current: boolean): void {
+    if (!current) { page.cursor?.close(); return; }
+    // The previous walk is never continued once a new one is shown.
+    this.dropLogCursor();
+    if (page.cursor) this.logCursor = { cursor: page.cursor, key: this.logKey(options) };
+  }
+
   /**
-   * focusedLog, with the stash list and working-tree counts from RepoState
-   * (usually cached, or from VS Code's git extension) so the log doesn't run
-   * `git stash list` and `git status` itself.
+   * A new walk from the top (focusedLog), with the stash list, working-tree
+   * counts and tag start points from RepoState (usually cached, or from VS
+   * Code's git extension) so the log doesn't run `git stash list` and `git
+   * status` itself.
    */
-  private async logWithRepoState(options: LogOptions): Promise<Commit[]> {
-    const [stashes, workingChanges] = await Promise.all([
+  private async logWithRepoState(options: LogOptions & { limit: number }): Promise<LogPage> {
+    const [stashes, workingChanges, tagRefs] = await Promise.all([
       this.repo.state.stashList(),
       // On failure the log runs status itself (and warns, as before).
       this.repo.state.workingCounts().catch(() => undefined),
+      this.repo.state.tagRefsForLog().catch(() => undefined),
     ]);
-    return this.focusedLog({ ...options, stashes, workingChanges });
+    return this.focusedLog({ ...options, stashes, workingChanges, tagRefs });
+  }
+
+  /**
+   * The window of `options.limit` commits: when it only extends the loaded
+   * window of the same walk (Load more), the next commits are read from the
+   * paused walk, so the cost is the new page's; anything else walks again.
+   */
+  private async loadLogWindow(options: LogOptions & { limit: number }, isCurrent: () => boolean): Promise<{ commits: Commit[]; hasMore: boolean }> {
+    const raw = this.rawLog;
+    const lc = this.logCursor;
+    if (
+      lc && raw && raw.hasMore && lc.cursor.alive && lc.key === this.logKey(options)
+      && options.limit > raw.limit && lc.cursor.taken === raw.limit
+    ) {
+      try {
+        const page = await lc.cursor.take(options.limit - raw.limit);
+        return { commits: [...raw.commits, ...page.commits], hasMore: page.hasMore };
+      } catch {
+        // Closed meanwhile (idle) or git failed: walk again below.
+        if (this.logCursor === lc) this.logCursor = null;
+      }
+    }
+    const page = await this.logWithRepoState(options);
+    this.keepLogCursor(page, options, isCurrent());
+    return page;
   }
 
   /** Re-render the last log with the current view state (no git call). */
@@ -1431,10 +1475,11 @@ export class MainPanel {
       // repo-unrelated "demo"-looking graph.
       const remoteFilter = this.isFirstGetLog ? MainPanel.savedRemoteFilter : this.currentRemoteFilter;
       const branchFilter = this.isFirstGetLog ? MainPanel.savedBranchFilter : this.currentBranchFilter;
-      const logArgs = { limit: refreshLimit + 1, sortOrder, remoteFilter, branches: branchFilter, includeReflog: readShowReflogCommits() };
+      const logArgs = { limit: refreshLimit, sortOrder, remoteFilter, branches: branchFilter, includeReflog: readShowReflogCommits() };
+      // Refs may have moved: Load more after this continues the new walk.
+      const keep = (page: LogPage) => this.keepLogCursor(page, logArgs, repoGeneration === this.repoGeneration);
 
-      const buildLogData = (allFetched: Awaited<ReturnType<typeof this.gitService.log>>, branches: Awaited<ReturnType<typeof this.gitService.branches>>) => {
-        const { hasMore, commits: allCommits } = trimToLimit(allFetched, refreshLimit);
+      const buildLogData = ({ hasMore, commits: allCommits }: LogPage, branches: BranchInfo[]) => {
         // Until the first getLog, mirror the graph view state it will restore.
         if (this.isFirstGetLog) this.restoreGraphState();
         return this.buildLogPayload(allCommits, branches, hasMore, remoteFilter, branchFilter, this.currentLimit);
@@ -1462,7 +1507,16 @@ export class MainPanel {
           return null;
         });
         if (repoGeneration !== this.repoGeneration || this.rawLog !== raw) return;
-        const real = raw.commits[0]?.hash === 'UNCOMMITTED' ? raw.commits.slice(1) : raw.commits;
+        const old = raw.commits[0];
+        if (row && old?.hash === 'UNCOMMITTED') {
+          // The row stays, only its counts change: no layout, no log payload.
+          if (old.subject === row.subject && old.body === row.body) return;
+          // In place, so the array (and the layout cached for it) stays valid.
+          raw.commits[0] = row;
+          this.post({ type: 'workingChanges', payload: { row } });
+          return;
+        }
+        const real = old?.hash === 'UNCOMMITTED' ? raw.commits.slice(1) : raw.commits;
         const commits = row && real.length > 0 ? [row, ...real] : real;
         this.post({
           type: 'logData',
@@ -1471,31 +1525,37 @@ export class MainPanel {
       } else if (scope === 'status') {
         // branches is still needed to colour the graph, but the rest of the ref
         // data and the sidebar can't have changed from a working-tree edit.
-        const [allFetched, branches] = await Promise.all([
+        const [page, branches] = await Promise.all([
           this.logWithRepoState(logArgs),
           this.repo.state.branches(),
         ]);
+        keep(page);
         if (repoGeneration !== this.repoGeneration) return;
-        this.post({ type: 'logData', payload: buildLogData(allFetched, branches) });
+        this.post({ type: 'logData', payload: buildLogData(page, branches) });
       } else {
         // The walk starts alongside the refresh rather than after it: it
         // takes the stash list checked against its files, and the counts the
         // refresh is reading. Refs are read once the refresh has them.
-        const [allFetched, branchData, bisect] = await Promise.all([
-          this.repo.state.freshStashList().then(stashes => this.focusedLog({
+        const [page, branchData, bisect] = await Promise.all([
+          Promise.all([
+            this.repo.state.freshStashList(),
+            this.repo.state.tagRefsForLog().catch(() => undefined),
+          ]).then(([stashes, tagRefs]) => this.focusedLog({
             ...logArgs,
             stashes,
+            tagRefs,
             workingChanges: refreshed.then(() => this.repo.state.workingCounts()).catch(() => undefined),
           })),
           refreshed.then(() => this.repo.state.snapshot()),
           this.gitService.bisectStatus().catch(() => null),
         ]);
+        keep(page);
         if (repoGeneration !== this.repoGeneration) return;
         // Send as single combined message to ensure atomic update
         this.post({
           type: 'fullRefresh',
           payload: {
-            logData: buildLogData(allFetched, branchData.branches),
+            logData: buildLogData(page, branchData.branches),
             branchData,
           },
         });
@@ -1698,6 +1758,7 @@ export class MainPanel {
     if (this.disposed) return;
     this.disposed = true;
     this.rpc.dispose();
+    this.dropLogCursor();
     this.gitService.dispose();
     this.detachRepo();
     if (this.panel.kind === 'sidebar') {

@@ -9,6 +9,7 @@ const H = vi.hoisted(() => {
   const git: Record<string, ReturnType<typeof vi.fn>> = {
     dispose: vi.fn(),
     log: vi.fn(async () => []),
+    logPage: vi.fn(),
     logPinnedCommit: vi.fn(async () => []),
     getSignatureStatuses: vi.fn(async (_h: string[]) => ({} as Record<string, string>)),
     searchByHash: vi.fn(async () => null),
@@ -175,7 +176,7 @@ vi.mock('../../services/file-icon-theme', () => ({
   loadFileIconTheme: vi.fn(async () => ({ theme: { iconUris: { file: 'uri:file' } }, resourceRoot: '/icons' })),
 }));
 
-import { MainPanel, trimToLimit } from '../MainPanel';
+import { MainPanel } from '../MainPanel';
 import { GitError } from '../../git/git-service';
 import { RepoDiscoveryService } from '../../services/repo-discovery';
 import { AvatarCache } from '../../services/avatar-cache';
@@ -199,6 +200,13 @@ beforeEach(() => {
   // Reset default git behaviour after clearAllMocks wiped implementations.
   for (const k of Object.keys(H.git)) H.git[k].mockReset();
   H.git.log.mockResolvedValue([]);
+  // logPage as GitService pages it: one look-ahead commit, no cursor.
+  H.git.logPage.mockImplementation(async (o: { limit: number }) => {
+    const fetched = (await (H.git.log as unknown as (x: unknown) => Promise<Array<{ hash: string }>>)({ ...o, limit: o.limit + 1 }));
+    const extra = fetched[0]?.hash === 'UNCOMMITTED' ? 1 : 0;
+    const hasMore = fetched.length - extra > o.limit;
+    return { commits: hasMore ? fetched.slice(0, o.limit + extra) : fetched, hasMore, cursor: null };
+  });
   H.git.logPinnedCommit.mockResolvedValue([]);
   H.git.searchByHash.mockResolvedValue(null);
   H.git.branches.mockResolvedValue([]);
@@ -1403,6 +1411,49 @@ describe('MainPanel status-only refresh', () => {
     expect(after).toEqual(['a', 'b']);
   });
 
+  it('Load more reads the next page from the paused walk; a changed filter walks again', async () => {
+    const take = vi.fn(async (n: number) => ({ commits: [commit('c')].slice(0, n), hasMore: false }));
+    const close = vi.fn();
+    const cursor = { alive: true, taken: 2, take, close };
+    H.git.logPage.mockResolvedValueOnce({ commits: [commit('a'), commit('b')], hasMore: true, cursor });
+    await dispatch({ type: 'getLog', payload: { limit: 2 } });
+    await dispatch({ type: 'getLog', payload: { limit: 3, keepFilters: true } });
+    expect(H.git.logPage).toHaveBeenCalledTimes(1);
+    expect(take).toHaveBeenCalledWith(1);
+    expect((postedOfType('logData').at(-1)!.payload!.commits as Array<{ hash: string }>).map(c => c.hash)).toEqual(['a', 'b', 'c']);
+
+    await dispatch({ type: 'getLog', payload: { limit: 3, remoteFilter: ['origin'] } });
+    expect(H.git.logPage).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('Load more walks again when the paused walk closed meanwhile', async () => {
+    const cursor = { alive: true, taken: 1, take: vi.fn(async () => { throw new Error('log cursor closed'); }), close: vi.fn() };
+    H.git.logPage.mockResolvedValueOnce({ commits: [commit('a')], hasMore: true, cursor });
+    await dispatch({ type: 'getLog', payload: { limit: 1 } });
+    H.git.log.mockResolvedValueOnce([commit('a'), commit('b')]);
+    await dispatch({ type: 'getLog', payload: { limit: 2, keepFilters: true } });
+    expect(H.git.logPage).toHaveBeenCalledTimes(2);
+    expect((postedOfType('logData').at(-1)!.payload!.commits as Array<{ hash: string }>).map(c => c.hash)).toEqual(['a', 'b']);
+  });
+
+  it('a save that only changes the counts posts just the row, and nothing when they are the same', async () => {
+    const row = (n: number) => ({ ...commit('UNCOMMITTED'), hash: 'UNCOMMITTED', subject: `Uncommitted changes (${n})`, body: JSON.stringify({ staged: 0, unstaged: n, files: n }) });
+    H.git.log.mockResolvedValue([row(1), commit('a'), commit('b')]);
+    await dispatch({ type: 'getLog', payload: {} });
+    const logs = postedOfType('logData').length;
+    H.git.log.mockClear();
+
+    H.git.uncommittedRow.mockResolvedValue(row(2));
+    await (MainPanel.currentPanel as unknown as Refresh).refreshAll('status');
+    expect(H.git.log).not.toHaveBeenCalled();
+    expect(postedOfType('logData')).toHaveLength(logs);
+    expect((postedOfType('workingChanges').at(-1)!.payload!.row as { subject: string }).subject).toBe('Uncommitted changes (2)');
+
+    await (MainPanel.currentPanel as unknown as Refresh).refreshAll('status');
+    expect(postedOfType('workingChanges')).toHaveLength(1);
+  });
+
   it('falls back to git log before the first getLog', async () => {
     await (MainPanel.currentPanel as unknown as Refresh).refreshAll('status');
     expect(H.git.log).toHaveBeenCalled();
@@ -1644,18 +1695,3 @@ describe('MainPanel in the sidebar (webview view)', () => {
   });
 });
 
-describe('trimToLimit', () => {
-  const rows = (...hashes: string[]) => hashes.map(hash => ({ hash }));
-
-  it('does not count the Working Changes row against the limit', () => {
-    // limit 2, fetched limit + 1 = 3 commits: there is more.
-    expect(trimToLimit(rows('UNCOMMITTED', 'a', 'b', 'c'), 2)).toEqual({ hasMore: true, commits: rows('UNCOMMITTED', 'a', 'b') });
-    // Exactly 2 commits: nothing more, and none dropped.
-    expect(trimToLimit(rows('UNCOMMITTED', 'a', 'b'), 2)).toEqual({ hasMore: false, commits: rows('UNCOMMITTED', 'a', 'b') });
-  });
-
-  it('works without the row', () => {
-    expect(trimToLimit(rows('a', 'b', 'c'), 2)).toEqual({ hasMore: true, commits: rows('a', 'b') });
-    expect(trimToLimit(rows('a', 'b'), 2)).toEqual({ hasMore: false, commits: rows('a', 'b') });
-  });
-});

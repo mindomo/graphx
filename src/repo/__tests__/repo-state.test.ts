@@ -137,6 +137,46 @@ describe('RepoState', () => {
     expect([...await state.refresh(['refs', 'stash'], { force: true })].sort()).toEqual(['refs', 'stash']);
   });
 
+  it('tagRefsForLog: none at first, probes in the background, re-walks when a tag was missed', async () => {
+    const s = stubReader();
+    let found: string[] = ['refs/tags/orphan'];
+    let probes = 0;
+    const git: RepoReader = { ...s.git,
+      refsSnapshot: async () => ({ branches: s.data.branches, tags: [{ name: 'orphan', hash: 'abc', isAnnotated: true }] }),
+      unreachableTagRefs: async () => { probes++; return found; } };
+    const state = new RepoState({ git, gitDir: dir, commonDir: dir });
+    const changes: RepoChange[] = [];
+    state.onDidChange(c => changes.push(c));
+
+    expect(await state.tagRefsForLog()).toEqual([]);
+    await vi.waitFor(() => expect(changes).toHaveLength(1));
+    expect([...changes[0].domains]).toEqual(['refs']);
+    // Known now: answered from the cache, no second probe.
+    expect(await state.tagRefsForLog()).toEqual(['refs/tags/orphan']);
+    await state.refresh(['refs']);
+    expect(await state.tagRefsForLog()).toEqual(['refs/tags/orphan']);
+    expect(probes).toBe(1);
+
+    // Refs change: the old answer is used meanwhile; a probe finding the same emits nothing.
+    s.data.branches = [branch('main', 'ccc', true)];
+    found = ['refs/tags/orphan'];
+    await state.refresh(['refs']);
+    changes.length = 0;
+    expect(await state.tagRefsForLog()).toEqual(['refs/tags/orphan']);
+    await vi.waitFor(() => expect(probes).toBe(2));
+    await new Promise(r => setTimeout(r, 0));
+    expect(changes).toHaveLength(0);
+  });
+
+  it('tagRefsForLog: undefined (walk every tag) when the reader cannot probe; [] without tags', async () => {
+    const { state } = make();
+    expect(await state.tagRefsForLog()).toBeUndefined();
+    const s = stubReader();
+    const probing = new RepoState({ git: { ...s.git, unreachableTagRefs: async () => ['x'] }, gitDir: dir, commonDir: dir });
+    await probing.branches();
+    expect(await probing.tagRefsForLog()).toEqual([]);
+  });
+
   it('not live (autoRefresh off): every read goes to git', async () => {
     const { state, calls } = make();
     state.setLive(false);
