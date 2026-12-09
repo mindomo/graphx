@@ -74,7 +74,7 @@ export function applySettingsMessage(msg: { type: string; payload?: any }): bool
       commitStatsStore.receiveFiles(msg.payload.hash, msg.payload.stats);
       return true;
     case 'avatarData':
-      avatarStore.receive(msg.payload.email, msg.payload.dataUri, msg.payload.mode);
+      for (const { email, dataUri } of msg.payload.avatars) avatarStore.receive(email, dataUri, msg.payload.mode);
       return true;
     default:
       return false;

@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { GitService } from '../../git-service';
+import { writeFileSync } from 'fs';
+import { join } from 'path';
 import { TempRepo, commit, createTempRepo, runGit } from './helpers';
 
 describe('GitService integration — search & stats', () => {
@@ -79,13 +81,13 @@ describe('GitService integration — search & stats', () => {
     });
   });
 
-  describe('statsCommitsByAuthor', () => {
+  describe('commitStats: by author', () => {
     it('aggregates commit counts by author', async () => {
       runGit(repo.path, ['commit', '--allow-empty', '-m', '1', '--author=Alice <a@x.com>']);
       runGit(repo.path, ['commit', '--allow-empty', '-m', '2', '--author=Alice <a@x.com>']);
       runGit(repo.path, ['commit', '--allow-empty', '-m', '3', '--author=Bob <b@x.com>']);
 
-      const stats = await svc.statsCommitsByAuthor();
+      const stats = (await svc.commitStats()).byAuthor;
       const alice = stats.find(s => s.author === 'Alice');
       const bob = stats.find(s => s.author === 'Bob');
       expect(alice?.count).toBe(2);
@@ -93,22 +95,37 @@ describe('GitService integration — search & stats', () => {
       expect(alice?.email).toBe('a@x.com');
     });
 
+    it('counts as git shortlog -sne does (mailmap, no merges), most commits first', async () => {
+      runGit(repo.path, ['commit', '--allow-empty', '-m', '1', '--author=Bob <b@x.com>']);
+      runGit(repo.path, ['commit', '--allow-empty', '-m', '2', '--author=Al <old@x.com>']);
+      runGit(repo.path, ['commit', '--allow-empty', '-m', '3', '--author=Alice <a@x.com>']);
+      runGit(repo.path, ['commit', '--allow-empty', '-m', '4', '--author=Bob <b@x.com>']);
+      writeFileSync(join(repo.path, '.mailmap'), 'Alice <a@x.com> Al <old@x.com>\n');
+      const shortlog = runGit(repo.path, ['shortlog', '-sne', '--all', '--no-merges']).trim().split('\n')
+        .map(line => line.match(/^\s*(\d+)\s+(.+?)\s+<(.+?)>$/)!)
+        .map(m => ({ author: m[2], email: m[3], count: Number(m[1]) }))
+        .sort((a, b) => b.count - a.count || a.author.localeCompare(b.author));
+      const stats = (await svc.commitStats()).byAuthor;
+      expect(stats).toEqual(shortlog);
+      expect(stats.map(s => s.count)).toEqual([2, 2]);
+    });
+
     it('counts authors deterministically across multiple commits', async () => {
       runGit(repo.path, ['commit', '--allow-empty', '-m', 'solo', '--author=Charlie <c@x.com>']);
-      const stats = await svc.statsCommitsByAuthor();
+      const stats = (await svc.commitStats()).byAuthor;
       expect(stats.length).toBe(1);
       expect(stats[0].author).toBe('Charlie');
       expect(stats[0].count).toBe(1);
     });
   });
 
-  describe('statsCommitsByWeekdayHour', () => {
+  describe('commitStats: by weekday and hour', () => {
     it('returns weekday/hour buckets with counts', async () => {
       commit(repo.path, 'one');
       commit(repo.path, 'two');
       commit(repo.path, 'three');
 
-      const buckets = await svc.statsCommitsByWeekdayHour();
+      const buckets = (await svc.commitStats()).byWeekdayHour;
       // Three commits, all at the same fixed time from NOISY_ENV_OVERRIDES,
       // should land in a single bucket with count 3.
       expect(buckets.length).toBe(1);

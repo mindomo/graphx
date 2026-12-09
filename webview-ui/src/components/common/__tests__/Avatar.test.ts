@@ -11,12 +11,13 @@ describe('Avatar', () => {
     avatarStore.setMode('online');
   });
 
-  it('shows the initials while the picture loads, and asks for it', () => {
+  it('shows the initials while the picture loads, and asks for it', async () => {
     globalThis.__postedMessages = [];
     const { container } = render(Avatar, { email: 'ada@example.com', name: 'Ada Lovelace' });
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('text')?.textContent).toBe('AL');
-    expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')).toBe(true);
+    await Promise.resolve(); // the requests go out together, after rendering
+    expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatars')).toBe(true);
   });
 
   it('shows the picture once it arrives', async () => {

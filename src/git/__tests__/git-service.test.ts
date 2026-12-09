@@ -1634,21 +1634,18 @@ describe('GitService', () => {
   });
 
   describe('multiCommitSections', () => {
-    it('returns union files and per-commit diff sections for each file', async () => {
+    it('returns union files and per-commit diff sections for each file, from one git show', async () => {
       const svc = new GitService('/tmp/test-repo');
+      const calls: string[][] = [];
       mockExec(svc, async (args: string[]) => {
-        if (args.includes('--format=%P')) return 'p\n';                 // single parent
-        const range = args[args.length - 1];
-        if (args[0] === 'diff' && args.includes('--name-status')) {     // showCommitFiles
-          if (range === 'c2^..c2') return 'M\ta.txt\n';
-          if (range === 'c1^..c1') return 'M\ta.txt\nA\tb.txt\n';
-          return '';
-        }
-        if (args[0] === 'diff' && args.includes('--no-color')) {        // showCommitDiff(commit)
-          if (range === 'c2^..c2') return `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+c2\n`;
-          if (range === 'c1^..c1') return `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+c1\n`
-            + `diff --git a/b.txt b/b.txt\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+new\n`;
-          return '';
+        calls.push(args);
+        if (args[0] === 'stash') return '';
+        if (args[0] === 'show' && args.includes('--raw')) {
+          return '\0c2 p\n\n:100644 100644 1111111 2222222 M\ta.txt\n\n'
+            + 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+c2\n'
+            + '\0c1 p\n\n:100644 100644 1111111 3333333 M\ta.txt\n:000000 100644 0000000 4444444 A\tb.txt\n\n'
+            + 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+c1\n'
+            + 'diff --git a/b.txt b/b.txt\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+new\n';
         }
         return '';
       });
@@ -1659,6 +1656,9 @@ describe('GitService', () => {
       expect(aSecs.map(s => s.commit)).toEqual(['c2', 'c1']); // newest-first
       expect(bSecs.map(s => s.commit)).toEqual(['c1']);
       expect(aSecs[0].diff.file).toBe('a.txt');
+      expect(aSecs[0].diff.hunks[0].lines.map(l => l.content)).toEqual(['x', 'c2']);
+      // One git show for both commits (the other show calls read file contents).
+      expect(calls.filter(c => (c[0] === 'show' && c.includes('--raw')) || c[0] === 'diff')).toHaveLength(1);
     });
   });
 

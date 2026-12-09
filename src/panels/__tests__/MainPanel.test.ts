@@ -39,8 +39,7 @@ const H = vi.hoisted(() => {
     abortOperation: vi.fn(async () => {}),
     getRemoteUrl: vi.fn(async () => ''),
     getReflog: vi.fn(async () => ({ entries: [], hasMore: false })),
-    statsCommitsByAuthor: vi.fn(async () => []),
-    statsCommitsByWeekdayHour: vi.fn(async () => []),
+    commitStats: vi.fn(async () => ({ byAuthor: [], byWeekdayHour: [] })),
     stashSave: vi.fn(async () => {}),
     checkout: vi.fn(async () => {}),
     pull: vi.fn(async () => {}),
@@ -221,8 +220,7 @@ beforeEach(() => {
   H.git.getConflictFiles.mockResolvedValue([]);
   H.git.getRemoteUrl.mockResolvedValue('');
   H.git.getReflog.mockResolvedValue({ entries: [], hasMore: false });
-  H.git.statsCommitsByAuthor.mockResolvedValue([]);
-  H.git.statsCommitsByWeekdayHour.mockResolvedValue([]);
+  H.git.commitStats.mockResolvedValue({ byAuthor: [], byWeekdayHour: [] });
   H.git.showCommitDiff.mockResolvedValue([]);
   H.git.openExternalDiff.mockResolvedValue(true);
   H.git.fileExistsAtRef.mockResolvedValue(true);
@@ -953,18 +951,14 @@ describe('MainPanel orchestration logic', () => {
     await dispatch({ type: 'getRepoList' });
 
     let resolveOldReflog!: (v: unknown) => void;
-    let resolveOldAuthors!: (v: unknown) => void;
-    let resolveOldHours!: (v: unknown) => void;
+    let resolveOldStats!: (v: unknown) => void;
 
     H.git.getReflog
       .mockImplementationOnce(() => new Promise(r => { resolveOldReflog = r as (v: unknown) => void; }))
       .mockResolvedValue({ entries: [{ hash: 'bbbbbbb2', shortHash: 'bbbbbbb', selector: 'HEAD@{0}', message: 'commit: new', date: '', dangling: false }], hasMore: false });
-    H.git.statsCommitsByAuthor
-      .mockImplementationOnce(() => new Promise(r => { resolveOldAuthors = r as (v: unknown) => void; }))
-      .mockResolvedValue([{ author: 'New', email: 'new@example.com', count: 1 }]);
-    H.git.statsCommitsByWeekdayHour
-      .mockImplementationOnce(() => new Promise(r => { resolveOldHours = r as (v: unknown) => void; }))
-      .mockResolvedValue([{ weekday: 1, hour: 9, count: 1 }]);
+    H.git.commitStats
+      .mockImplementationOnce(() => new Promise(r => { resolveOldStats = r as (v: unknown) => void; }))
+      .mockResolvedValue({ byAuthor: [{ author: 'New', email: 'new@example.com', count: 1 }], byWeekdayHour: [{ weekday: 1, hour: 9, count: 1 }] });
 
     const pOldReflog = dispatch({ type: 'getReflog', payload: {} });
     const pOldStats = dispatch({ type: 'getStats' });
@@ -974,8 +968,7 @@ describe('MainPanel orchestration logic', () => {
     await dispatch({ type: 'getStats' });
 
     resolveOldReflog({ entries: [{ hash: 'aaaaaaa1', shortHash: 'aaaaaaa', selector: 'HEAD@{0}', message: 'commit: old', date: '', dangling: false }], hasMore: false });
-    resolveOldAuthors([{ author: 'Old', email: 'old@example.com', count: 1 }]);
-    resolveOldHours([{ weekday: 0, hour: 0, count: 1 }]);
+    resolveOldStats({ byAuthor: [{ author: 'Old', email: 'old@example.com', count: 1 }], byWeekdayHour: [{ weekday: 0, hour: 0, count: 1 }] });
     await Promise.all([pOldReflog, pOldStats]);
 
     const reflogs = postedOfType('reflogData');
@@ -1179,18 +1172,18 @@ describe('MainPanel avatars setting', () => {
   it('a picture in the avatar folder wins over Gravatar and the initials', async () => {
     const get = vi.spyOn(AvatarCache.prototype, 'get');
     folderGet.mockResolvedValue('data:image/png;base64,FOLDER');
-    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
-    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ email: 'a@x.com', mode: 'online', dataUri: 'data:image/png;base64,FOLDER' });
+    await dispatch({ type: 'getAvatars', payload: { emails: ['a@x.com'] } });
+    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ mode: 'online', avatars: [{ email: 'a@x.com', dataUri: 'data:image/png;base64,FOLDER' }] });
     H.config.avatars = 'local';
-    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
-    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ email: 'a@x.com', mode: 'local', dataUri: 'data:image/png;base64,FOLDER' });
+    await dispatch({ type: 'getAvatars', payload: { emails: ['a@x.com'] } });
+    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ mode: 'local', avatars: [{ email: 'a@x.com', dataUri: 'data:image/png;base64,FOLDER' }] });
     expect(get).not.toHaveBeenCalled();
     get.mockRestore();
   });
 
   it('does not consult the avatar folder when avatars are off', async () => {
     H.config.avatars = 'off';
-    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
+    await dispatch({ type: 'getAvatars', payload: { emails: ['a@x.com'] } });
     expect(folderGet).not.toHaveBeenCalled();
   });
 
@@ -1213,29 +1206,45 @@ describe('MainPanel avatars setting', () => {
 
   it('resolves online avatars through the shared AvatarCache', async () => {
     const get = vi.spyOn(AvatarCache.prototype, 'get').mockResolvedValue('data:image/png;base64,AAAA');
-    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
+    await dispatch({ type: 'getAvatars', payload: { emails: ['a@x.com'] } });
     expect(get).toHaveBeenCalledWith('a@x.com');
-    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ email: 'a@x.com', mode: 'online', dataUri: 'data:image/png;base64,AAAA' });
+    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ mode: 'online', avatars: [{ email: 'a@x.com', dataUri: 'data:image/png;base64,AAAA' }] });
     get.mockRestore();
   });
 
   it('answers local mode with no picture (initials) without touching the AvatarCache', async () => {
     const get = vi.spyOn(AvatarCache.prototype, 'get');
     H.config.avatars = 'local';
-    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
+    await dispatch({ type: 'getAvatars', payload: { emails: ['a@x.com'] } });
     expect(get).not.toHaveBeenCalled();
-    const payload = postedOfType('avatarData').at(-1)!.payload!;
-    expect(payload.mode).toBe('local');
-    expect(payload.dataUri).toBeNull();
+    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ mode: 'local', avatars: [{ email: 'a@x.com', dataUri: null }] });
+    get.mockRestore();
+  });
+
+  it('answers a batch in one message when the answers are at hand, a slow one on its own', async () => {
+    let finishSlow!: (v: string) => void;
+    const get = vi.spyOn(AvatarCache.prototype, 'get').mockImplementation(async (email: string) =>
+      email === 'slow@x.com' ? new Promise<string>(r => { finishSlow = r; }) : `data:image/png;base64,${email}`);
+    const before = postedOfType('avatarData').length;
+    const done = dispatch({ type: 'getAvatars', payload: { emails: ['a@x.com', 'b@x.com', 'slow@x.com'] } });
+    await vi.waitFor(() => expect(postedOfType('avatarData')).toHaveLength(before + 1));
+    expect(postedOfType('avatarData').at(-1)!.payload!.avatars).toEqual([
+      { email: 'a@x.com', dataUri: 'data:image/png;base64,a@x.com' },
+      { email: 'b@x.com', dataUri: 'data:image/png;base64,b@x.com' },
+    ]);
+    finishSlow('data:image/png;base64,SLOW');
+    await done;
+    expect(postedOfType('avatarData')).toHaveLength(before + 2);
+    expect(postedOfType('avatarData').at(-1)!.payload!.avatars).toEqual([{ email: 'slow@x.com', dataUri: 'data:image/png;base64,SLOW' }]);
     get.mockRestore();
   });
 
   it('replies with no image when avatars are off', async () => {
     const get = vi.spyOn(AvatarCache.prototype, 'get');
     H.config.avatars = 'off';
-    await dispatch({ type: 'getAvatar', payload: { email: 'a@x.com' } });
+    await dispatch({ type: 'getAvatars', payload: { emails: ['a@x.com'] } });
     expect(get).not.toHaveBeenCalled();
-    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ email: 'a@x.com', mode: 'off', dataUri: null });
+    expect(postedOfType('avatarData').at(-1)!.payload).toEqual({ mode: 'off', avatars: [{ email: 'a@x.com', dataUri: null }] });
     get.mockRestore();
   });
 });

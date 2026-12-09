@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'fs';
 import { tmpdir } from 'os';
@@ -163,6 +163,21 @@ describe('RepoDiscoveryService', () => {
   });
 
   describe('submodule discovery', () => {
+    it('runs no `git submodule status` for repos without a .gitmodules file', async () => {
+      initRepo(root);
+      const nested = join(root, 'nested');
+      mkdirSync(nested);
+      initRepo(nested);
+      const execGit = vi.spyOn(RepoDiscoveryService as unknown as { execGit: (args: string[], cwd: string) => Promise<string> }, 'execGit');
+      try {
+        const repos = await RepoDiscoveryService.discoverRepos([root]);
+        expect(repos.map(r => r.type).sort()).toEqual(['nested', 'root']);
+        expect(execGit.mock.calls.filter(([args]) => args[0] === 'submodule')).toEqual([]);
+      } finally {
+        execGit.mockRestore();
+      }
+    });
+
     it('detects submodules registered in .gitmodules via getSubmodules path', async () => {
       // To verify the submodule code path specifically (rather than the nested
       // walker stumbling onto the submodule first), place the submodule inside

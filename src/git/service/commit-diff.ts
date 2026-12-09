@@ -22,6 +22,11 @@ function looksBinary(file: string): boolean {
   return dot !== -1 && BINARY_EXTENSIONS.has(file.slice(dot + 1).toLowerCase());
 }
 
+type CommitFilesAndDiffs = {
+  files: Array<{ path: string; status: string; oldPath?: string }>;
+  diffs: DiffData[];
+};
+
 type CommitFileDiffPlan = {
   args: string[];
   oldSource: FileContentSource;
@@ -371,14 +376,22 @@ export const commitDiffMethods = {
   }> {
     if (hashes.length === 0) throw new GitError('multiCommitSections requires at least one commit', null, []);
     for (const h of hashes) this.assertSafeRef(h, 'diff');
-    const perCommit = await Promise.all(
-      hashes.map(async commit => ({ commit, files: await this.showCommitFiles(commit) })),
-    );
+    // Stashes diff their own way (see stashParents); every other commit comes
+    // from one `git show` instead of two git processes per commit.
+    const stash = await Promise.all(hashes.map(h => this.stashParents(h)));
+    const plain = hashes.filter((_, i) => !stash[i]);
+    const batch = plain.length > 0 ? await this.commitsFilesAndDiffs(plain) : new Map<string, CommitFilesAndDiffs>();
+    const perCommit = await Promise.all(hashes.map(async (commit, i) => {
+      const found = stash[i] ? undefined : batch.get(commit) ?? [...batch].find(([full]) => full.startsWith(commit))?.[1];
+      if (found) return { commit, ...found };
+      // A stash, or (defensively) a commit the batch didn't return.
+      const [files, diffs] = await Promise.all([this.showCommitFiles(commit), this.showCommitDiff(commit)]);
+      return { commit, files, diffs };
+    }));
     const files = this.mergeNameStatus(perCommit.map(p => p.files));
     const sections: Array<{ file: string; commit: string; diff: DiffData }> = [];
-    for (const { commit, files: cf } of perCommit) {
-      const allDiffs = await this.showCommitDiff(commit);          // whole-commit diff, 1 git call
-      const byFile = new Map(allDiffs.map(d => [d.file, d]));
+    for (const { commit, files: cf, diffs } of perCommit) {
+      const byFile = new Map(diffs.map(d => [d.file, d]));
       for (const f of cf) {
         let d = byFile.get(f.path);
         if (!d) {
@@ -391,5 +404,43 @@ export const commitDiffMethods = {
       }
     }
     return { files, sections };
+  },
+
+  /**
+   * Changed files and diffs of several (non-stash) commits from one `git show`:
+   * each against its first parent (a root commit against the empty tree), as
+   * {@link showCommitFiles} / {@link showCommitDiff} give them one by one.
+   * `--raw` lines carry the name-status fields after the modes and object ids;
+   * the patch follows them. Keyed by full hash.
+   */
+  async commitsFilesAndDiffs(this: GitService, hashes: string[]): Promise<Map<string, CommitFilesAndDiffs>> {
+    const raw = await this.exec(
+      ['show', '--no-color', '--format=%x00%H %P', '-m', '--first-parent', '--raw', '-p', ...hashes],
+      { decode: 'content' },
+    );
+    const out = new Map<string, CommitFilesAndDiffs>();
+    for (const chunk of raw.split('\0').slice(1)) {
+      const nl = chunk.indexOf('\n');
+      const [hash, ...parents] = (nl === -1 ? chunk : chunk.slice(0, nl)).trim().split(' ').filter(Boolean);
+      if (!hash) continue;
+      const body = nl === -1 ? '' : chunk.slice(nl + 1);
+      const patchAt = body.search(/^diff --git /m);
+      const nameStatus = (patchAt === -1 ? body : body.slice(0, patchAt))
+        .split('\n')
+        .filter(line => line.startsWith(':'))
+        .map(line => {
+          const tab = line.indexOf('\t');
+          return tab === -1 ? '' : line.slice(0, tab).split(' ')[4] + line.slice(tab);
+        })
+        .join('\n');
+      const parsed = patchAt === -1 ? [] : parseDiff(body.slice(patchAt));
+      const diffs = await this.attachDiffContent(
+        parsed,
+        parents[0] ? { kind: 'ref', ref: parents[0] } : { kind: 'empty' },
+        { kind: 'ref', ref: hash },
+      );
+      out.set(hash, { files: this.parseNameStatus(nameStatus), diffs });
+    }
+    return out;
   },
 };

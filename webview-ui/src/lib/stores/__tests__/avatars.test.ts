@@ -6,27 +6,44 @@ const TRANSPARENT_PIXEL =
 
 // Read the messages the store posted to the extension host via the recording
 // stub installed in the webview test setup.
+/** The store sends the emails asked for together, in a microtask. */
+const requestsSent = () => Promise.resolve();
+
 function postedTypes(): string[] {
   return globalThis.__postedMessages.map((m) => (m.data as { type: string }).type);
 }
 
 describe('avatarStore', () => {
-  it('returns a transparent pixel and requests the avatar on first read', () => {
+  it('returns a transparent pixel and requests the avatar on first read', async () => {
     const result = avatarStore.url('first@example.com');
 
     expect(result).toBe(TRANSPARENT_PIXEL);
-    expect(postedTypes()).toContain('getAvatar');
+    await requestsSent();
+    expect(postedTypes()).toContain('getAvatars');
     const msg = globalThis.__postedMessages.at(-1)?.data as {
       type: string;
-      payload: { email: string };
+      payload: { emails: string[] };
     };
-    expect(msg.payload).toEqual({ email: 'first@example.com' });
+    expect(msg.payload).toEqual({ emails: ['first@example.com'] });
   });
 
-  it('does not re-request a key that is already pending', () => {
+  it('asks for the avatars read in one go with one message', async () => {
+    globalThis.__postedMessages = [];
+    avatarStore.url('batch1@example.com');
+    avatarStore.url('batch2@example.com');
+    avatarStore.url('batch1@example.com');
+    await requestsSent();
+    expect(globalThis.__postedMessages.map(m => m.data)).toEqual([
+      { type: 'getAvatars', payload: { emails: ['batch1@example.com', 'batch2@example.com'] } },
+    ]);
+  });
+
+  it('does not re-request a key that is already pending', async () => {
     avatarStore.url('second@example.com');
+    await requestsSent();
     const countAfterFirst = globalThis.__postedMessages.length;
     avatarStore.url('second@example.com'); // same key — should not re-post
+    await requestsSent();
     expect(globalThis.__postedMessages.length).toBe(countAfterFirst);
   });
 
@@ -36,11 +53,12 @@ describe('avatarStore', () => {
     expect(avatarStore.url('third@example.com')).toBe(dataUri);
   });
 
-  it('treats a null receive() as resolved-but-unavailable (transparent pixel, no re-request)', () => {
+  it('treats a null receive() as resolved-but-unavailable (transparent pixel, no re-request)', async () => {
     avatarStore.receive('fourth@example.com', null);
     const countBefore = globalThis.__postedMessages.length;
     const result = avatarStore.url('fourth@example.com');
     expect(result).toBe(TRANSPARENT_PIXEL);
+    await requestsSent();
     // It is cached as '' so url() must not fire another getAvatar request.
     expect(globalThis.__postedMessages.length).toBe(countBefore);
   });
@@ -50,10 +68,12 @@ describe('avatarStore', () => {
     expect(avatarStore.url('  fifth@example.com  ')).toBe('data:image/png;base64,BBBB');
   });
 
-  it('shares one cache entry for every display slot of a person', () => {
+  it('shares one cache entry for every display slot of a person', async () => {
     avatarStore.url('sixth@example.com');
+    await requestsSent();
     const countAfterFirst = globalThis.__postedMessages.length;
     avatarStore.url('Sixth@Example.com ');
+    await requestsSent();
     expect(globalThis.__postedMessages.length).toBe(countAfterFirst);
   });
 });
@@ -63,22 +83,25 @@ describe('avatarStore — disabled (avatars off)', () => {
     avatarStore.setMode('online');
   });
 
-  it('returns the transparent pixel and posts no getAvatar while disabled', () => {
+  it('returns the transparent pixel and posts no getAvatars while disabled', async () => {
     avatarStore.setMode('off');
     globalThis.__postedMessages = [];
     expect(avatarStore.url('hidden@example.com')).toBe(TRANSPARENT_PIXEL);
+    await requestsSent();
     expect(globalThis.__postedMessages.length).toBe(0);
   });
 
-  it('resumes requesting and serving avatars after re-enabling', () => {
+  it('resumes requesting and serving avatars after re-enabling', async () => {
     avatarStore.setMode('off');
     globalThis.__postedMessages = [];
     expect(avatarStore.url('resume@example.com')).toBe(TRANSPARENT_PIXEL);
-    expect(postedTypes()).not.toContain('getAvatar');
+    await requestsSent();
+    expect(postedTypes()).not.toContain('getAvatars');
 
     avatarStore.setMode('online');
     expect(avatarStore.url('resume@example.com')).toBe(TRANSPARENT_PIXEL);
-    expect(postedTypes()).toContain('getAvatar');
+    await requestsSent();
+    expect(postedTypes()).toContain('getAvatars');
 
     avatarStore.receive('resume@example.com', 'data:image/png;base64,RESUMED');
     expect(avatarStore.url('resume@example.com')).toBe('data:image/png;base64,RESUMED');
@@ -90,14 +113,15 @@ describe('avatarStore — switching modes', () => {
     avatarStore.setMode('online');
   });
 
-  it('drops avatars resolved under the old mode and requests them again', () => {
+  it('drops avatars resolved under the old mode and requests them again', async () => {
     avatarStore.receive('switch@example.com', 'data:image/png;base64,ONLINE');
     expect(avatarStore.url('switch@example.com')).toBe('data:image/png;base64,ONLINE');
 
     avatarStore.setMode('local');
     globalThis.__postedMessages = [];
     expect(avatarStore.url('switch@example.com')).toBe(TRANSPARENT_PIXEL);
-    expect(postedTypes()).toEqual(['getAvatar']);
+    await requestsSent();
+    expect(postedTypes()).toEqual(['getAvatars']);
   });
 
   it('ignores a reply resolved in a different mode', () => {

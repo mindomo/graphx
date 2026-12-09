@@ -160,7 +160,8 @@ export type WebviewMessage =
   | { type: 'getUncommittedDiff' }
   | { type: 'getUncommittedFileDiff'; payload: { file: string; staged: boolean } }
   | { type: 'getMultiCommitSections'; payload: { hashes: string[] } }
-  | { type: 'getAvatar'; payload: { email: string } }
+  /** The avatars asked for while rendering, batched (lib/stores/avatars.svelte.ts). */
+  | { type: 'getAvatars'; payload: { emails: string[] } }
   | { type: 'openRemoteInBrowser'; payload: { remote: string } }
   | { type: 'openExternalUrl'; payload: { url: string } }
   | { type: 'openExtensionSettings' }
@@ -237,7 +238,8 @@ export type ExtensionMessage =
   | { type: 'multiCommitSectionsData'; payload: { files: Array<{ path: string; status: string }>; sections: Array<{ file: string; commit: string; diff: DiffData }> } }
   /** `bytes` null: the image couldn't be read at that ref. */
   | { type: 'imageData'; payload: { ref: string; path: string; bytes: Uint8Array | null; mimeType: string } }
-  | { type: 'avatarData'; payload: { email: string; mode: 'online' | 'local' | 'off'; dataUri: string | null } }
+  /** Answers to getAvatars, those resolved together in one message; `dataUri` null = no picture (initials). */
+  | { type: 'avatarData'; payload: { mode: 'online' | 'local' | 'off'; avatars: Array<{ email: string; dataUri: string | null }> } }
   | { type: 'conflictData'; payload: { operation: string; files: Array<{ path: string; resolved: boolean }> } }
   | { type: 'setTreeSettings'; payload: TreeSettings }
   | { type: 'setFileIconTheme'; payload: { theme: FileIconTheme | null; kind: ThemeKind } }

@@ -31,7 +31,7 @@ describe('applySettingsMessage', () => {
     globalThis.__postedMessages = [];
     expect(applySettingsMessage({ type: 'avatarsChanged' })).toBe(true);
     const asked = globalThis.__postedMessages.map(m => m.data as { type: string; payload?: { email?: string } });
-    expect(asked).toContainEqual({ type: 'getAvatar', payload: { email: 'ann@x.com' } });
+    expect(asked).toContainEqual({ type: 'getAvatars', payload: { emails: ['ann@x.com'] } });
     expect(avatarStore.url('ann@x.com')).toBe('data:image/png;base64,OLD');
   });
 

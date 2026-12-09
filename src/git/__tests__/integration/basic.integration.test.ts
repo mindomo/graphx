@@ -642,6 +642,46 @@ describe('GitService integration — basic queries', () => {
     });
   });
 
+  describe('multiCommitSections', () => {
+    it('gives each commit\'s files and diffs as showCommitFiles/showCommitDiff do, from one git show', async () => {
+      const root = commit(repo.path, 'root', { 'a.txt': '1\n', 'b.txt': 'b\n', 'dir/x y.txt': 'x\n' });
+      const two = commit(repo.path, 'two', { 'a.txt': '1\n2\n', 'n.txt': 'new\n' });
+      runGit(repo.path, ['checkout', '-q', '-b', 'side', root]);
+      commit(repo.path, 'side', { 's.txt': 's\n' });
+      runGit(repo.path, ['checkout', '-q', '-']);
+      runGit(repo.path, ['merge', '-q', '--no-edit', 'side']);
+      const merge = runGit(repo.path, ['rev-parse', 'HEAD']).trim();
+      runGit(repo.path, ['mv', 'b.txt', 'c.txt']);
+      runGit(repo.path, ['rm', '-q', 'dir/x y.txt']);
+      runGit(repo.path, ['commit', '-q', '-m', 'mv']);
+      const mv = runGit(repo.path, ['rev-parse', 'HEAD']).trim();
+      const hashes = [mv, merge, two, root];
+
+      const spawned: string[][] = [];
+      const exec = svc.exec.bind(svc);
+      svc.exec = ((args: string[], opts?: never) => { spawned.push(args); return exec(args, opts); }) as typeof svc.exec;
+      const got = await svc.multiCommitSections(hashes);
+      // One process for the four commits' files and diffs (file contents come from cat-file).
+      expect(spawned.filter(a => a[0] === 'diff' || (a[0] === 'show' && a.includes('--raw')))).toHaveLength(1);
+      svc.exec = exec;
+
+      const expected: Array<{ file: string; commit: string; diff: unknown }> = [];
+      const lists = [];
+      for (const h of hashes) {
+        const files = await svc.showCommitFiles(h);
+        lists.push(files);
+        const diffs = await svc.showCommitDiff(h);
+        for (const f of files) expected.push({ file: f.path, commit: h, diff: diffs.find(d => d.file === f.path) });
+      }
+      expect(got.files).toEqual(svc.mergeNameStatus(lists));
+      expect(got.sections).toEqual(expected);
+      // The rename, the deletion (a path with a space) and the merge's first-parent side are there.
+      expect(got.sections.find(x => x.commit === mv && x.file === 'c.txt')?.diff).toBeDefined();
+      expect(got.sections.find(x => x.commit === mv && x.file === 'dir/x y.txt')?.diff).toBeDefined();
+      expect(got.sections.filter(x => x.commit === merge).map(x => x.file)).toEqual(['s.txt']);
+    });
+  });
+
   describe('getImageBytes', () => {
     it('round-trips a binary file through git show', async () => {
       // A small PNG-shaped byte buffer is enough; we only care about

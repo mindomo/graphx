@@ -352,6 +352,11 @@ export class GitService {
     return parseLogStream(this.runner.records(args, LOG_RECORD_SEP, options), remoteNames);
   }
 
+  /** `git <args>`'s stdout split on `separator`, as it arrives (not buffered whole). */
+  execRecords(args: string[], separator: string, options?: { priority?: GitPriority; signal?: AbortSignal }): AsyncGenerator<Buffer> {
+    return this.runner.records(args, separator, options);
+  }
+
   /** A LOG_FORMAT walk read page by page (LogCursor); git isn't started until the first page. */
   openLogCursor(args: string[], remoteNames: () => Promise<string[]>, options?: { stdin?: string }): LogCursor {
     // No time limit: the cursor closes itself when unused.

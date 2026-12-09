@@ -19,13 +19,23 @@ const TRANSPARENT_PIXEL =
  *
  * `url(email)` is meant to be read directly in markup: it returns the
  * cached data URI (reactively, via SvelteMap) and, on the first read for a
- * given key, asks the extension to resolve it. While pending or unavailable it
+ * given key, asks the extension to resolve it: the emails asked for while
+ * rendering go out together, in one `getAvatars` message per microtask. While pending or unavailable it
  * returns a transparent pixel so callers can use it as a drop-in `src`.
  */
 class AvatarStore {
   // key -> data URI; '' means resolved-but-unavailable (failed fetch).
   private cache = new SvelteMap<string, string>();
   private requested = new Set<string>();
+  private queued: string[] = [];
+
+  private ask(email: string): void {
+    if (this.queued.push(email) > 1) return;
+    queueMicrotask(() => {
+      const emails = this.queued.splice(0);
+      if (emails.length > 0) getVsCodeApi().postMessage({ type: 'getAvatars', payload: { emails } });
+    });
+  }
 
   /** Mirrors `gitGraphPlus.avatars`. Avatars are cached per mode: switching
    *  drops what was resolved under the old one, so they are requested again. */
@@ -54,7 +64,7 @@ class AvatarStore {
     const hit = this.cache.get(key);
     if (hit === undefined && !this.requested.has(key)) {
       this.requested.add(key);
-      getVsCodeApi().postMessage({ type: 'getAvatar', payload: { email } });
+      this.ask(email);
     }
     return hit || TRANSPARENT_PIXEL;
   }
@@ -70,9 +80,8 @@ class AvatarStore {
    *  folder changed). The old images stay up until the new ones arrive. */
   refreshAll(): void {
     if (!this.enabled) return;
-    for (const key of this.cache.keys()) {
-      getVsCodeApi().postMessage({ type: 'getAvatar', payload: { email: key } });
-    }
+    const emails = [...this.cache.keys()];
+    if (emails.length > 0) getVsCodeApi().postMessage({ type: 'getAvatars', payload: { emails } });
   }
 
   /** `mode` is the one the extension resolved the avatar in. A reply that

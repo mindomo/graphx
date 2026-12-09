@@ -1332,7 +1332,7 @@ describe('CommitGraph avatars', () => {
     expect(node.initials).toBe('A');
     expect(node.picture).toBeNull();
     expect(
-      globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')
+      globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatars')
     ).toBe(true);
     expect(container.querySelector('.col-author')).toBeNull();
     expect(container.querySelector('.graph-header')?.textContent).not.toContain('Author');
@@ -1367,10 +1367,10 @@ describe('CommitGraph avatars', () => {
     expect(avatarOps()).toHaveLength(0);
     expect(lastScene().some(op => op.kind === 'circle')).toBe(true);
     expect(
-      globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')
+      globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatars')
     ).toBe(false);
     expect(
-      globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatar')
+      globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'getAvatars')
     ).toBe(false);
   });
 });

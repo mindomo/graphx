@@ -771,29 +771,35 @@ export const historyMethods = {
     }
   },
 
-  async statsCommitsByAuthor(this: GitService): Promise<Array<{ author: string; email: string; count: number }>> {
-    const raw = await this.exec(['shortlog', '-sne', '--all', '--no-merges'], { priority: 'background' });
-    if (!raw.trim()) { return []; }
-    return raw.trim().split('\n').filter(Boolean).map(line => {
-      const match = line.match(/^\s*(\d+)\s+(.+?)\s+<(.+?)>$/);
-      if (!match) { return { author: line.trim(), email: '', count: 0 }; }
-      return { author: match[2].trim(), email: match[3].trim(), count: parseInt(match[1], 10) };
-    });
-  },
-
-  async statsCommitsByWeekdayHour(this: GitService): Promise<Array<{ weekday: number; hour: number; count: number }>> {
-    const raw = await this.exec(['log', '--all', '--format=%aI', '--no-merges'], { priority: 'background' });
-    if (!raw.trim()) { return []; }
+  /**
+   * The Stats view's numbers from one walk of every ref (merges left out),
+   * streamed: commits per author as `git shortlog -sne` counts them (.mailmap
+   * applied; most commits first, then by name) and per weekday/hour of the
+   * author date.
+   */
+  async commitStats(this: GitService): Promise<{
+    byAuthor: Array<{ author: string; email: string; count: number }>;
+    byWeekdayHour: Array<{ weekday: number; hour: number; count: number }>;
+  }> {
+    const authors = new Map<string, { author: string; email: string; count: number }>();
     const grid = new Map<string, number>();
-    for (const line of raw.trim().split('\n').filter(Boolean)) {
-      const bin = binCommitTime(line.trim());
+    const records = this.execRecords(['log', '--all', '--no-merges', '--format=%aN%x00%aE%x00%aI'], '\n', { priority: 'background' });
+    for await (const record of records) {
+      const [name = '', email = '', date = ''] = record.toString('utf8').split('\0');
+      const key = `${name}\0${email}`;
+      const author = authors.get(key);
+      if (author) author.count++;
+      else authors.set(key, { author: name.trim(), email: email.trim(), count: 1 });
+      const bin = binCommitTime(date.trim());
       if (!bin) continue;
-      const key = `${bin.weekday}-${bin.hour}`;
-      grid.set(key, (grid.get(key) ?? 0) + 1);
+      const cell = `${bin.weekday}-${bin.hour}`;
+      grid.set(cell, (grid.get(cell) ?? 0) + 1);
     }
-    return Array.from(grid.entries()).map(([key, count]) => {
-      const [weekday, hour] = key.split('-').map(Number);
+    const byAuthor = [...authors.values()].sort((a, b) => b.count - a.count || a.author.localeCompare(b.author));
+    const byWeekdayHour = [...grid].map(([cell, count]) => {
+      const [weekday, hour] = cell.split('-').map(Number);
       return { weekday, hour, count };
     });
+    return { byAuthor, byWeekdayHour };
   },
 };

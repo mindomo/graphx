@@ -129,7 +129,7 @@ export function diffFeature(ctx: FeatureContext) {
         type: 'multiCommitSectionsData',
         payload: {
           files: result.files.map(f => ({ path: f.path, status: f.status })),
-          sections: result.sections,
+          sections: result.sections.map(sec => ({ ...sec, diff: trimDiffContent(sec.diff) })),
         },
       });
     },

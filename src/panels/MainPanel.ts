@@ -1141,27 +1141,37 @@ export class MainPanel {
       },
       getStats: async () => {
         const seq = ++this.statsSequence;
-        const [byAuthor, byWeekdayHour] = await Promise.all([
-          this.gitService.statsCommitsByAuthor(),
-          this.gitService.statsCommitsByWeekdayHour(),
-        ]);
+        const { byAuthor, byWeekdayHour } = await this.gitService.commitStats();
         if (seq !== this.statsSequence) return;
         this.post({
           type: 'statsData',
           payload: { byAuthor, byWeekdayHour },
         });
       },
-      getAvatar: async (message) => {
+      getAvatars: async (message) => {
         // The reply names the mode it was resolved in, so the webview can
         // drop a slow Gravatar fetch that lands after a switch to local/off.
-        const { email } = message.payload;
+        const emails = Array.isArray(message.payload?.emails) ? message.payload.emails.filter(e => typeof e === 'string') : [];
         const mode = readAvatarMode();
-        // A picture in ~/.config/git/avatars wins in both modes (no network).
-        // null = no picture: the webview draws the person's initials.
-        const fromFolder = mode === 'off' ? null : await MainPanel.getAvatarFolder().get(email);
-        const dataUri = fromFolder
-          ?? (mode === 'online' ? await MainPanel.getAvatarCache().get(email) : null);
-        this.post({ type: 'avatarData', payload: { email, mode, dataUri } });
+        // Answers go out as they resolve, those settling together in one
+        // message: the folder and the cache answer at once, a Gravatar fetch
+        // when it lands (without holding the others back).
+        const ready: Array<{ email: string; dataUri: string | null }> = [];
+        let flushQueued = false;
+        const flush = () => {
+          flushQueued = false;
+          if (ready.length > 0) this.post({ type: 'avatarData', payload: { mode, avatars: ready.splice(0) } });
+        };
+        await Promise.all(emails.map(async email => {
+          // A picture in ~/.config/git/avatars wins in both modes (no network).
+          // null = no picture: the webview draws the person's initials.
+          const fromFolder = mode === 'off' ? null : await MainPanel.getAvatarFolder().get(email).catch(() => null);
+          const dataUri = fromFolder
+            ?? (mode === 'online' ? await MainPanel.getAvatarCache().get(email).catch(() => null) : null);
+          ready.push({ email, dataUri });
+          if (!flushQueued) { flushQueued = true; setImmediate(flush); }
+        }));
+        flush();
       },
       switchRepo: async (message) => {
         const newPath = message.payload.path;

@@ -62,11 +62,12 @@ export class RepoDiscoveryService {
       await this.discoverNestedRepos(folderPath, seen, repos, 0, normalize);
     }
 
-    // Discover submodules recursively from each repo found (both root and nested)
+    // Discover submodules recursively from each repo found (both root and
+    // nested): listed in parallel, merged in order.
     const reposToScan = [...repos];
-    for (const repo of reposToScan) {
+    const subLists = await Promise.all(reposToScan.map(repo => this.getSubmodules(repo.path)));
+    for (const subs of subLists) {
       try {
-        const subs = await this.getSubmodules(repo.path);
         for (const sub of subs) {
           const normSub = normalize(sub.path);
           if (!seen.has(normSub)) {
@@ -200,6 +201,13 @@ export class RepoDiscoveryService {
    * Works for both initialized and uninitialized submodules, cross-platform.
    */
   private static async getSubmodules(repoPath: string): Promise<RepoInfo[]> {
+    // No .gitmodules, no submodules (git would list none): skip the process,
+    // which most repos don't need.
+    try {
+      await fs.promises.access(path.join(repoPath, '.gitmodules'));
+    } catch {
+      return [];
+    }
     try {
       const raw = await this.execGit(['submodule', 'status', '--recursive'], repoPath);
       if (!raw.trim()) { return []; }
