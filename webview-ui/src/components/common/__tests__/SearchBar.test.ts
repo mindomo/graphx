@@ -428,3 +428,46 @@ describe('SearchBar — simplify toggle in a pinned view (#95)', () => {
     uiStore.pinnedHash = null;
   });
 });
+
+describe('SearchBar — bodies the graph left out', () => {
+  it('adds the extension’s body matches in graph order, staying on the current match', async () => {
+    const { answerRpc, lastRpc } = await import('../../../__tests__/rpc');
+    globalThis.__postedMessages = [];
+    setCommits([
+      commit({ hash: 'h1', subject: 'one', body: undefined }),
+      commit({ hash: 'h2', subject: 'needle in subject', body: undefined }),
+      commit({ hash: 'h3', subject: 'three', body: undefined }),
+    ]);
+    const onResults = vi.fn();
+    const onNavigate = vi.fn();
+    const { container } = render(SearchBar, { ...baseProps, onResults, onNavigate });
+    const input = container.querySelector<HTMLInputElement>('.search-input')!;
+    await fireEvent.input(input, { target: { value: 'Needle' } });
+    vi.advanceTimersByTime(150);
+    expect([...onResults.mock.calls.at(-1)![0]]).toEqual(['h2']);
+    expect(onNavigate).toHaveBeenLastCalledWith('h2');
+    expect(lastRpc('searchBodies').params).toEqual({ query: 'needle' });
+
+    answerRpc('searchBodies', ['h3', 'h1']);
+    await vi.waitFor(() => expect([...onResults.mock.calls.at(-1)![0]]).toEqual(['h1', 'h2', 'h3']));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a body-match answer for an older query', async () => {
+    const { answerRpc, rpcCalls } = await import('../../../__tests__/rpc');
+    globalThis.__postedMessages = [];
+    setCommits([commit({ hash: 'h1', subject: 'a', body: undefined }), commit({ hash: 'h2', subject: 'b', body: undefined })]);
+    const onResults = vi.fn();
+    const { container } = render(SearchBar, { ...baseProps, onResults });
+    const input = container.querySelector<HTMLInputElement>('.search-input')!;
+    await fireEvent.input(input, { target: { value: 'old' } });
+    vi.advanceTimersByTime(150);
+    await fireEvent.input(input, { target: { value: 'new' } });
+    vi.advanceTimersByTime(150);
+    const [older] = rpcCalls('searchBodies');
+    answerRpc('searchBodies', ['h1'], older);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([...onResults.mock.calls.at(-1)![0]]).toEqual([]);
+  });
+});

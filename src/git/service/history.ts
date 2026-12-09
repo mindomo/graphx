@@ -725,6 +725,33 @@ export const historyMethods = {
     return commits;
   },
 
+  /**
+   * The message bodies (`%b`, trimmed, as in LOG_FORMAT) of these commits, in
+   * one `git log`. A hash git doesn't know is left out.
+   */
+  async commitBodies(this: GitService, hashes: string[]): Promise<Record<string, string>> {
+    const valid = hashes.filter(h => /^[0-9a-f]{4,64}$/i.test(h));
+    if (valid.length === 0) return {};
+    const run = (list: string[]) => this.exec(
+      ['log', '--no-walk=unsorted', '--format=%x01%x02%x03%H%x00%b', '--stdin', '--'],
+      { stdin: list.join('\n') + '\n', priority: 'interactive' },
+    );
+    let out: string;
+    try {
+      out = await run(valid);
+    } catch {
+      // One unknown hash fails the whole call: ask for each on its own.
+      const parts = await Promise.all(valid.map(h => run([h]).catch(() => '')));
+      out = parts.join('');
+    }
+    const bodies: Record<string, string> = {};
+    for (const record of out.split('\x01\x02\x03')) {
+      const at = record.indexOf('\x00');
+      if (at > 0) bodies[record.slice(0, at).trim()] = record.slice(at + 1).trim();
+    }
+    return bodies;
+  },
+
   async searchByHash(this: GitService, hash: string): Promise<Commit | null> {
     try {
       this.assertSafeRef(hash, 'log');

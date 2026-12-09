@@ -31,6 +31,7 @@
   import FileIcon from '../common/FileIcon.svelte';
   import Markdown from '../common/Markdown.svelte';
   import { hasMarkdown } from '../../lib/markdown-detect';
+  import { bodyStore, fullMessage } from '../../lib/stores/bodies.svelte';
 
   interface Props {
     commit?: Commit;
@@ -43,9 +44,12 @@
   // to Markdown and let the user switch to plain — that choice applies only
   // while viewing this commit (keyed by hash), so navigating re-detects.
   let messageOverride = $state<{ hash: string; mode: 'markdown' | 'plain' } | null>(null);
-  const messageText = $derived(
-    commit ? (commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject) : '',
-  );
+  // The graph's commits come without their body: fetched when shown.
+  const body = $derived(commit ? bodyStore.of(commit) : undefined);
+  $effect(() => {
+    if (commit) bodyStore.load([commit]).catch(() => {});
+  });
+  const messageText = $derived(commit ? fullMessage(commit.subject, body) : '');
   const messageHasMarkdown = $derived(hasMarkdown(messageText));
   const messageMode = $derived<'markdown' | 'plain'>(
     messageOverride && commit && messageOverride.hash === commit.hash
@@ -921,8 +925,8 @@
           </div>
         {:else}
           <div class="message-subject"><LinkifiedText text={commit.subject} /></div>
-          {#if commit.body}
-            <div class="message-body"><LinkifiedText text={commit.body} /></div>
+          {#if body}
+            <div class="message-body"><LinkifiedText text={body} /></div>
           {/if}
         {/if}
       </div>

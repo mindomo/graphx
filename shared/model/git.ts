@@ -8,7 +8,8 @@ export interface Commit {
   author: PersonInfo;
   committer: PersonInfo;
   subject: string;
-  body: string;
+  /** Absent in the graph payloads: the webview asks for it (commitBodies). */
+  body?: string;
   parents: string[];
   refs: Ref[];
   /** Set only when the log pulled in reflog commits (`includeReflog`): no

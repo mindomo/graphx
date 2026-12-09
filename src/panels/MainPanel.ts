@@ -169,6 +169,10 @@ export class MainPanel {
   /** The last log payload posted (its `version`): getLog replies may be a delta against it. */
   private posted: CommitGraphData | null = null;
   private logVersion = 0;
+  /** The commits behind the last graph payload, bodies included (commitBodies, searchBodies). */
+  private postedRaw: readonly Commit[] = [];
+  private bodyIndex: { of: readonly Commit[]; map: Map<string, string> } = { of: [], map: new Map() };
+  private readonly wireCommits = new WeakMap<Commit, Commit>();
   /** The walk behind rawLog, paused after its last commit: Load more reads on from it. */
   private logCursor: { cursor: LogCursor; key: string } | null = null;
   private logSequence = 0;
@@ -750,7 +754,61 @@ export class MainPanel {
       : this.gitService.predictConflicts(ours, theirs, mergeBase),
     predictCherryPickConflicts: ({ commits }) => this.gitService.predictCherryPickConflicts(commits),
     getGrammar: ({ languageId }) => this.loadGrammar(languageId),
+    commitBodies: ({ hashes }) => this.commitBodies(hashes),
+    searchBodies: ({ query }) => this.searchBodies(query),
   }, msg => this.post(msg), describeError);
+
+  /**
+   * A commit as posted in a graph payload: without its body (the webview
+   * asks for the ones it shows, commitBodies). One copy per commit, so the
+   * rows of successive payloads stay the same objects (diffGraph). The
+   * Working Changes row keeps its body: the counts.
+   */
+  private toWire(c: Commit): Commit {
+    if (c.body === undefined || c.hash === 'UNCOMMITTED') return c;
+    let w = this.wireCommits.get(c);
+    if (!w) {
+      const { body: _body, ...rest } = c;
+      w = rest;
+      this.wireCommits.set(c, w);
+    }
+    return w;
+  }
+
+  /** The bodies of the commits last posted, by hash (rebuilt when those change). */
+  private loadedBodies(): Map<string, string> {
+    if (this.bodyIndex.of !== this.postedRaw) {
+      const map = new Map<string, string>();
+      for (const c of this.postedRaw) if (c.body !== undefined) map.set(c.hash, c.body);
+      this.bodyIndex = { of: this.postedRaw, map };
+    }
+    return this.bodyIndex.map;
+  }
+
+  private async commitBodies(hashes: string[]): Promise<Record<string, string>> {
+    const loaded = this.loadedBodies();
+    const bodies: Record<string, string> = {};
+    const missing: string[] = [];
+    for (const h of hashes) {
+      const b = loaded.get(h);
+      if (b !== undefined) bodies[h] = b;
+      else missing.push(h);
+    }
+    // Not in the graph (any more): a pinned slice replaced, a refresh in between.
+    if (missing.length > 0) Object.assign(bodies, await this.gitService.commitBodies(missing));
+    return bodies;
+  }
+
+  /** The search bar's body matches (its own haystack has no bodies). */
+  private searchBodies(query: string): string[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hashes: string[] = [];
+    for (const c of this.postedRaw) {
+      if (c.hash !== 'UNCOMMITTED' && c.body && c.body.toLowerCase().includes(q)) hashes.push(c.hash);
+    }
+    return hashes;
+  }
 
   private static pendingReveal: string | null = null;
 
@@ -977,10 +1035,11 @@ export class MainPanel {
         const pinnedGraph = pinnedCommits.length > 0
           ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver, { bundleIdleLanes: readBundleParallelLines() })
           : { paths: [], links: [], dots: [], commitLeftMargin: [] };
+        this.postedRaw = pinnedCommits;
         this.post({
           type: 'logData',
           payload: {
-            commits: pinnedCommits,
+            commits: pinnedCommits.map(c => this.toWire(c)),
             hasMore: false,
             // Keep the normal graph's window size, not the slice's: Clear
             // reloads with this limit, so history the user had loaded with
@@ -1331,8 +1390,9 @@ export class MainPanel {
         return real;
       });
     }
+    this.postedRaw = commits;
     const payload: CommitGraphData = {
-      commits: visibleCommits,
+      commits: visibleCommits.map(c => this.toWire(c)),
       hasMore,
       // The window size of the request that loaded this log, not a newer
       // in-flight Load more's (a toggle can re-post while one is running).
@@ -1558,8 +1618,10 @@ export class MainPanel {
         if (row && old?.hash === 'UNCOMMITTED') {
           // The row stays, only its counts change: no layout, no log payload.
           if (old.subject === row.subject && old.body === row.body) return;
-          // In place, so the array (and the layout cached for it) stays valid.
+          // In place, so the array (and the layout cached for it) stays valid,
+          // and the posted payload matches what the webview now shows.
           raw.commits[0] = row;
+          if (this.posted?.commits[0]?.hash === 'UNCOMMITTED' && this.posted.commits !== raw.commits) this.posted.commits[0] = row;
           this.post({ type: 'workingChanges', payload: { row } });
           return;
         }

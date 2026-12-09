@@ -8,6 +8,8 @@ function handlers(over: Partial<RpcHandlers> = {}): RpcHandlers {
     predictConflicts: async () => ({ hasConflict: false, files: [] }),
     predictCherryPickConflicts: async () => ({ hasConflict: false, files: [] }),
     getGrammar: async () => null,
+    commitBodies: async () => ({}),
+    searchBodies: () => [],
     ...over,
   };
 }

@@ -6,6 +6,7 @@
   import { uiStore } from '../../lib/stores/ui.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
+  import { request } from '../../lib/host';
   import type { BranchInfo } from '../../lib/types';
 
   interface Props {
@@ -107,14 +108,15 @@
 
   // Precompute one lowercased haystack per commit so typing only scans the
   // cached strings instead of rebuilding (join + toLowerCase over subject,
-  // body, refs, …) for every commit on every keystroke. Rebuilds only when
-  // the commit list changes.
+  // refs, …) for every commit on every keystroke. Rebuilds only when the
+  // commit list changes. The graph's commits come without their body: the
+  // extension matches those (searchBodies), and doSearch merges them in.
   const haystacks = $derived.by(() => {
     const list: Array<{ hash: string; text: string }> = [];
     for (const commit of commitStore.commits) {
       const text = [
         commit.subject,
-        commit.body,
+        commit.body ?? '',
         commit.author.name,
         commit.author.email,
         commit.hash,
@@ -129,6 +131,9 @@
     return list;
   });
 
+  /** Bumped by every search and clear: a late body-match answer for an older query is dropped. */
+  let searchSeq = 0;
+
   function doSearch() {
     const q = query.trim().toLowerCase();
     if (!q) {
@@ -136,20 +141,36 @@
       return;
     }
 
-    const matched: string[] = [];
+    const found = new Set<string>();
     for (const { hash, text } of haystacks) {
-      if (text.includes(q)) {
-        matched.push(hash);
-      }
+      if (text.includes(q)) found.add(hash);
     }
+    // A new query starts at its first match.
+    currentIndex = -1;
+    showMatches(found);
 
+    const seq = ++searchSeq;
+    request('searchBodies', { query: q }).then(hashes => {
+      if (seq !== searchSeq) return;
+      const before = found.size;
+      for (const h of hashes) found.add(h);
+      if (found.size !== before) showMatches(found);
+    }, () => { /* body matches are extra; the rest stands */ });
+  }
+
+  /** Shows these matches in graph order; stays on the current match when it is still one. */
+  function showMatches(found: Set<string>) {
+    const current = currentIndex >= 0 ? matchedHashes[currentIndex] : undefined;
+    const matched = haystacks.filter(h => found.has(h.hash)).map(h => h.hash);
     matchedHashes = matched;
-    currentIndex = matched.length > 0 ? 0 : -1;
-    onResults(matched.length > 0 ? new Set(matched) : new Set());
-
-    if (matched.length > 0) {
-      onNavigate(matched[0]);
+    onResults(new Set(matched));
+    const keep = current !== undefined && found.has(current) ? matched.indexOf(current) : -1;
+    if (keep >= 0) {
+      currentIndex = keep;
+      return;
     }
+    currentIndex = matched.length > 0 ? 0 : -1;
+    if (matched.length > 0) onNavigate(matched[0]);
   }
 
   function navigatePrev() {
@@ -187,6 +208,7 @@
   }
 
   function clear() {
+    searchSeq++;
     query = '';
     matchedHashes = [];
     currentIndex = -1;

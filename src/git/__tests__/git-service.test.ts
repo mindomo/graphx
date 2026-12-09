@@ -642,7 +642,7 @@ describe('GitService', () => {
 
       const commits = await service.log();
       expect(commits[0]?.hash).toBe('UNCOMMITTED');
-      expect(JSON.parse(commits[0].body).files).toBe(0);
+      expect(JSON.parse(commits[0].body!).files).toBe(0);
     });
   });
 

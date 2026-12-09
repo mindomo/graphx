@@ -29,6 +29,7 @@
   import CheckoutCommitModal from '../modals/CheckoutCommitModal.svelte';
   import SquashModal from '../modals/SquashModal.svelte';
   import { modalStore } from '../../lib/stores/modals.svelte';
+  import { bodyStore, fullMessage } from '../../lib/stores/bodies.svelte';
   import type { Commit, GraphStyle, GraphLinkData, GraphPathData } from '../../lib/types';
   import { tooltip } from '../../lib/actions/tooltip';
   import { getSquashChain } from '../../lib/utils/squash';
@@ -798,6 +799,17 @@
   // so slicing by [startIndex, endIndex) is equivalent to the previous y-range filter.
   let visibleDots = $derived(displayDots.slice(startIndex, endIndex));
 
+  /**
+   * Runs `run` with these commits' full messages: the graph's commits come
+   * without their body, and an action that prefills a message must not go on
+   * without it.
+   */
+  function withMessages(commits: Commit[], run: (full: Array<Commit & { body: string }>) => void): void {
+    bodyStore.withBodies(commits).then(run, (err: unknown) => {
+      uiStore.setError(t('graph.messageUnavailable', { error: err instanceof Error ? err.message : String(err) }));
+    });
+  }
+
   function setMergeCollapsed(hash: string, collapsed: boolean) {
     vscode.postMessage({ type: 'setMergeCollapsed', payload: { hash, collapsed } });
   }
@@ -1250,7 +1262,7 @@
       if (chain) {
         multiItems.push({
           label: t('graph.squashCommits', { count: String(chain.length) }),
-          action: () => { squashChain = chain; },
+          action: () => withMessages(chain, full => { squashChain = full; }),
         });
         const head = chain[chain.length - 1].hash;
         // BranchInfo.hash is the abbreviated object name; commitMap is keyed by
@@ -1561,23 +1573,22 @@
       // live together. Amend only applies to HEAD.
       const modifyOps: MenuItem[] = [];
       if (isHead) {
-        const fullMessage = commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject;
         const cur = branchStore.currentBranch;
         const isPushed = !!cur?.upstream && !cur?.upstreamGone && (cur?.ahead ?? 0) === 0;
         modifyOps.push({
           label: t('graph.amendCommit'),
-          action: () => {
-            modalStore.openAmend({ hash: commit.hash, subject: commit.subject, message: fullMessage, isPushed });
+          action: () => withMessages([commit], ([c]) => {
+            modalStore.openAmend({ hash: c.hash, subject: c.subject, message: fullMessage(c.subject, c.body), isPushed });
             vscode.postMessage({ type: 'openScmView', payload: { returnFocus: true } });
-          },
+          }),
         });
       }
       // Open the SCM view so the user can stage changes before committing the
       // marker; the modal tracks the staged count live.
-      const openAutosquash = (mode: 'fixup' | 'squash' | 'amend') => {
-        autosquashTarget = { hash: commit.hash, subject: commit.subject, message: amendPrefillMessage(commit.subject, commit.body), mode };
+      const openAutosquash = (mode: 'fixup' | 'squash' | 'amend') => withMessages([commit], ([c]) => {
+        autosquashTarget = { hash: c.hash, subject: c.subject, message: amendPrefillMessage(c.subject, c.body), mode };
         vscode.postMessage({ type: 'openScmView', payload: { returnFocus: true } });
-      };
+      });
       // fixup!/squash! markers are committed on top of HEAD and only fold into
       // their target via `rebase --autosquash`, which can only reach commits in
       // the current branch's history. A marker against a commit on an unrelated
@@ -1723,14 +1734,15 @@
       const cur = branchStore.currentBranch;
       // HEAD is "pushed" when the branch tracks an existing upstream and is not ahead of it.
       const isPushed = !!cur?.upstream && !cur?.upstreamGone && (cur?.ahead ?? 0) === 0;
-      const fullMessage = headCommit.body ? `${headCommit.subject}\n\n${headCommit.body}` : headCommit.subject;
       const ref = cur?.name ?? headCommit.abbreviatedHash;
       items.push({
         label: t('graph.amendRef', { ref }),
         action: () => {
           contextMenu = null;
-          modalStore.openAmend({ hash: headCommit.hash, subject: headCommit.subject, message: fullMessage, isPushed });
-          vscode.postMessage({ type: 'openScmView', payload: { returnFocus: true } });
+          withMessages([headCommit], ([c]) => {
+            modalStore.openAmend({ hash: c.hash, subject: c.subject, message: fullMessage(c.subject, c.body), isPushed });
+            vscode.postMessage({ type: 'openScmView', payload: { returnFocus: true } });
+          });
         },
       });
     }

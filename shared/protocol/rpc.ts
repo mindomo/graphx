@@ -24,6 +24,10 @@ export interface RpcMethods {
   predictConflicts: { params: { ours: string; theirs: string; mode?: 'rebase'; mergeBase?: string }; result: ConflictPrediction };
   /** Conflicts of cherry-picking `commits` onto HEAD, in order. */
   predictCherryPickConflicts: { params: { commits: string[] }; result: ConflictPrediction };
+  /** Message bodies of commits (graph payloads leave them out); hash → body, unknown hashes left out. */
+  commitBodies: { params: { hashes: string[] }; result: Record<string, string> };
+  /** The loaded graph commits whose body contains `query` (lowercase substring, as the search bar matches the rest). */
+  searchBodies: { params: { query: string }; result: string[] };
   /** The TextMate grammar an installed extension contributes for a language id (null: none). */
   getGrammar: { params: { languageId: string }; result: GrammarRegistration[] | null };
 }

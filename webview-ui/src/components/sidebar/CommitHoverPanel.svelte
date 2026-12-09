@@ -7,6 +7,7 @@
   import { displayName } from '../../lib/utils/github-login';
   import { t } from '../../lib/i18n/index.svelte';
   import type { Commit } from '../../lib/types';
+  import { bodyStore } from '../../lib/stores/bodies.svelte';
 
   /**
    * The sidebar graph's hover card: the panel's full width, right below the
@@ -31,11 +32,15 @@
 
   const stats = $derived(commitStatsStore.get(commit.hash));
   const plural = (n: number) => (n === 1 ? '' : 's');
-  const message = $derived([commit.subject, (commit.body ?? '').trim()].filter(Boolean).join('\n\n'));
+  // The body comes when fetched (the graph's commits have none).
+  $effect(() => {
+    bodyStore.load([commit]).catch(() => {});
+  });
+  const message = $derived([commit.subject, (bodyStore.of(commit) ?? '').trim()].filter(Boolean).join('\n\n'));
 
   $effect(() => {
     if (!el) return;
-    void commit.hash; // re-place for another commit
+    void message; // re-place for another commit, or when its body arrives
     const vh = window.innerHeight;
     // Content height (+ the 1px borders), capped like the CSS.
     const height = Math.min(MAX_HEIGHT, el.scrollHeight + 2);

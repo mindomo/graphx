@@ -178,7 +178,7 @@
           action: 'pick' as const,
           hash: c.hash,
           subject: c.subject,
-          body: c.body,
+          body: c.body ?? '',
         }));
         initialOrder = msg.payload.commits.map((c: Commit) => c.hash);
         // Snapshot for autosquash input / source-order restore (never rendered,

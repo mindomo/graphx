@@ -63,7 +63,7 @@ describe('GitService integration — basic queries', () => {
       // The Working Changes row is always on top, also on a clean tree.
       const [wip, ...commits] = await svc.log();
       expect(wip.hash).toBe('UNCOMMITTED');
-      expect(JSON.parse(wip.body).files).toBe(0);
+      expect(JSON.parse(wip.body!).files).toBe(0);
       expect(commits.length).toBeGreaterThanOrEqual(3);
       expect(commits[0].hash).toBe(tip);
       expect(commits[0].subject).toBe('third');
@@ -133,7 +133,7 @@ describe('GitService integration — basic queries', () => {
       const commits = await svc.log();
       expect(commits[0].hash).toBe('UNCOMMITTED');
       expect(commits[0].subject).toBe('Uncommitted changes (2)');
-      expect(JSON.parse(commits[0].body)).toEqual({ staged: 1, unstaged: 1, files: 2 });
+      expect(JSON.parse(commits[0].body!)).toEqual({ staged: 1, unstaged: 1, files: 2 });
     });
 
     it('filters by branch when a directory has the same name', async () => {

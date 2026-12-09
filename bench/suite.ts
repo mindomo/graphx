@@ -41,6 +41,19 @@ const now = () => performance.now();
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 /** MainPanel.buildLogPayload without the vscode-bound parts (colour overrides). */
+/** MainPanel.toWire: a commit as posted, without its body (one copy per commit). */
+const wireCommits = new WeakMap<Commit, Commit>();
+function toWire(c: Commit): Commit {
+  if (c.body === undefined || c.hash === 'UNCOMMITTED') return c;
+  let w = wireCommits.get(c);
+  if (!w) {
+    const { body: _body, ...rest } = c;
+    w = rest;
+    wireCommits.set(c, w);
+  }
+  return w;
+}
+
 /** MainPanel.buildLogPayload; `kept` = the GraphLayout of a prefix of these rows (layoutRows), continued. */
 function layoutAndPayload(commits: Commit[], branches: BranchInfo[], limit: number, kept?: GraphLayout): CommitGraphData {
   const filtered = applyGraphFilters(commits, { collapsed: new Set(), simplify: false });
@@ -53,7 +66,7 @@ function layoutAndPayload(commits: Commit[], branches: BranchInfo[], limit: numb
     layout = buildFullGraph(filtered.commits, branches, undefined, options);
   }
   return {
-    commits: filtered.commits, hasMore: true, currentLimit: limit, graph: [],
+    commits: filtered.commits.map(toWire), hasMore: true, currentLimit: limit, graph: [],
     paths: layout.paths, links: layout.links, dots: layout.dots, commitLeftMargin: layout.commitLeftMargin,
   };
 }

@@ -24,6 +24,7 @@
   import { displayName } from '../../lib/utils/github-login';
   import type { Commit } from '../../lib/types';
   import LinkifiedText from '../common/LinkifiedText.svelte';
+  import { bodyStore } from '../../lib/stores/bodies.svelte';
   import FileTreeList, { type ChangedFile } from './FileTreeList.svelte';
 
   let { hash, files, error = null, activeDiff = null, onBack }: {
@@ -49,6 +50,11 @@
     });
     vscode.postMessage({ type: 'getCommitData', payload: { hash: want } });
     return off;
+  });
+
+  // The graph's commits come without their body: fetched when shown.
+  $effect(() => {
+    if (commit) bodyStore.load([commit]).catch(() => {});
   });
 
   // Message and details above the list; the choice is kept in the webview state.
@@ -140,8 +146,8 @@
   {#if showInfo && commit}
     <div class="commit-info">
       <div class="info-subject"><LinkifiedText text={commit.subject} /></div>
-      {#if commit.body.trim()}
-        <div class="info-body"><LinkifiedText text={commit.body.trim()} /></div>
+      {#if (bodyStore.of(commit) ?? '').trim()}
+        <div class="info-body"><LinkifiedText text={(bodyStore.of(commit) ?? '').trim()} /></div>
       {/if}
       <div class="info-person">
         {#if avatarStore.enabled}<span class="info-avatar"><Avatar email={commit.author.email} name={commit.author.name} /></span>{/if}

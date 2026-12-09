@@ -137,6 +137,7 @@ export const en: Record<string, string> = {
   'graph.clickToOpenScm': 'Click to open Source Control',
   'graph.openLink': 'Open link',
   'graph.loading': 'Loading commits',
+  'graph.messageUnavailable': 'Could not read the commit message: {error}',
   'graph.noCommits': 'No commits found',
   'graph.notGitRepo': 'This folder is not a Git repository.',
   'graph.noResults': 'No matching commits',

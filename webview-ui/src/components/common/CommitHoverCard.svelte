@@ -2,6 +2,7 @@
   import { shortHash } from '../../lib/utils/hash-abbrev.svelte';
   import { dateFormatStore } from '../../lib/stores/date-format.svelte';
   import type { Commit } from '../../lib/types';
+  import { bodyStore } from '../../lib/stores/bodies.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
   import Avatar from './Avatar.svelte';
@@ -29,7 +30,10 @@
   const shownRefs = $derived(allRefs.slice(0, MAX_REFS));
 
   // First lines of the message body (clamped to 3 lines in CSS).
-  const bodyPreview = $derived((commit.body ?? '').trim());
+  $effect(() => {
+    bodyStore.load([commit]).catch(() => {});
+  });
+  const bodyPreview = $derived((bodyStore.of(commit) ?? '').trim());
 
   function formatFullDate(dateStr: string): string {
     return dateFormatStore.long(dateStr);
@@ -42,6 +46,7 @@
   let adjustedY = $state(y);
 
   $effect(() => {
+    void bodyPreview; // placed again when the body arrives (the card grows)
     if (cardEl) {
       const rect = cardEl.getBoundingClientRect();
       const vw = window.innerWidth;

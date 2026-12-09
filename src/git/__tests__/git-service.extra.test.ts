@@ -782,7 +782,7 @@ describe('GitService — log() uncommitted porcelain branches', () => {
     const commits = await service.log();
     expect(commits[0].hash).toBe('UNCOMMITTED');
     expect(commits[0].subject).toContain('3');
-    const body = JSON.parse(commits[0].body);
+    const body = JSON.parse(commits[0].body!);
     expect(body.staged).toBe(1);
     expect(body.unstaged).toBe(2); // 1 unstaged + 1 untracked
   });
@@ -796,7 +796,7 @@ describe('GitService — log() uncommitted porcelain branches', () => {
     });
     const commits = await service.log();
     expect(commits.map(c => c.hash)).toEqual(['UNCOMMITTED', 'c1']);
-    expect(JSON.parse(commits[0].body)).toEqual({ staged: 0, unstaged: 0, files: 0 });
+    expect(JSON.parse(commits[0].body!)).toEqual({ staged: 0, unstaged: 0, files: 0 });
   });
 
   it('warns when porcelain exec fails (and still returns commits)', async () => {

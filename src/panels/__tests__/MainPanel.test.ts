@@ -9,6 +9,7 @@ const H = vi.hoisted(() => {
   const git: Record<string, ReturnType<typeof vi.fn>> = {
     dispose: vi.fn(),
     log: vi.fn(async () => []),
+    commitBodies: vi.fn(),
     logPage: vi.fn(),
     logPinnedCommit: vi.fn(async () => []),
     getSignatureStatuses: vi.fn(async (_h: string[]) => ({} as Record<string, string>)),
@@ -645,6 +646,25 @@ it('getLog fetches log + branches and posts logData', async () => {
     await dispatch({ type: 'rpc', id: 11, method: 'predictCherryPickConflicts', params: { commits: ['a1', 'b2'] } });
     expect(H.git.predictCherryPickConflicts).toHaveBeenCalledWith(['a1', 'b2']);
     expect(postedOfType('rpcResult').at(-1)).toEqual({ type: 'rpcResult', id: 11, ok: true, result: { hasConflict: true, files: ['a.ts'], truncated: false } });
+  });
+
+  it('posts the graph without bodies, then answers commitBodies and searchBodies from the loaded log', async () => {
+    const wip = { ...commit('UNCOMMITTED'), body: '{"staged":0,"unstaged":1,"files":1}' };
+    H.git.log.mockResolvedValue([wip, { ...commit('a1'), body: 'Fixes the Needle' }, { ...commit('b2'), body: '' }]);
+    await dispatch({ type: 'getLog', payload: { limit: 10 } });
+    const posted = postedOfType('logData').at(-1)!.payload!.commits as Array<{ hash: string; body?: string }>;
+    expect(posted.map(c => c.body)).toEqual([wip.body, undefined, undefined]);
+
+    H.git.commitBodies.mockResolvedValue({ zz9: 'from git' });
+    await dispatch({ type: 'rpc', id: 21, method: 'commitBodies', params: { hashes: ['a1', 'b2', 'zz9'] } });
+    expect(H.git.commitBodies).toHaveBeenCalledWith(['zz9']);
+    expect(postedOfType('rpcResult').at(-1)).toEqual({ type: 'rpcResult', id: 21, ok: true, result: { a1: 'Fixes the Needle', b2: '', zz9: 'from git' } });
+
+    await dispatch({ type: 'rpc', id: 22, method: 'searchBodies', params: { query: 'needle' } });
+    expect(postedOfType('rpcResult').at(-1)).toEqual({ type: 'rpcResult', id: 22, ok: true, result: ['a1'] });
+    // The Working Changes row's counts are not a message.
+    await dispatch({ type: 'rpc', id: 23, method: 'searchBodies', params: { query: 'staged' } });
+    expect(postedOfType('rpcResult').at(-1)).toEqual({ type: 'rpcResult', id: 23, ok: true, result: [] });
   });
 
   it('answers a failed call with the error as the user sees it, and posts no error banner', async () => {

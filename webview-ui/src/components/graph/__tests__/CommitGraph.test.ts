@@ -353,6 +353,32 @@ describe('CommitGraph smoke', () => {
     modalStore.closeAmend();
   });
 
+  it('amend waits for the body the graph left out, and prefills the full message', async () => {
+    const { modalStore } = await import('../../../lib/stores/modals.svelte');
+    const { bodyStore } = await import('../../../lib/stores/bodies.svelte');
+    const { answerRpc, lastRpc } = await import('../../../__tests__/rpc');
+    bodyStore.clear();
+    const head = makeCommit('h2', 'latest', ['h1']);
+    head.refs = [{ type: 'head', name: 'main' }];
+    delete (head as { body?: string }).body;
+    commitStore.setData(makeGraphData([head, makeCommit('h1', 'first')]));
+    branchStore.branches = [{ name: 'main', current: true, ahead: 1, behind: 0, hash: 'h2' }];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.contextMenu(container.querySelectorAll<HTMLElement>('.commit-row')[0], { clientX: 10, clientY: 10 });
+    await tick();
+    const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
+      .find(el => el.children.length === 0 && /^amend last commit$/i.test((el.textContent ?? '').trim()));
+    await fireEvent.click(item!);
+    await vi.waitFor(() => expect(lastRpc('commitBodies').params.hashes).toEqual(['h2']));
+    expect(modalStore.amend.show).toBe(false);
+    answerRpc('commitBodies', { h2: 'the body' });
+    await vi.waitFor(() => expect(modalStore.amend.show).toBe(true));
+    expect(modalStore.amend.message).toBe('latest\n\nthe body');
+    modalStore.closeAmend();
+  });
+
   it('right-clicking an older commit offers Create Amend Commit, prefilled, posting commitAmendFixup', async () => {
     const head = makeCommit('h2', 'latest', ['h1']);
     head.refs = [{ type: 'head', name: 'main' }];
