@@ -19,6 +19,6 @@ describe('webviewCsp', () => {
     const csp = webviewCsp(SRC, 'n0nce');
     expect(directive(csp, 'default-src')).toEqual([`'none'`]);
     expect(directive(csp, 'script-src')).not.toContain(`'unsafe-inline'`);
-    expect(directive(csp, 'img-src')).toEqual([SRC, 'data:']);
+    expect(directive(csp, 'img-src')).toEqual([SRC, 'data:', 'blob:']);
   });
 });

@@ -24,6 +24,8 @@
     // The VS Code API the webview expects, recording what it posts. The bench
     // (bench/webview.mjs) answers through window.__bench.
     window.__posted = [];
+    // Every message the webview posted (for steps that wait on a request).
+    window.__seen = [];
     const state = { value: undefined };
     window.acquireVsCodeApi = () => ({
       postMessage(msg) { window.__posted.push(msg); },
@@ -38,6 +40,7 @@
     // RPC calls (bodies, search): answered empty, as fast as possible.
     setInterval(() => {
       for (const m of window.__posted.splice(0)) {
+        window.__seen.push(m);
         if (m?.type === 'rpc') send({ type: 'rpcResult', id: m.id, ok: true, result: m.method === 'commitBodies' ? {} : m.method === 'searchBodies' ? [] : null });
       }
     }, 5);
@@ -63,6 +66,69 @@
         send({ type: 'logAppend', payload });
         await painted();
         return performance.now() - t0;
+      },
+      /** Selects a commit and answers its file list with `n` changed files: ms to the painted list. */
+      async files(n) {
+        const row = [...document.querySelectorAll('.commit-row')].find(r => r.dataset.hash !== 'UNCOMMITTED');
+        window.__seen = [];
+        row.click();
+        let req;
+        for (let i = 0; i < 300 && !req; i++) {
+          await new Promise(r => setTimeout(r, 10));
+          req = window.__seen.find(m => m.type === 'getCommitDiff');
+        }
+        if (!req) return -1;
+        // The list is on the Changes tab.
+        [...document.querySelectorAll('.top-tab')].at(-1)?.click();
+        await painted();
+        const files = Array.from({ length: n }, (_, i) => ({ path: `pkg${i % 40}/src${i % 7}/file${i}.ts`, status: i % 5 ? 'M' : 'A' }));
+        const t0 = performance.now();
+        send({ type: 'commitDiffData', payload: { hash: req.payload.hash, files } });
+        await painted();
+        return performance.now() - t0;
+      },
+      /** After files(): opens the first file and answers with an `n`-line diff: ms to the painted diff. */
+      async diff(n) {
+        if (!(await this.diffPrepare())) return -1;
+        return this.diffDeliver(n);
+      },
+      /** Opens the first file; true once the diff was requested. */
+      async diffPrepare() {
+        window.__seen = [];
+        document.querySelector('.file-item')?.click();
+        let req;
+        for (let i = 0; i < 300 && !req; i++) {
+          await new Promise(r => setTimeout(r, 10));
+          req = window.__seen.find(m => m.type === 'getFileDiff' && !m.payload.prefetch);
+        }
+        this.diffReq = req;
+        return !!req;
+      },
+      /** Answers the requested diff with `n` lines: ms to the painted diff. */
+      async diffDeliver(n) {
+        const req = this.diffReq;
+        const lines = [];
+        for (let i = 0; i < n; i++) {
+          const text = `  const value${i} = compute(${i}, "text", { option: ${i % 7} }); // line ${i}` + (i === n - 5 ? '\t' + 'x'.repeat(300) : '');
+          lines.push(i % 3 === 0 ? { type: 'add', content: text, newLineNumber: i + 1 }
+            : i % 3 === 1 ? { type: 'delete', content: text, oldLineNumber: i + 1 }
+            : { type: 'context', content: text, oldLineNumber: i + 1, newLineNumber: i + 1 });
+        }
+        const diff = { file: req.payload.file, isBinary: false, isImage: false,
+          hunks: [{ header: '@@', oldStart: 1, oldLines: n, newStart: 1, newLines: n, lines }] };
+        const t0 = performance.now();
+        send({ type: 'fileDiffData', payload: { hash: req.payload.hash, file: req.payload.file, diff } });
+        await painted();
+        return performance.now() - t0;
+      },
+      /** Element count per class of the biggest subtrees (debugging). */
+      census() {
+        const counts = {};
+        for (const el of document.getElementsByTagName('*')) {
+          const k = el.tagName.toLowerCase() + (el.classList[0] ? '.' + el.classList[0] : '');
+          counts[k] = (counts[k] ?? 0) + 1;
+        }
+        return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 15);
       },
       rows() { return document.querySelectorAll('.commit-row').length; },
       nodes() { return document.getElementsByTagName('*').length; },

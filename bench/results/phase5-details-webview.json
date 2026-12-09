@@ -1,0 +1,60 @@
+{
+  "label": "phase5-details",
+  "date": "2026-12-09T16:59:13.373Z",
+  "repo": "synthetic-100000",
+  "browser": "chrome.exe",
+  "runs": 3,
+  "results": [
+    {
+      "window": 200,
+      "rows": 48,
+      "nodes": 461,
+      "heapMB": 7,
+      "loadMs": 27.5,
+      "loadScriptMs": 16.1,
+      "loadLayoutMs": 2.9,
+      "loadStyleMs": 2.1,
+      "scrollTaskMsPerFrame": 2.7,
+      "scrollScriptMsPerFrame": 0.9,
+      "scrollLayoutMsPerFrame": 0.2,
+      "scrollStyleMsPerFrame": 0.3,
+      "frameP50": 16.7,
+      "frameP95": 16.9,
+      "frameMax": 21.3,
+      "appendMs": 27.8,
+      "appendScriptMs": 3.2,
+      "appendLayoutMs": 0.3
+    },
+    {
+      "files": 1000,
+      "ms": 170.7,
+      "nodes": 9364
+    },
+    {
+      "files": 5000,
+      "ms": 650.2,
+      "nodes": 37364
+    },
+    {
+      "files": 20000,
+      "ms": 3024.3,
+      "nodes": 142364
+    },
+    {
+      "diffLines": 500,
+      "ms": 107.8,
+      "script": 16.3,
+      "layout": 10.4,
+      "style": 6.4,
+      "nodes": 11722
+    },
+    {
+      "diffLines": 3000,
+      "ms": 257,
+      "script": 73.3,
+      "layout": 39.3,
+      "style": 16.5,
+      "nodes": 18722
+    }
+  ]
+}

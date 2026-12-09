@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/svelte';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, fireEvent, waitFor, cleanup } from '@testing-library/svelte';
 import ImageDiff from '../ImageDiff.svelte';
 
-interface ImagePayload { ref: string; path: string; base64: string; mimeType: string; }
+interface ImagePayload { ref: string; path: string; bytes: Uint8Array | null; mimeType: string; }
 
 function deliverImage(p: ImagePayload) {
   window.dispatchEvent(new MessageEvent('message', {
@@ -88,19 +88,38 @@ describe('ImageDiff — image rendering', () => {
 
   it('renders Before image when an imageData message matching oldRef arrives', async () => {
     const { container } = render(ImageDiff, { file: 'x.png', staged: false });
-    deliverImage({ ref: ':0', path: 'x.png', base64: 'aGVsbG8=', mimeType: 'image/png' });
+    deliverImage({ ref: ':0', path: 'x.png', bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/png' });
     await waitFor(() => {
       const noImage = container.querySelectorAll('.no-image').length;
       expect(noImage).toBeLessThan(2);
     });
     const imgs = container.querySelectorAll<HTMLImageElement>('.diff-image');
     expect(imgs.length).toBeGreaterThan(0);
-    expect(imgs[0].src).toContain('data:image/png;base64,');
+    expect(imgs[0].src).toMatch(/^blob:/);
+  });
+
+  it('releases an object URL when its image is replaced, and all of them on unmount', async () => {
+    cleanup(); // earlier tests' views would get these messages too
+    const revoked: string[] = [];
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(url => { revoked.push(url); });
+    try {
+      const { container, unmount } = render(ImageDiff, { file: 'x.png', staged: false });
+      deliverImage({ ref: ':0', path: 'x.png', bytes: new Uint8Array([1]), mimeType: 'image/png' });
+      await waitFor(() => expect(container.querySelector('.diff-image')).not.toBeNull());
+      const first = container.querySelector<HTMLImageElement>('.diff-image')!.src;
+      deliverImage({ ref: ':0', path: 'x.png', bytes: new Uint8Array([2]), mimeType: 'image/png' });
+      await waitFor(() => expect(revoked).toEqual([first]));
+      const second = container.querySelector<HTMLImageElement>('.diff-image')!.src;
+      unmount();
+      expect(revoked).toEqual([first, second]);
+    } finally {
+      revoke.mockRestore();
+    }
   });
 
   it('ignores imageData for unrelated paths', async () => {
     const { container } = render(ImageDiff, { file: 'x.png', staged: false });
-    deliverImage({ ref: ':0', path: 'other.png', base64: 'aGVsbG8=', mimeType: 'image/png' });
+    deliverImage({ ref: ':0', path: 'other.png', bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/png' });
     // Should still show two "No image" placeholders
     await new Promise(r => setTimeout(r, 30));
     expect(container.querySelectorAll('.no-image').length).toBe(2);
@@ -177,9 +196,7 @@ describe('ImageDiff — image info & onion slider', () => {
     try {
       const { container } = render(ImageDiff, { file: 'x.png', staged: false });
       // Three sizes: B (< 1024), KB (< 1MB), MB (>= 1MB).
-      // base64.length * 3/4 = bytes — so 12-char base64 ≈ 9 bytes (B branch),
-      // 2000-char ≈ 1500 bytes (KB branch), 2,000,000-char ≈ 1.5MB (MB branch).
-      deliverImage({ ref: ':0', path: 'x.png', base64: 'aGVsbG8=', mimeType: 'image/png' });
+      deliverImage({ ref: ':0', path: 'x.png', bytes: new Uint8Array(9), mimeType: 'image/png' });
       await new Promise(r => setTimeout(r, 0));
       await waitFor(() => {
         const info = container.querySelector('.image-info');
@@ -188,7 +205,7 @@ describe('ImageDiff — image info & onion slider', () => {
 
       // Re-render with bigger payload to hit KB branch
       const k = render(ImageDiff, { file: 'k.png', staged: false });
-      deliverImage({ ref: ':0', path: 'k.png', base64: 'a'.repeat(2000), mimeType: 'image/png' });
+      deliverImage({ ref: ':0', path: 'k.png', bytes: new Uint8Array(1500), mimeType: 'image/png' });
       await new Promise(r => setTimeout(r, 0));
       await waitFor(() => {
         const info = k.container.querySelector('.image-info');
@@ -197,7 +214,7 @@ describe('ImageDiff — image info & onion slider', () => {
 
       // Re-render with multi-MB payload to hit MB branch
       const m = render(ImageDiff, { file: 'm.png', staged: false });
-      deliverImage({ ref: ':0', path: 'm.png', base64: 'a'.repeat(2_000_000), mimeType: 'image/png' });
+      deliverImage({ ref: ':0', path: 'm.png', bytes: new Uint8Array(1_500_000), mimeType: 'image/png' });
       await new Promise(r => setTimeout(r, 0));
       await waitFor(() => {
         const info = m.container.querySelector('.image-info');
@@ -213,8 +230,8 @@ describe('ImageDiff — image info & onion slider', () => {
     // switch to onion mode
     const buttons = container.querySelectorAll<HTMLButtonElement>('.image-diff-toolbar button');
     await fireEvent.click(buttons[2]);
-    deliverImage({ ref: ':0', path: 'x.png', base64: 'aGVsbG8=', mimeType: 'image/png' });
-    deliverImage({ ref: 'working', path: 'x.png', base64: 'aGVsbG8=', mimeType: 'image/png' });
+    deliverImage({ ref: ':0', path: 'x.png', bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/png' });
+    deliverImage({ ref: 'working', path: 'x.png', bytes: new Uint8Array([4, 5, 6]), mimeType: 'image/png' });
     await waitFor(() => container.querySelector('.onion-overlay'));
     const range = container.querySelector<HTMLInputElement>('input[type="range"]')!;
     await fireEvent.input(range, { target: { value: '0.9' } });

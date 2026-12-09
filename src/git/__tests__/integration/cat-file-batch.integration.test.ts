@@ -201,14 +201,14 @@ describe('GitService object reads through the cat-file reader', () => {
     expect(spawned.filter(c => c !== 'diff' && c !== 'stash')).toEqual([]);
   });
 
-  it('getImageBase64 reads the blob, and rejects a missing path', async () => {
+  it('getImageBytes reads the blob, and rejects a missing path', async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
     writeFileSync(`${repo.path}/logo.png`, png);
     runGit(repo.path, ['add', '-A']);
     runGit(repo.path, ['commit', '-m', 'logo']);
 
-    expect(await svc.getImageBase64('HEAD', 'logo.png')).toBe(png.toString('base64'));
-    await expect(svc.getImageBase64('HEAD', 'nope.png')).rejects.toThrow();
+    expect((await svc.getImageBytes('HEAD', 'logo.png')).equals(png)).toBe(true);
+    await expect(svc.getImageBytes('HEAD', 'nope.png')).rejects.toThrow();
     expect(spawned).toEqual([]);
   });
 

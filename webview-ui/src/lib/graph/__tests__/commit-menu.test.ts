@@ -3,10 +3,10 @@ import { commitMenuItems, uncommittedMenuItems, type CommitMenuActions, type Com
 import { branchStore } from '../../stores/branches.svelte';
 import { commitStore } from '../../stores/commits.svelte';
 import { uiStore } from '../../stores/ui.svelte';
-import type { Commit, CommitRef } from '../../types';
+import type { Commit, Ref } from '../../types';
 import type { MenuItem } from '../../../components/common/ContextMenu.svelte';
 
-function commit(hash: string, refs: CommitRef[] = [], parents: string[] = []): Commit {
+function commit(hash: string, refs: Ref[] = [], parents: string[] = []): Commit {
   return {
     hash, abbreviatedHash: hash.slice(0, 7),
     author: { name: 'A', email: 'a@x.com', date: '2024-01-01T00:00:00Z' },

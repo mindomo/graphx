@@ -642,23 +642,23 @@ describe('GitService integration — basic queries', () => {
     });
   });
 
-  describe('getImageBase64', () => {
+  describe('getImageBytes', () => {
     it('round-trips a binary file through git show', async () => {
       // A small PNG-shaped byte buffer is enough; we only care about
-      // base64 round-trip integrity, not image validity.
+      // byte round-trip integrity, not image validity.
       const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00]);
       const { writeFileSync } = await import('fs');
       writeFileSync(`${repo.path}/icon.png`, bytes);
       runGit(repo.path, ['add', 'icon.png']);
       runGit(repo.path, ['commit', '-m', 'add icon']);
 
-      const b64 = await svc.getImageBase64('HEAD', 'icon.png');
-      expect(Buffer.from(b64, 'base64').equals(bytes)).toBe(true);
+      const read = await svc.getImageBytes('HEAD', 'icon.png');
+      expect(read.equals(bytes)).toBe(true);
     });
 
     it('throws GitError when file does not exist at the ref', async () => {
       commit(repo.path, 'init');
-      await expect(svc.getImageBase64('HEAD', 'missing.png')).rejects.toThrow();
+      await expect(svc.getImageBytes('HEAD', 'missing.png')).rejects.toThrow();
     });
   });
 

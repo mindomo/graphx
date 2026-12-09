@@ -403,16 +403,16 @@ describe('GitService', () => {
       await expect(service.pushTag('v1.0', '-foo')).rejects.toThrow("must not start with '-'");
     });
 
-    it('getImageBase64 rejects absolute filePath', async () => {
-      await expect(service.getImageBase64('main', '/etc/passwd')).rejects.toThrow('Unsafe filePath');
+    it('getImageBytes rejects absolute filePath', async () => {
+      await expect(service.getImageBytes('main', '/etc/passwd')).rejects.toThrow('Unsafe filePath');
     });
 
-    it('getImageBase64 rejects parent traversal in filePath', async () => {
-      await expect(service.getImageBase64('main', '../secret')).rejects.toThrow('Unsafe filePath');
+    it('getImageBytes rejects parent traversal in filePath', async () => {
+      await expect(service.getImageBytes('main', '../secret')).rejects.toThrow('Unsafe filePath');
     });
 
-    it('getImageBase64 rejects empty filePath', async () => {
-      await expect(service.getImageBase64('main', '')).rejects.toThrow('Invalid filePath');
+    it('getImageBytes rejects empty filePath', async () => {
+      await expect(service.getImageBytes('main', '')).rejects.toThrow('Invalid filePath');
     });
   });
 

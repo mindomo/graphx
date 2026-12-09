@@ -49,16 +49,27 @@
     vscode.postMessage({ type: 'getImageAtRef', payload: { ref: newRef, path: file } });
   });
 
-  onMount(() => {
-    return onMessage('imageData', msg => {
-      if (msg.payload.path === file) {
-        const dataUrl = msg.payload.base64
-          ? `data:${msg.payload.mimeType};base64,${msg.payload.base64}`
-          : null;
+  // The images are posted as bytes and shown through object URLs, released
+  // when replaced and when the view goes.
+  const objectUrls = new Set<string>();
+  function release(url: string | null) {
+    if (url && objectUrls.delete(url)) URL.revokeObjectURL(url);
+  }
+  $effect(() => {
+    const [o, n] = [oldImage, newImage];
+    for (const url of objectUrls) if (url !== o && url !== n) release(url);
+  });
 
-        const bytes = msg.payload.base64
-          ? Math.floor(msg.payload.base64.length * 3 / 4)
-          : 0;
+  onMount(() => {
+    const off = onMessage('imageData', msg => {
+      if (msg.payload.path === file && (msg.payload.ref === oldRef || msg.payload.ref === newRef)) {
+        const data = msg.payload.bytes;
+        let dataUrl: string | null = null;
+        if (data && data.byteLength > 0) {
+          dataUrl = URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: msg.payload.mimeType }));
+          objectUrls.add(dataUrl);
+        }
+        const bytes = data?.byteLength ?? 0;
 
         // Match by ref to avoid race condition. The onload guards (oldImage ===
         // dataUrl) drop a late-arriving decode whose image has since been
@@ -76,6 +87,10 @@
         }
       }
     });
+    return () => {
+      off();
+      for (const url of [...objectUrls]) release(url);
+    };
   });
 
   function loadImageInfo(src: string, bytes: number, cb: (info: { width: number; height: number; bytes: number }) => void) {

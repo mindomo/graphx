@@ -12,7 +12,7 @@
   import { branchStore } from '../../lib/stores/branches.svelte';
   import { uiStore } from '../../lib/stores/ui.svelte';
   import { commitStore } from '../../lib/stores/commits.svelte';
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
@@ -29,6 +29,7 @@
   import { toFlatFileList, type FileSortKey } from '../../lib/utils/fileList';
   import { buildFileTree, type FileTreeNode } from '../../lib/utils/fileTree';
   import FileIcon from '../common/FileIcon.svelte';
+  import VirtualRows from '../common/VirtualRows.svelte';
   import Markdown from '../common/Markdown.svelte';
   import { hasMarkdown } from '../../lib/markdown-detect';
   import { bodyStore, fullMessage } from '../../lib/stores/bodies.svelte';
@@ -539,6 +540,33 @@
   let stagedList = $derived(uncommittedFiles ? toFlatFileList(uncommittedFiles.staged, uiPrefs.fileSortKey) : []);
   let unstagedList = $derived(uncommittedFiles ? toFlatFileList(uncommittedFiles.unstaged, uiPrefs.fileSortKey) : []);
 
+  // The file panel draws only the rows in view (VirtualRows): a commit can
+  // change tens of thousands of files. The tree is flattened into rows here,
+  // honouring the open folders; list mode is already flat.
+  const FILE_ROW_H = 22;
+  type FileRowNode = { path: string; name: string; status?: string };
+  interface FileRow { key: string; node: FileRowNode; ancestors: string[]; dir: string | null; isDir: boolean }
+  let fileRowsList: { scrollToIndex(index: number): void } | undefined = $state();
+
+  /** Rows of a tree: each folder, then (when open) its contents. `prefix` keys expandedDirs. */
+  function flattenTree(nodes: FileTreeNode[], prefix: string, ancestors: string[] = [], out: FileRow[] = []): FileRow[] {
+    for (const node of nodes) {
+      out.push({ key: (node.isFile ? 'f:' : 'd:') + node.path, node, ancestors, dir: null, isDir: !node.isFile });
+      if (!node.isFile && expandedDirs.has(prefix + node.path)) flattenTree(node.children, prefix, [...ancestors, node.path], out);
+    }
+    return out;
+  }
+
+  const listRows = (list: Array<FileRowNode & { dir: string }>): FileRow[] =>
+    list.map(f => ({ key: 'f:' + f.path, node: f, ancestors: [], dir: f.dir, isDir: false }));
+
+  let commitRows = $derived(isListView ? listRows(fileList) : flattenTree(fileTree, ''));
+  let uncommittedRows = $derived(
+    uncommittedTab === 'staged'
+      ? (isListView ? listRows(stagedList) : flattenTree(stagedTree, 'staged:'))
+      : (isListView ? listRows(unstagedList) : flattenTree(unstagedTree, 'unstaged:')),
+  );
+
   // Parent folder of the selected file: its children's guide at that level is
   // drawn highlighted, as in VS Code trees.
   let activeGuideDir = $derived.by(() => {
@@ -637,23 +665,31 @@
     }
 
     // The selected row may be hidden in a collapsed folder: step from that
-    // folder's row instead.
-    const rows = Array.from(filesListEl.querySelectorAll<HTMLElement>('[data-file-key], [data-dir-key]'));
-    let idx = rows.findIndex(r => r.dataset.fileKey === selectedFile);
+    // folder's row instead. Rows outside the view aren't in the DOM, so this
+    // walks the row model, scrolls the next file in, then clicks it.
+    const uncommitted = activeHash === 'UNCOMMITTED';
+    const prefix = uncommitted ? (uncommittedTab === 'staged' ? 'staged:' : 'unstaged:') : '';
+    const rows = uncommitted ? uncommittedRows : commitRows;
+    let idx = rows.findIndex(r => !r.isDir && prefix + r.node.path === selectedFile);
     if (idx < 0 && firstCollapsed >= 0) {
-      idx = rows.findIndex(r => r.dataset.dirKey === ancestors[firstCollapsed]);
+      idx = rows.findIndex(r => r.isDir && prefix + r.node.path === ancestors[firstCollapsed]);
     }
     e.preventDefault();
     const step = e.key === 'ArrowDown' ? 1 : -1;
-    let next: HTMLElement | undefined;
+    let nextIndex = -1;
     for (let i = idx < 0 ? 0 : idx + step; i >= 0 && i < rows.length; i += step) {
-      if (rows[i].dataset.fileKey !== undefined) { next = rows[i]; break; }
+      if (!rows[i].isDir) { nextIndex = i; break; }
     }
-    if (!next) return;
-    // Reuse the row's click handler so selection and diff loading stay in one place.
-    next.click();
-    next.focus({ preventScroll: true });
-    next.scrollIntoView({ block: 'nearest' });
+    if (nextIndex < 0) return;
+    fileRowsList?.scrollToIndex(nextIndex);
+    const nextKey = prefix + rows[nextIndex].node.path;
+    void tick().then(() => {
+      const next = filesListEl?.querySelector<HTMLElement>(`[data-file-key="${CSS.escape(nextKey)}"]`);
+      if (!next) return;
+      // Reuse the row's click handler so selection and diff loading stay in one place.
+      next.click();
+      next.focus({ preventScroll: true });
+    });
   }
 
   // When Esc asks to clear the selection (via the store signal), drop the local
@@ -1042,52 +1078,31 @@
                 {/if}
               </button>
             {/snippet}
-            {#snippet renderUncommittedTree(nodes: FileTreeNode[], ancestors: string[], staged: boolean)}
-              {#each nodes as node}
-                {#if node.isFile}
-                  {@render uncommittedFileRow(node, ancestors, staged, null)}
-                {:else}
-                  <button
-                    class="dir-item"
-                    data-dir-key={`${staged ? 'staged' : 'unstaged'}:${node.path}`}
-                    style="padding-left: {8 + ancestors.length * uiStore.treeIndent}px;"
-                    onclick={() => toggleDir(`${staged ? 'staged' : 'unstaged'}:${node.path}`)}
-                  >
-                    {@render indentGuides(ancestors)}
-                    <span class="twistie"><i class="codicon" class:codicon-chevron-right={!expandedDirs.has(`${staged ? 'staged' : 'unstaged'}:${node.path}`)} class:codicon-chevron-down={expandedDirs.has(`${staged ? 'staged' : 'unstaged'}:${node.path}`)}></i></span>
-                    <FileIcon path={node.path} folder expanded={expandedDirs.has(`${staged ? 'staged' : 'unstaged'}:${node.path}`)} />
-                    <span class="dir-name" use:tooltip={node.name.includes('/') ? node.path : undefined}>{node.name}</span>
-                  </button>
-                  {#if expandedDirs.has(`${staged ? 'staged' : 'unstaged'}:${node.path}`)}
-                    {@render renderUncommittedTree(node.children, [...ancestors, node.path], staged)}
-                  {/if}
-                {/if}
-              {/each}
+            {#snippet uncommittedDirRow(node: FileRowNode, ancestors: string[], staged: boolean)}
+              <button
+                class="dir-item"
+                data-dir-key={`${staged ? 'staged' : 'unstaged'}:${node.path}`}
+                style="padding-left: {8 + ancestors.length * uiStore.treeIndent}px;"
+                onclick={() => toggleDir(`${staged ? 'staged' : 'unstaged'}:${node.path}`)}
+              >
+                {@render indentGuides(ancestors)}
+                <span class="twistie"><i class="codicon" class:codicon-chevron-right={!expandedDirs.has(`${staged ? 'staged' : 'unstaged'}:${node.path}`)} class:codicon-chevron-down={expandedDirs.has(`${staged ? 'staged' : 'unstaged'}:${node.path}`)}></i></span>
+                <FileIcon path={node.path} folder expanded={expandedDirs.has(`${staged ? 'staged' : 'unstaged'}:${node.path}`)} />
+                <span class="dir-name" use:tooltip={node.name.includes('/') ? node.path : undefined}>{node.name}</span>
+              </button>
             {/snippet}
-            {#if uncommittedTab === 'staged'}
-              {#if uncommittedFiles.staged.length > 0}
-                {#if isListView}
-                  {#each stagedList as f (f.path)}
-                    {@render uncommittedFileRow(f, [], true, f.dir)}
-                  {/each}
-                {:else}
-                  {@render renderUncommittedTree(stagedTree, [], true)}
-                {/if}
-              {:else}
-                <div class="empty-state-text">{t('details.noStaged')}</div>
-              {/if}
+            {#if uncommittedRows.length > 0}
+              <VirtualRows items={uncommittedRows} key={(r) => r.key} rowHeight={FILE_ROW_H} role="group" label={t('details.files')} bind:this={fileRowsList}>
+                {#snippet row(r)}
+                  {#if r.isDir}
+                    {@render uncommittedDirRow(r.node, r.ancestors, uncommittedTab === 'staged')}
+                  {:else}
+                    {@render uncommittedFileRow(r.node, r.ancestors, uncommittedTab === 'staged', r.dir)}
+                  {/if}
+                {/snippet}
+              </VirtualRows>
             {:else}
-              {#if uncommittedFiles.unstaged.length > 0}
-                {#if isListView}
-                  {#each unstagedList as f (f.path)}
-                    {@render uncommittedFileRow(f, [], false, f.dir)}
-                  {/each}
-                {:else}
-                  {@render renderUncommittedTree(unstagedTree, [], false)}
-                {/if}
-              {:else}
-                <div class="empty-state-text">{t('details.noUnstaged')}</div>
-              {/if}
+              <div class="empty-state-text">{uncommittedTab === 'staged' ? t('details.noStaged') : t('details.noUnstaged')}</div>
             {/if}
           {:else if activeHash !== 'UNCOMMITTED'}
           {#snippet commitFileRow(node: { path: string; name: string; status?: string }, ancestors: string[], dir: string | null)}
@@ -1285,81 +1300,74 @@
               {/if}
             </button>
           {/snippet}
-          {#snippet renderTree(nodes: FileTreeNode[], ancestors: string[])}
-            {#each nodes as node}
-              {#if node.isFile}
-                {@render commitFileRow(node, ancestors, null)}
-              {:else}
-                <button
-                  class="dir-item"
-                  data-dir-key={node.path}
-                  class:selected={isFolderSelected(node)}
-                  class:context-active={contextMenuRowKey === node.path}
-                  style="padding-left: {8 + ancestors.length * uiStore.treeIndent}px;"
-                  onclick={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && commit) {
-                      // Add/remove every changed file under this folder.
-                      const filesUnder = collectFilePaths(node);
-                      const next = new Set(selectedPatchFiles);
-                      const allSelected = filesUnder.length > 0 && filesUnder.every(p => next.has(p));
-                      if (allSelected) {
-                        for (const p of filesUnder) next.delete(p);
-                        if (selectedFile && filesUnder.includes(selectedFile)) {
-                          selectedFile = next.size > 0 ? [...next][next.size - 1] : null;
-                        }
-                      } else {
-                        for (const p of filesUnder) next.add(p);
-                        if (filesUnder.length > 0) selectedFile = filesUnder[filesUnder.length - 1];
-                      }
-                      selectedPatchFiles = next;
-                      return;
+          {#snippet commitDirRow(node: FileRowNode, ancestors: string[])}
+            <button
+              class="dir-item"
+              data-dir-key={node.path}
+              class:selected={isFolderSelected(node as FileTreeNode)}
+              class:context-active={contextMenuRowKey === node.path}
+              style="padding-left: {8 + ancestors.length * uiStore.treeIndent}px;"
+              onclick={(e) => {
+                if ((e.ctrlKey || e.metaKey) && commit) {
+                  // Add/remove every changed file under this folder.
+                  const filesUnder = collectFilePaths(node as FileTreeNode);
+                  const next = new Set(selectedPatchFiles);
+                  const allSelected = filesUnder.length > 0 && filesUnder.every(p => next.has(p));
+                  if (allSelected) {
+                    for (const p of filesUnder) next.delete(p);
+                    if (selectedFile && filesUnder.includes(selectedFile)) {
+                      selectedFile = next.size > 0 ? [...next][next.size - 1] : null;
                     }
-                    toggleDir(node.path);
-                  }}
-                  oncontextmenu={(e) => {
-                    e.preventDefault();
-                    if (!commit) return;
-                    contextMenuRowKey = node.path;
-                    const folderItems: Array<{ label: string; action: () => void; danger?: boolean; separator?: boolean }> = [
-                      {
-                        label: t('file.createPatchFromFolder'),
-                        action: () => {
-                          vscode.postMessage({ type: 'saveCommitPatch', payload: { hash: commit.hash, paths: [node.path] } });
-                          fileContextMenu = null;
-                        },
-                      },
-                    ];
-                    if (stashIndex !== null) {
-                      folderItems.push({ separator: true, label: '', action: () => {} });
-                      folderItems.push({
-                        label: t('file.restoreStashFromFolder'),
-                        action: () => {
-                          modalStore.openStashRestore(stashIndex, commit?.subject ?? '', [node.path]);
-                          fileContextMenu = null;
-                        },
-                      });
-                    }
-                    fileContextMenu = { x: e.clientX, y: e.clientY, items: folderItems };
-                  }}
-                >
-                  {@render indentGuides(ancestors)}
-                  <span class="twistie"><i class="codicon" class:codicon-chevron-right={!expandedDirs.has(node.path)} class:codicon-chevron-down={expandedDirs.has(node.path)}></i></span>
-                  <FileIcon path={node.path} folder expanded={expandedDirs.has(node.path)} />
-                  <span class="dir-name" use:tooltip={node.name.includes('/') ? node.path : undefined}>{node.name}</span>
-                </button>
-                {#if expandedDirs.has(node.path)}
-                  {@render renderTree(node.children, [...ancestors, node.path])}
-                {/if}
-              {/if}
-            {/each}
+                  } else {
+                    for (const p of filesUnder) next.add(p);
+                    if (filesUnder.length > 0) selectedFile = filesUnder[filesUnder.length - 1];
+                  }
+                  selectedPatchFiles = next;
+                  return;
+                }
+                toggleDir(node.path);
+              }}
+              oncontextmenu={(e) => {
+                e.preventDefault();
+                if (!commit) return;
+                contextMenuRowKey = node.path;
+                const folderItems: Array<{ label: string; action: () => void; danger?: boolean; separator?: boolean }> = [
+                  {
+                    label: t('file.createPatchFromFolder'),
+                    action: () => {
+                      vscode.postMessage({ type: 'saveCommitPatch', payload: { hash: commit.hash, paths: [node.path] } });
+                      fileContextMenu = null;
+                    },
+                  },
+                ];
+                if (stashIndex !== null) {
+                  folderItems.push({ separator: true, label: '', action: () => {} });
+                  folderItems.push({
+                    label: t('file.restoreStashFromFolder'),
+                    action: () => {
+                      modalStore.openStashRestore(stashIndex, commit?.subject ?? '', [node.path]);
+                      fileContextMenu = null;
+                    },
+                  });
+                }
+                fileContextMenu = { x: e.clientX, y: e.clientY, items: folderItems };
+              }}
+            >
+              {@render indentGuides(ancestors)}
+              <span class="twistie"><i class="codicon" class:codicon-chevron-right={!expandedDirs.has(node.path)} class:codicon-chevron-down={expandedDirs.has(node.path)}></i></span>
+              <FileIcon path={node.path} folder expanded={expandedDirs.has(node.path)} />
+              <span class="dir-name" use:tooltip={node.name.includes('/') ? node.path : undefined}>{node.name}</span>
+            </button>
           {/snippet}
-          {#if isListView}
-            {#each fileList as f (f.path)}
-              {@render commitFileRow(f, [], f.dir)}
-            {/each}
-          {:else}
-            {@render renderTree(fileTree, [])}
-          {/if}
+          <VirtualRows items={commitRows} key={(r) => r.key} rowHeight={FILE_ROW_H} role="group" label={t('details.files')} bind:this={fileRowsList}>
+            {#snippet row(r)}
+              {#if r.isDir}
+                {@render commitDirRow(r.node, r.ancestors)}
+              {:else}
+                {@render commitFileRow(r.node, r.ancestors, r.dir)}
+              {/if}
+            {/snippet}
+          </VirtualRows>
           {/if}
         </div>
       </div>
@@ -1880,12 +1888,18 @@
   }
 
   .files-list {
-    overflow-y: auto;
+    /* The rows scroll inside VirtualRows. */
+    overflow: hidden;
     flex: 1;
+    min-height: 0;
   }
 
   .file-item, .dir-item {
     position: relative;
+    /* Fixed (VS Code's tree row height): the list is virtualized by row. */
+    height: 22px;
+    box-sizing: border-box;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     /* VS Code tree geometry: 16px twistie + 6px, 16px icon + 6px. */

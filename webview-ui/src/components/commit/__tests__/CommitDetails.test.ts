@@ -1155,6 +1155,30 @@ describe('CommitDetails — Esc-driven file deselection', () => {
   });
 });
 
+describe('CommitDetails — large file lists', () => {
+  beforeEach(() => { uiPrefs.setFileViewMode('list'); });
+
+  it('keeps only the rows in view in the DOM, and ↓ past them scrolls the next file in', async () => {
+    const files = Array.from({ length: 3000 }, (_, i) => ({ path: `f${String(i).padStart(4, '0')}.ts`, status: 'M' }));
+    const r = render(CommitDetails, { commit: commit({ hash: 'h1' }) });
+    deliverCommitDiff('h1', files);
+    const changesTab = Array.from(r.container.querySelectorAll<HTMLButtonElement>('.top-tab'))
+      .find(t => /change/i.test(t.textContent ?? ''))!;
+    await fireEvent.click(changesTab);
+    await waitFor(() => expect(r.container.querySelector('[data-file-key="f0000.ts"]')).not.toBeNull());
+    const rows = Array.from(r.container.querySelectorAll<HTMLElement>('.file-item'));
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows.length).toBeLessThan(100);
+
+    const last = rows.at(-1)!;
+    const lastIndex = Number(last.dataset.fileKey!.slice(1, 5));
+    await fireEvent.click(last);
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    const next = `f${String(lastIndex + 1).padStart(4, '0')}.ts`;
+    await waitFor(() => expect(r.container.querySelector(`[data-file-key="${next}"]`)?.classList.contains('selected')).toBe(true));
+  });
+});
+
 describe('CommitDetails — keyboard file navigation', () => {
   const tree = [
     { path: 'src/a.ts', status: 'M' },

@@ -198,6 +198,56 @@ for (const w of windows) {
     + (sample.appendMs !== undefined ? `; Load more ${sample.appendMs} ms (script ${sample.appendScriptMs})` : ''));
 }
 
+// --files 1000,20000: a commit's changed-files list in the details panel, per size.
+if (opt('files')) {
+  for (const n of opt('files').split(',').map(Number)) {
+    const times = [];
+    let nodes = 0;
+    for (let run = 0; run <= runs; run++) {
+      await freshPage();
+      await evaluate(`__bench.load('log-${Math.min(...windows)}')`);
+      const ms = await evaluate(`__bench.files(${n})`);
+      nodes = await evaluate('__bench.nodes()');
+      if (run > 0) times.push(ms);
+    }
+    if (opt('shot')) {
+      const shot = resolve(opt('shot')).replace(/\.png$/, `-files-${n}.png`);
+      writeFileSync(shot, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+      console.log(`wrote ${shot}`);
+    }
+    const sample = { files: n, ms: r1(median(times)), nodes };
+    results.push(sample);
+    console.log(`  ${String(n).padStart(6)} files: details list ${sample.ms} ms, ${nodes} nodes`);
+  }
+}
+
+// --diff 1000,3000: a file diff of that many lines in the details panel (plain text: no
+// highlighting in the harness).
+if (opt('diff')) {
+  for (const n of opt('diff').split(',').map(Number)) {
+    const times = [];
+    const works = [];
+    let nodes = 0;
+    for (let run = 0; run <= runs; run++) {
+      await freshPage();
+      await evaluate(`__bench.load('log-${Math.min(...windows)}')`);
+      await evaluate('__bench.files(20)');
+      await evaluate('__bench.diffPrepare()');
+      const m0 = await metrics();
+      const ms = await evaluate(`__bench.diffDeliver(${n})`);
+      const w = work(m0, await metrics());
+      nodes = await evaluate('__bench.nodes()');
+      if (process.env.CENSUS && run === 0) console.log(JSON.stringify(await evaluate('__bench.census()')));
+      if (process.env.WIDTH && run === 0) console.log('width', await evaluate(`(() => { const p = document.querySelector('.diff-panel'); const a = p.scrollWidth; const st = document.createElement('style'); st.textContent = '.diff-line { content-visibility: visible !important; }'; document.head.append(st); const b = p.scrollWidth; return a + ' vs all laid out ' + b; })()`));
+      if (run > 0) { times.push(ms); works.push(w); }
+    }
+    const pick = k => r1(median(works.map(w => w[k])));
+    const sample = { diffLines: n, ms: r1(median(times)), script: pick('script'), layout: pick('layout'), style: pick('style'), nodes };
+    results.push(sample);
+    console.log(`  ${String(n).padStart(6)}-line diff: ${sample.ms} ms (script ${sample.script}, layout ${sample.layout}, style ${sample.style}), ${nodes} nodes`);
+  }
+}
+
 // --shot <file.png>: a screenshot of the smallest window after loading (to check the drawing).
 if (opt('shot')) {
   await freshPage();

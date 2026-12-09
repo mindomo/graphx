@@ -1,6 +1,7 @@
 // Diffs and files: commit/working-tree/compare diffs for the details panel, and opening files and diffs in the editor.
 // Handlers for the graph webview's messages (see context.ts).
 
+import { trimDiffContent } from '../git/diff-content';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { SequenceGuard } from '../utils/sequence-guard';
@@ -108,7 +109,7 @@ export function diffFeature(ctx: FeatureContext) {
       const { hash, file, prefetch } = message.payload;
       if (prefetch) {
         const diffs = await ctx.git.showCommitDiff(hash, file).catch(() => null);
-        if (diffs?.[0]) ctx.post({ type: 'fileDiffData', payload: { hash, file, diff: diffs[0] } });
+        if (diffs?.[0]) ctx.post({ type: 'fileDiffData', payload: { hash, file, diff: trimDiffContent(diffs[0]) } });
         return;
       }
       const ticket = fileDiffSequence.issue();
@@ -116,7 +117,7 @@ export function diffFeature(ctx: FeatureContext) {
       if (!fileDiffSequence.isCurrent(ticket)) return;
       ctx.post({
         type: 'fileDiffData',
-        payload: { hash: message.payload.hash, file: message.payload.file, diff: diffs[0] || null },
+        payload: { hash: message.payload.hash, file: message.payload.file, diff: trimDiffContent(diffs[0] || null) },
       });
     },
 
@@ -145,7 +146,7 @@ export function diffFeature(ctx: FeatureContext) {
       const diff = await ctx.git.getUncommittedFileDiff(message.payload.file, message.payload.staged);
       if (!fileDiffSequence.isCurrent(ticket)) return;
       const key = (message.payload.staged ? 'staged' : 'unstaged') + ':' + message.payload.file;
-      ctx.post({ type: 'fileDiffData', payload: { hash: 'UNCOMMITTED', file: message.payload.file, key, diff } });
+      ctx.post({ type: 'fileDiffData', payload: { hash: 'UNCOMMITTED', file: message.payload.file, key, diff: trimDiffContent(diff) } });
     },
 
     openDiff: async (message) => {
@@ -230,7 +231,7 @@ export function diffFeature(ctx: FeatureContext) {
       // Keyed by the requested path: the webview caches diffs by `file`, and a
       // mismatch would make it ask for the same file again.
       const diff = found ? { ...found, file } : null;
-      ctx.post({ type: 'fileDiffData', payload: { hash: '', file, diff, compare: { ref1, ref2 } } });
+      ctx.post({ type: 'fileDiffData', payload: { hash: '', file, diff: trimDiffContent(diff), compare: { ref1, ref2 } } });
     },
 
     getImageAtRef: async (message) => {
@@ -244,7 +245,7 @@ export function diffFeature(ctx: FeatureContext) {
       const mimeType = mimeMap[ext] || 'image/png';
 
       try {
-        let base64: string;
+        let buffer: Buffer;
         if (ref === 'working') {
           // Read from working tree
           const fullPath = path.join(ctx.repoPath, filePath);
@@ -252,19 +253,20 @@ export function diffFeature(ctx: FeatureContext) {
           if (relative.startsWith('..') || path.isAbsolute(relative)) {
             throw new Error('Invalid file path');
           }
-          const buffer = await readFile(fullPath);
-          base64 = buffer.toString('base64');
+          buffer = await readFile(fullPath);
         } else {
-          base64 = await ctx.git.getImageBase64(ref, filePath);
+          buffer = await ctx.git.getImageBytes(ref, filePath);
         }
+        // Posted as bytes (the webview gets an ArrayBuffer, not a base64 string
+        // a third larger). Copied: a Buffer can be a view into a shared pool.
         ctx.post({
           type: 'imageData',
-          payload: { ref, path: filePath, base64, mimeType },
+          payload: { ref, path: filePath, bytes: new Uint8Array(buffer), mimeType },
         });
       } catch {
         ctx.post({
           type: 'imageData',
-          payload: { ref, path: filePath, base64: '', mimeType },
+          payload: { ref, path: filePath, bytes: null, mimeType },
         });
       }
     },

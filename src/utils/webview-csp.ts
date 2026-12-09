@@ -10,7 +10,8 @@ export function webviewCsp(cspSource: string, nonce: string): string {
     `default-src 'none'`,
     `style-src ${cspSource} 'unsafe-inline'`,
     `script-src 'nonce-${nonce}' ${cspSource}`,
-    `img-src ${cspSource} data:`,
+    // blob: the image diff shows the bytes it is posted through object URLs.
+    `img-src ${cspSource} data: blob:`,
     `font-src ${cspSource}`,
   ].join('; ') + ';';
 }

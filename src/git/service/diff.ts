@@ -11,7 +11,7 @@ import { parseStatusPorcelainZ, parseDiff, parseShortStat, parseNumstatZ } from 
 import { decodeContent } from '../text-decoding';
 import type { DiffData, ShortStat, LineStat } from '../types';
 
-/** Largest image {@link GitService.getImageBase64} loads. */
+/** Largest image {@link GitService.getImageBytes} loads. */
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 
 /** Largest file side whose full text rides along with a diff (for whole-file
@@ -409,7 +409,7 @@ export const diffMethods = {
     return this.attachDiffContent(parseDiff(raw), { kind: 'ref', ref: hash }, { kind: 'working' });
   },
 
-  async getImageBase64(this: GitService, ref: string, filePath: string): Promise<string> {
+  async getImageBytes(this: GitService, ref: string, filePath: string): Promise<Buffer> {
     this.assertSafeRef(ref, 'show');
     if (typeof filePath !== 'string' || filePath.length === 0) {
       throw new GitError('Invalid filePath for show', null, []);
@@ -424,7 +424,7 @@ export const diffMethods = {
       const args = ['show', `${ref}:${filePath}`];
       if (obj === null || obj.type !== 'blob') throw new GitError(`fatal: path '${filePath}' does not exist in '${ref}'`, 128, args);
       if (obj.data === undefined) throw new GitError('Image file too large', null, args);
-      return obj.data.toString('base64');
+      return obj.data;
     }
     return new Promise((resolve, reject) => {
       const proc = spawn(getGitBinaryPath(), ['show', `${ref}:${filePath}`], {
@@ -449,8 +449,7 @@ export const diffMethods = {
         if (totalSize > MAX_IMAGE_SIZE) {
           reject(new GitError('Image file too large', null, ['show', `${ref}:${filePath}`]));
         } else if (code === 0) {
-          const buffer = Buffer.concat(chunks);
-          resolve(buffer.toString('base64'));
+          resolve(Buffer.concat(chunks));
         } else {
           reject(new GitError(stderr, code, ['show', `${ref}:${filePath}`]));
         }

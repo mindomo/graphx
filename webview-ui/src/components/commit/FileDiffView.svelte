@@ -274,6 +274,27 @@
     return out;
   });
 
+  // Lines out of view are skipped by the browser (content-visibility) and so
+  // don't widen the content: its width comes from the longest line instead, in
+  // columns (monospace; a tab runs to the next multiple of 8, CSS's tab-size).
+  function columns(text: string): number {
+    let col = 0;
+    for (let i = 0; i < text.length; i++) col = text.charCodeAt(i) === 9 ? col + 8 - (col % 8) : col + 1;
+    return col;
+  }
+  let widestColumns = $derived.by(() => {
+    let oldMax = 0;
+    let newMax = 0;
+    for (const hunk of renderHunks) {
+      for (const line of hunk.lines) {
+        const n = columns(line.content);
+        if (line.type !== 'add' && n > oldMax) oldMax = n;
+        if (line.type !== 'delete' && n > newMax) newMax = n;
+      }
+    }
+    return { old: oldMax, new: newMax, all: Math.max(oldMax, newMax) };
+  });
+
   // Side-by-side layout: modified lines paired on one row, fillers for the rest.
   let sbsRows = $derived(renderHunks.map((h) => pairSideBySide(h.lines)));
 
@@ -519,7 +540,7 @@
     {:else if diff.isBinary}
       <div class="diff-empty">{t('details.binaryFile')}</div>
     {:else if diffMode === 'inline'}
-      <div class="diff-content">
+      <div class="diff-content" style="--widest: {widestColumns.all}ch;">
         {#each renderHunks as hunk, hunkIdx}
           <div class="diff-hunk" class:reversible={canReverse && isHunkComplete(hunkIdx)} class:has-selection={lineSel?.hunkIdx === hunkIdx && selectedChangedIndices.length > 0}>
             <div class="diff-hunk-header">
@@ -568,7 +589,7 @@
            in both (no header bar): both panes write the shared hoveredHunkIdx. -->
       <div class="diff-sbs">
         <div class="sbs-pane sbs-left" bind:this={sbsLeftEl} onscroll={handleSbsScroll}>
-          <div class="sbs-inner">
+          <div class="sbs-inner" style="--widest: {widestColumns.old}ch;">
             {#each renderHunks as hunk, hunkIdx}
               {#if hunkIdx > 0}<div class="hunk-separator" aria-hidden="true"></div>{/if}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -597,7 +618,7 @@
           </div>
         </div>
         <div class="sbs-pane sbs-right" bind:this={sbsRightEl} onscroll={handleSbsScroll}>
-          <div class="sbs-inner">
+          <div class="sbs-inner" style="--widest: {widestColumns.new}ch;">
             {#each renderHunks as hunk, hunkIdx}
               {#if hunkIdx > 0}<div class="hunk-separator" aria-hidden="true"></div>{/if}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -714,7 +735,9 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    min-width: 100%;
+    /* --widest: the longest line (see widestColumns); 132px = the gutter
+       (two 45px numbers, the 14px prefix) and the content's 4px + 24px padding. */
+    min-width: max(100%, calc(var(--widest, 0px) + 132px));
     width: max-content;
   }
 
@@ -819,6 +842,11 @@
     display: flex;
     min-height: 20px;
     line-height: 20px;
+    /* Lines out of view skip style, layout and paint (a diff can be thousands
+       of lines, plus a span per highlighted token). They stay in the DOM, so
+       text selection, copy and find work across the whole diff. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 20px;
   }
 
   .diff-add { background: var(--vscode-diffEditor-insertedLineBackground, rgba(72, 191, 145, 0.15)); }
@@ -925,7 +953,8 @@
   .sbs-inner {
     display: flex;
     flex-direction: column;
-    min-width: 100%;
+    /* As .diff-content: one 45px number + the content's 4px + 24px padding. */
+    min-width: max(100%, calc(var(--widest, 0px) + 73px));
     width: max-content;
     min-height: 100%;
   }

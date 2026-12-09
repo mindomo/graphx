@@ -235,7 +235,8 @@ export type ExtensionMessage =
   | { type: 'worktreeData'; payload: WorktreeInfo[] }
   | { type: 'uncommittedDiffData'; payload: { staged: Array<{ path: string; status: string }>; unstaged: Array<{ path: string; status: string }> } }
   | { type: 'multiCommitSectionsData'; payload: { files: Array<{ path: string; status: string }>; sections: Array<{ file: string; commit: string; diff: DiffData }> } }
-  | { type: 'imageData'; payload: { ref: string; path: string; base64: string; mimeType: string } }
+  /** `bytes` null: the image couldn't be read at that ref. */
+  | { type: 'imageData'; payload: { ref: string; path: string; bytes: Uint8Array | null; mimeType: string } }
   | { type: 'avatarData'; payload: { email: string; mode: 'online' | 'local' | 'off'; dataUri: string | null } }
   | { type: 'conflictData'; payload: { operation: string; files: Array<{ path: string; resolved: boolean }> } }
   | { type: 'setTreeSettings'; payload: TreeSettings }
