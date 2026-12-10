@@ -41,6 +41,19 @@ const EMPTY_TREE: Record<string, string> = {
   sha1: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
   sha256: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',
 };
+/** Untracked files whose lines uncommittedNumstat counts, and the largest it reads. */
+export const MAX_UNTRACKED_COUNTED = 2000;
+export const MAX_UNTRACKED_COUNT_BYTES = 2 * 1024 * 1024;
+
+/** A new file's lines as a numstat entry (git's count: a last line without a newline counts); null if binary. */
+export function countAddedLines(bytes: Uint8Array): LineStat | null {
+  if (bytes.subarray(0, 8000).includes(0)) return null;
+  let lines = 0;
+  for (const b of bytes) if (b === 10) lines++;
+  if (bytes.length > 0 && bytes[bytes.length - 1] !== 10) lines++;
+  return { additions: lines, deletions: 0 };
+}
+
 export const diffMethods = {
   /**
    * Resolves the base revision a single-commit diff compares against — the
@@ -251,6 +264,33 @@ export const diffMethods = {
       if (x === '?' && y === '?') unstaged.push({ path, status: isNestedRepo ? 'N' : 'U' });
     }
     return { staged, unstaged };
+  },
+
+  /**
+   * Lines added/removed per uncommitted file: `staged` index against HEAD,
+   * `unstaged` working tree against the index. Untracked files (`untracked`,
+   * from getUncommittedDiff) count all their lines as added, read from disk:
+   * at most {@link MAX_UNTRACKED_COUNTED} of them, each up to
+   * {@link MAX_UNTRACKED_COUNT_BYTES} (larger ones are left out); a NUL byte = binary (null).
+   */
+  async uncommittedNumstat(this: GitService, untracked: readonly string[] = []): Promise<{ staged: Record<string, LineStat | null>; unstaged: Record<string, LineStat | null> }> {
+    const [stagedRaw, unstagedRaw, added] = await Promise.all([
+      this.exec(['diff', '--cached', '--numstat', '-z'], { silent: true }).catch(() => ''),
+      this.exec(['diff', '--numstat', '-z'], { silent: true }).catch(() => ''),
+      mapLimit(untracked.slice(0, MAX_UNTRACKED_COUNTED), 8, async (file): Promise<[string, LineStat | null] | null> => {
+        try {
+          this.assertSafePath(file, 'numstat');
+          const full = join(this.rootPath, file);
+          if ((await stat(full)).size > MAX_UNTRACKED_COUNT_BYTES) return null;
+          return [file, countAddedLines(await readFile(full))];
+        } catch {
+          return null;
+        }
+      }),
+    ]);
+    const unstaged = parseNumstatZ(unstagedRaw);
+    for (const entry of added) if (entry) unstaged[entry[0]] = entry[1];
+    return { staged: parseNumstatZ(stagedRaw), unstaged };
   },
 
   async getUncommittedFileDiff(this: GitService, file: string, staged: boolean): Promise<DiffData | null> {

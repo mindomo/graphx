@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/svelte';
-import { tick } from 'svelte';
+import { tick, createRawSnippet } from 'svelte';
 import CommitGraph from '../CommitGraph.svelte';
 import { commitStore } from '../../../lib/stores/commits.svelte';
 import { branchStore } from '../../../lib/stores/branches.svelte';
@@ -11,7 +11,7 @@ import { modalStore } from '../../../lib/stores/modals.svelte';
 import { i18n } from '../../../lib/i18n/index.svelte';
 import type { Commit, CommitGraphData } from '../../../lib/types';
 import { answerRpc, rpcCalls } from '../../../__tests__/rpc';
-import type { AvatarOp, SceneOp } from '../../../lib/graph/scene';
+import { INCOMING_COLOR, OUTGOING_COLOR, type AvatarOp, type CircleOp, type SceneOp } from '../../../lib/graph/scene';
 
 // happy-dom has no 2D canvas: record what the lane layer is asked to draw.
 const painted = vi.hoisted(() => ({ scenes: [] as unknown[][] }));
@@ -163,6 +163,23 @@ describe('CommitGraph smoke', () => {
     await tick();
     expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'openScmView')).toBe(true);
     expect(uiStore.selectedCommitHash).toBeNull();
+  });
+
+  it('in the sidebar, clicking the UNCOMMITTED row (or Enter, →) opens its files in place, not Source Control', async () => {
+    commitStore.setData(makeGraphData([
+      makeCommit('UNCOMMITTED', 'Uncommitted changes'),
+      makeCommit('h1', 'first'),
+    ]));
+    const onCommitOpen = vi.fn();
+    const { container } = render(CommitGraph, { compact: true, onCommitOpen });
+    await tick();
+    globalThis.__postedMessages = [];
+    const row = container.querySelector<HTMLElement>('.commit-row[data-hash="UNCOMMITTED"]')!;
+    await fireEvent.click(row);
+    expect(onCommitOpen).toHaveBeenLastCalledWith('UNCOMMITTED');
+    await fireEvent.keyDown(row, { key: 'Enter' });
+    expect(onCommitOpen).toHaveBeenCalledTimes(2);
+    expect(globalThis.__postedMessages.some(m => (m.data as { type?: string }).type === 'openScmView')).toBe(false);
   });
 
   function wipRow(counts: { staged: number; unstaged: number; files: number }) {
@@ -1076,6 +1093,69 @@ describe('Checkout Commit context menu (#75)', () => {
   });
 });
 
+describe('CommitGraph: the sidebar graph brings the upstream in', () => {
+  const HASH = 'a'.repeat(40);
+  function setup(ahead: number) {
+    const up = makeCommit('u'.repeat(40), 'incoming', [HASH]);
+    up.refs = [{ type: 'remote-branch', name: 'main', remote: 'origin' }];
+    const head = makeCommit(HASH, 'here');
+    head.refs = [{ type: 'head', name: 'main' }];
+    commitStore.setData(makeGraphData([up, head]));
+    branchStore.branches = [
+      { name: 'main', current: true, ahead, behind: 1, hash: HASH.slice(0, 7), upstream: 'origin/main' },
+      { name: 'main', remote: 'origin', current: false, ahead: 0, behind: 0, hash: 'uuuuuuu' },
+    ];
+    branchStore.head = { detached: false, hash: HASH } as typeof branchStore.head;
+  }
+  const upstreamBadge = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>('.ref-badge'))
+    .find(el => (el.textContent ?? '').includes('origin/main'))!;
+  const integrations = () => globalThis.__postedMessages.map(m => m.data as { type: string; payload: unknown }).filter(m => m.type === 'integrate');
+
+  it('double-clicking the upstream label fast-forwards when the branch is only behind', async () => {
+    setup(0);
+    const { container } = render(CommitGraph, { compact: true });
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.dblClick(upstreamBadge(container));
+    expect(integrations()).toEqual([{ type: 'integrate', payload: { target: 'origin/main', mode: 'ff' } }]);
+    expect(document.querySelector('.modal')).toBeNull();
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'operationComplete', payload: { operation: 'integrate', success: true } } }));
+  });
+
+  it('double-clicking it once diverged offers merge or rebase; the editor graph keeps its dialog', async () => {
+    setup(1);
+    const { container, getByText, unmount } = render(CommitGraph, { compact: true });
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.dblClick(upstreamBadge(container));
+    expect(integrations()).toEqual([]);
+    await fireEvent.click(getByText('Merge origin/main into main'));
+    expect(integrations()).toEqual([{ type: 'integrate', payload: { target: 'origin/main', mode: 'merge' } }]);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'operationComplete', payload: { operation: 'integrate', success: true } } }));
+    unmount();
+
+    const editor = render(CommitGraph, {});
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.dblClick(upstreamBadge(editor.container));
+    await tick();
+    expect(integrations()).toEqual([]);
+    expect(document.querySelector('.modal')).not.toBeNull();
+  });
+
+  it('right-clicking an incoming commit leads with bringing the branch up to it', async () => {
+    setup(0);
+    const { container, getByText } = render(CommitGraph, { compact: true });
+    await tick();
+    const row = container.querySelector<HTMLElement>(`.commit-row[data-hash="${'u'.repeat(40)}"]`)!;
+    await fireEvent.contextMenu(row);
+    globalThis.__postedMessages = [];
+    await fireEvent.click(getByText('Fast-forward main to this commit'));
+    expect(integrations()).toEqual([{ type: 'integrate', payload: { target: 'u'.repeat(40), mode: 'ff' } }]);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'operationComplete', payload: { operation: 'integrate', success: true } } }));
+  });
+});
+
 describe('CommitGraph simplify and collapsible merges (#95)', () => {
   const M = 'm'.repeat(40);
   const P = 'p'.repeat(40);
@@ -1578,9 +1658,9 @@ describe('CommitGraph compact layout (sidebar)', () => {
     const rows = container.querySelectorAll('.commit-row');
     expect(rows).toHaveLength(2);
     expect(rows[0].getAttribute('style')).toContain('height: 22px'); // denser than the editor graph's 30px
-    // The author is the picture on the node, not a column.
-    expect(rows[0].querySelector('.col-avatar')).toBeNull();
-    expect(avatarOps().length).toBeGreaterThan(0);
+    // Plain dots: the author has a column of their own, before the age.
+    expect(rows[0].querySelector('.col-avatar')).not.toBeNull();
+    expect(avatarOps()).toHaveLength(0);
     expect(rows[0].querySelector('.col-age')?.textContent).toMatch(/^(now|\d+(m|h|d|w|mo|y))$/);
     expect(container.textContent).toContain('second');
   });
@@ -1844,5 +1924,78 @@ describe('CommitGraph row pool', () => {
     staying.focus();
     await scrollTo(graph, 102 * 30);
     expect(document.activeElement).toBe(staying);
+  });
+});
+
+describe('CommitGraph in the sidebar: to push / to pull, labels, a commit\'s files in place', () => {
+  // origin/main has one commit main lacks; main one origin/main lacks.
+  function setupDiverged() {
+    const up = makeCommit('u1', 'incoming', ['b0']);
+    up.refs = [{ type: 'remote-branch', name: 'main', remote: 'origin' }];
+    const local = makeCommit('l1', 'outgoing', ['b0']);
+    local.refs = [{ type: 'head', name: 'main' }];
+    const base = makeCommit('b0', 'base');
+    commitStore.setData({ ...makeGraphData([up, local, base]), focusBranch: '@current' });
+    branchStore.branches = [{ name: 'main', current: true, upstream: 'origin/main', ahead: 1, behind: 1, hash: 'l1' }];
+    return { up, local, base };
+  }
+
+  it('draws a commit to push and one to pull in their own node, and tints the incoming row', async () => {
+    setupDiverged();
+    const { container } = render(CommitGraph, { compact: true });
+    await tick();
+    const circles = lastScene().filter((op): op is CircleOp => op.kind === 'circle');
+    expect(circles.some(c => c.fill === OUTGOING_COLOR)).toBe(true);
+    expect(circles.some(c => c.stroke === INCOMING_COLOR)).toBe(true);
+    const incoming = container.querySelector('.commit-row[data-hash="u1"]')!;
+    expect(incoming.classList.contains('incoming')).toBe(true);
+    expect(incoming.classList.contains('other-branch')).toBe(false);
+    // The node says it: no separate dot in front of the message.
+    expect(container.querySelector('.local-dot, .remote-dot')).toBeNull();
+  });
+
+  it('resting on a label lights up its lane and rings its commit', async () => {
+    setupDiverged();
+    const { container } = render(CommitGraph, { compact: true });
+    await tick();
+    const ringCount = () => lastScene().filter(op => op.kind === 'circle' && op.fill === null && op.r === 8).length;
+    expect(ringCount()).toBe(0);
+    const label = container.querySelector<HTMLElement>('.commit-row[data-hash="l1"] .ref-badge')!;
+    await fireEvent.pointerEnter(label);
+    await tick();
+    expect(ringCount()).toBe(1);
+    await fireEvent.pointerLeave(label);
+    await tick();
+    expect(ringCount()).toBe(0);
+  });
+
+  it('opens the files under the row on a click, moves the rows below down, and closes them with ← or Escape', async () => {
+    const { up, local } = setupDiverged();
+    const onCommitOpen = vi.fn();
+    const onCommitClose = vi.fn();
+    const panel = createRawSnippet(() => ({ render: () => '<div class="probe">files</div>' }));
+    const { container, rerender } = render(CommitGraph, { compact: true, onCommitOpen, onCommitClose });
+    await tick();
+    await fireEvent.click(container.querySelector<HTMLElement>('.commit-row[data-hash="u1"]')!);
+    expect(onCommitOpen).toHaveBeenCalledWith(up.hash);
+    expect(uiStore.selectedCommitHash).toBe(up.hash);
+
+    await rerender({ compact: true, onCommitOpen, onCommitClose, expandedHash: up.hash, expandedHeight: 100, expandedPanel: panel });
+    await tick();
+    expect(container.querySelector('.expanded-panel .probe')).not.toBeNull();
+    const top = (hash: string) => parseFloat(container.querySelector<HTMLElement>(`.commit-row[data-hash="${hash}"]`)!.style.top);
+    expect(top(up.hash)).toBe(0);
+    expect(top(local.hash)).toBe(22 + 100 + 8);
+    expect(container.querySelector('.commit-row[data-hash="u1"]')!.getAttribute('aria-expanded')).toBe('true');
+
+    await fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(onCommitClose).toHaveBeenCalledTimes(1);
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCommitClose).toHaveBeenCalledTimes(2);
+
+    // → opens the selected commit's files.
+    uiStore.selectCommit(local.hash);
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(onCommitOpen).toHaveBeenLastCalledWith(local.hash);
   });
 });

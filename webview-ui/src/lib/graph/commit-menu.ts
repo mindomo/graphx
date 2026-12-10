@@ -47,6 +47,8 @@ export interface CommitMenuContext {
   localBranchMap: ReadonlyMap<string, BranchInfo>;
   currentBranchCommits: ReadonlySet<string>;
   currentBranchLocalOnly: ReadonlySet<string>;
+  /** An incoming commit's (on the upstream, not here yet) "bring the branch up to it" entries; [] for others. */
+  incomingItems?(hash: string): MenuItem[];
   /** The commit picked as bad, while choosing the good one to start a bisect. */
   bisectBadCommit: string | null;
   mergeFoldState: { anyExpanded: boolean; anyCollapsed: boolean };
@@ -131,7 +133,9 @@ export function commitMenuItems(commit: Commit, ctx: CommitMenuContext): MenuIte
     return multiItems;
   }
 
-  const items: MenuItem[] = [];
+  // An incoming commit (on the upstream, not here yet) leads with bringing the branch up to it.
+  const incoming = ctx.incomingItems?.(commit.hash) ?? [];
+  const items: MenuItem[] = incoming.length ? [...incoming, { separator: true, label: '', action: () => {} }] : [];
 
   // ── Ref submenus ──
   const refs = commit.refs.filter(r => {
@@ -516,6 +520,7 @@ export function commitMenuItems(commit: Commit, ctx: CommitMenuContext): MenuIte
     }
     if (foldGroup.length > 0) groups.push(foldGroup);
   }
+
 
   // ── Export / Copy ──
   // Read-only ways to get this commit's content out: copy identifiers to the

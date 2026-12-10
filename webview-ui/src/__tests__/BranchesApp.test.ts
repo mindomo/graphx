@@ -274,6 +274,12 @@ describe('BranchesApp', () => {
       await tick();
       expect(container.querySelector('[data-path="src/a.ts"] .lines-added')?.textContent).toBe('+7');
 
+      postMsg('compareLineStats', { id: 5, stats: { 'src/a.ts': { additions: 0, deletions: 3 }, 'b.ts': { additions: 0, deletions: 0 } } });
+      await tick();
+      expect(container.querySelector('[data-path="src/a.ts"] .lines-added')).toBeNull();
+      expect(container.querySelector('[data-path="src/a.ts"] .lines-removed')?.textContent).toBe('-3');
+      expect(container.querySelector('[data-path="b.ts"] .line-stats')).toBeNull();
+
       postMsg('compareActiveDiff', { id: 4, path: 'b.ts' });
       await tick();
       expect(container.querySelector('[data-path="b.ts"]')!.getAttribute('aria-selected')).toBe('false');

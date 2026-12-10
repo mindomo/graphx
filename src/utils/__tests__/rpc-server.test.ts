@@ -10,6 +10,7 @@ function handlers(over: Partial<RpcHandlers> = {}): RpcHandlers {
     getGrammar: async () => null,
     commitBodies: async () => ({}),
     searchBodies: () => [],
+    workingLineStats: async () => ({ staged: {}, unstaged: {} }),
     ...over,
   };
 }

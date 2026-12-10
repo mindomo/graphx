@@ -66,6 +66,12 @@
         "icon": "$(cloud-download)"
       },
       {
+        "command": "gitGraphPlus.fetchAll",
+        "title": "%command.fetchAll%",
+        "category": "Git Graph Next",
+        "icon": "$(cloud-download)"
+      },
+      {
         "command": "gitGraphPlus.pull",
         "title": "%command.pull%",
         "category": "Git Graph Next",
@@ -257,6 +263,12 @@
         "icon": "$(git-merge)"
       },
       {
+        "command": "gitGraphPlus.toggleGraphView",
+        "title": "%command.toggleGraphView%",
+        "category": "Git Graph Next",
+        "icon": "$(git-merge)"
+      },
+      {
         "command": "gitGraphPlus.showBranchesView",
         "title": "%command.showBranchesView%",
         "category": "Git Graph Next",
@@ -317,7 +329,7 @@
           "id": "gitGraphPlus.branches",
           "name": "Branches",
           "icon": "$(git-branch)",
-          "visibility": "visible",
+          "visibility": "hidden",
           "type": "webview"
         },
         {
@@ -458,7 +470,7 @@
       ],
       "scm/title": [
         {
-          "command": "gitGraphPlus.showGraphView",
+          "command": "gitGraphPlus.toggleGraphView",
           "group": "navigation",
           "when": "scmProvider == git"
         },
@@ -476,7 +488,7 @@
         },
         {
           "command": "gitGraphPlus.refresh",
-          "when": "view =~ /^gitGraphPlus/",
+          "when": "view =~ /^gitGraphPlus/ && (view != gitGraphPlus.graphView || !config.gitGraphPlus.autoRefresh)",
           "group": "navigation@2"
         },
         {
@@ -535,7 +547,7 @@
           "group": "navigation@4"
         },
         {
-          "command": "gitGraphPlus.fetch",
+          "command": "gitGraphPlus.fetchAll",
           "when": "view == gitGraphPlus.graphView",
           "group": "navigation@3"
         },

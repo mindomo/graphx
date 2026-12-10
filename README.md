@@ -201,7 +201,7 @@ Prefer a dedicated sidebar? Drag any view header onto the Activity Bar to give i
 3. Open Git Graph Next using any of:
    - **Command Palette** - `Git Graph Next: Open Graph`
    - **Status bar** or **Editor title bar** - Click the git-merge icon
-   - **Source Control panel** - The compact graph view sits next to Changes (the git-merge icon in the Source Control title bar shows it); the Source Control **…** menu → **Git Graph Next** has the rest, and the graph view's own git-merge icon opens the full editor graph
+   - **Source Control panel** - The compact graph view sits next to Changes (the git-merge icon in the Source Control title bar shows or hides it); the Source Control **…** menu → **Git Graph Next** has the rest, and the graph view's own git-merge icon opens the full editor graph
 
 > [!Tip]
 > For the best experience, enable these VS Code settings:

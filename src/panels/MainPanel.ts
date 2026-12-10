@@ -54,6 +54,10 @@ import { t } from '../utils/l10n';
 import { baseResourceRoots, colorThemeKind, loadWebviewIconTheme, readTreeSettings, webviewHtml } from './webview-support';
 import { diffSide } from '../services/change-navigator';
 import { relativeInside } from '../utils/path';
+import { CURRENT_BRANCH_FOCUS } from '@shared/graph/focus';
+
+/** The sidebar graph's remembered scope: 'current' (default) or 'all'. */
+const SIDEBAR_SCOPE_KEY = 'gitGraphPlus.sidebarScope';
 
 /**
  * Where a graph webview lives: an editor tab (WebviewPanel) or the graph view
@@ -69,6 +73,8 @@ export interface GraphHost {
   reveal(preserveFocus?: boolean): void;
   onDidDispose(listener: () => void, thisArgs?: unknown, disposables?: vscode.Disposable[]): vscode.Disposable;
   onDidChangeVisibility(listener: () => void, thisArgs?: unknown, disposables?: vscode.Disposable[]): vscode.Disposable;
+  /** The view's header (the sidebar's title and the grey text after it); the editor tab keeps its title. */
+  setHeader(title: string, description: string | undefined): void;
   dispose(): void;
 }
 
@@ -80,6 +86,7 @@ function panelHost(panel: vscode.WebviewPanel): GraphHost {
     reveal: (preserveFocus?: boolean) => preserveFocus === undefined ? panel.reveal() : panel.reveal(panel.viewColumn, preserveFocus),
     onDidDispose: (l, t, d) => panel.onDidDispose(l, t, d),
     onDidChangeVisibility: (l, t, d) => panel.onDidChangeViewState?.(() => l(), t, d) ?? { dispose() {} },
+    setHeader: () => {},
     dispose: () => panel.dispose(),
   };
 }
@@ -92,6 +99,10 @@ function viewHost(view: vscode.WebviewView): GraphHost {
     reveal: (preserveFocus?: boolean) => view.show(preserveFocus ?? true),
     onDidDispose: (l, t, d) => view.onDidDispose(l, t, d),
     onDidChangeVisibility: (l, t, d) => view.onDidChangeVisibility(l, t, d),
+    setHeader: (title, description) => {
+      view.title = title;
+      view.description = description;
+    },
     // A view can't be closed from code; dropping the controller is enough.
     dispose: () => {},
   };
@@ -187,6 +198,7 @@ export class MainPanel {
   // should supersede an older one regardless of committed/uncommitted source.
   private cachedRepos: RepoInfo[] = [];
   private disposed = false;
+  private headerSequence = 0;
   public static onRepoChange: ((repoPath: string) => void) | null = null;
   /** A graph asked to compare two refs. */
   public static onCompareRequested: ((req: CompareRequest) => void | Promise<void>) | null = null;
@@ -386,6 +398,8 @@ export class MainPanel {
     this.gitService = this.createGitService(repoPath);
 
     this.repo = this.attachRepo(repoPath);
+    this.focusedBranch = this.baseFocus();
+    void this.updateHeader();
 
     this.disposables.push(
       vscode.workspace.onDidChangeConfiguration(e => {
@@ -648,7 +662,7 @@ export class MainPanel {
     this.isFirstGetLog = true;
     this.currentRemoteFilter = undefined;
     this.currentBranchFilter = undefined;
-    this.focusedBranch = undefined;
+    this.focusedBranch = this.baseFocus();
     // Collapsed merges are hashes of the old repo; Simplify is a view mode and stays.
     this.collapsedMerges.clear();
     this.rawLog = null;
@@ -659,6 +673,7 @@ export class MainPanel {
 
     this.detachRepo();
     this.repo = this.attachRepo(newPath);
+    void this.updateHeader();
 
     MainPanel.onRepoChange?.(newPath);
     this.post({ type: 'repoChanged', payload: { what: 'repo' } });
@@ -754,6 +769,7 @@ export class MainPanel {
     getGrammar: ({ languageId }) => this.loadGrammar(languageId),
     commitBodies: ({ hashes }) => this.commitBodies(hashes),
     searchBodies: ({ query }) => this.searchBodies(query),
+    workingLineStats: ({ untracked }) => this.gitService.uncommittedNumstat(untracked),
   }, msg => this.post(msg), describeError);
 
   /**
@@ -946,7 +962,7 @@ export class MainPanel {
         const requestedLimit = message.payload.limit ?? readInitialCommitCount();
         this.currentLimit = requestedLimit;
         // On first load, apply saved filter if the webview didn't specify one.
-        if (message.payload.focusBranch !== undefined) this.focusedBranch = message.payload.focusBranch ?? undefined;
+        if (message.payload.focusBranch !== undefined) this.setFocus(message.payload.focusBranch);
         const keepFilters = message.payload.keepFilters === true && !this.isFirstGetLog;
         const effectiveFilter = keepFilters
           ? this.currentRemoteFilter
@@ -1027,8 +1043,9 @@ export class MainPanel {
           this.repo.state.branches(),
         ]);
         if (pinnedSeq !== this.logSequence) return;
-        // A pinned slice replaces the branch focus; the pin's Clear returns to all branches.
-        this.focusedBranch = undefined;
+        // A pinned slice replaces the branch focus; the pin's Clear returns to
+        // all branches (the sidebar: to its remembered scope).
+        this.focusedBranch = this.baseFocus();
         const pinnedColorResolver = this.makeBranchColorResolver();
         const pinnedGraph = pinnedCommits.length > 0
           ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver, { bundleIdleLanes: readBundleParallelLines() })
@@ -1345,7 +1362,10 @@ export class MainPanel {
     viewOnly = false,
   ): CommitGraphData {
     this.rawLog = { commits, branches, hasMore, remoteFilter, branchFilter, focus: this.focusedBranch, limit };
-    const filtered = applyGraphFilters(commits, { collapsed: this.collapsedMerges, simplify: this.simplifyGraph });
+    // The sidebar graph doesn't fold: no fold arrows, and no fold carried over from the editor
+    // graph that it would have no way to open again.
+    const folds = this.panel.kind !== 'sidebar';
+    const filtered = applyGraphFilters(commits, { collapsed: folds ? this.collapsedMerges : new Set(), simplify: this.simplifyGraph });
     let layout: FullGraphData;
     if (filtered.commits.length === 0) {
       layout = { paths: [], links: [], dots: [], commitLeftMargin: [] };
@@ -1353,7 +1373,7 @@ export class MainPanel {
       layout = this.fullGraphCache.data;
     } else {
       layout = this.layoutRows(filtered.commits, branches, {
-        foldState: filtered.foldState,
+        foldState: folds ? filtered.foldState : undefined,
         foldKind: filtered.foldKind,
         bundleIdleLanes: readBundleParallelLines(),
       });
@@ -1398,6 +1418,7 @@ export class MainPanel {
     return payload;
   }
 
+
   /**
    * The layout of `rows`: continued from the last one when `rows` starts
    * with the rows laid out then (Load more), so only the new rows go through
@@ -1427,14 +1448,49 @@ export class MainPanel {
     const focus = this.focusedBranch;
     if (!focus) return this.gitService.logPage(options);
     try {
-      return await this.gitService.logPage({ ...options, branches: [focus] });
+      return await this.gitService.logPage({ ...options, branches: await this.focusRefs(focus) });
     } catch (err) {
       if (this.focusedBranch !== focus) throw err;
-      this.focusedBranch = undefined;
-      return this.gitService.logPage(options);
+      // A deleted branch falls back to the remembered scope, and that (or
+      // an unborn HEAD) to every branch.
+      const base = this.baseFocus();
+      this.focusedBranch = base !== focus ? base : undefined;
+      return this.focusedLog(options);
     }
   }
 
+  /** The start points of a focus: CURRENT_BRANCH_FOCUS is HEAD and its upstream. */
+  private async focusRefs(focus: string): Promise<string[]> {
+    if (focus !== CURRENT_BRANCH_FOCUS) return [focus];
+    const branches = await this.repo.state.branches();
+    const current = branches.find(b => b.current && !b.remote);
+    const upstream = current?.upstream;
+    if (!upstream || current.upstreamGone) return ['HEAD'];
+    // Remote branches are listed as `origin/x` (name) or `x` with remote `origin`.
+    const remote = branches.some(b => b.remote && (b.name === upstream || `${b.remote}/${b.name}` === upstream));
+    if (remote) return ['HEAD', `refs/remotes/${upstream}`];
+    return branches.some(b => !b.remote && b.name === upstream) ? ['HEAD', `refs/heads/${upstream}`] : ['HEAD'];
+  }
+
+  /**
+   * The focus a walk falls back to: the sidebar's remembered scope (its
+   * checked-out branch unless All branches was picked), every branch in the
+   * editor graph.
+   */
+  private baseFocus(): string | undefined {
+    if (this.panel.kind !== 'sidebar') return undefined;
+    return MainPanel.globalState?.get<string>(SIDEBAR_SCOPE_KEY) === 'all' ? undefined : CURRENT_BRANCH_FOCUS;
+  }
+
+  /** A focus the webview asked for; the sidebar remembers This branch / All branches. */
+  private setFocus(focus: string | null): void {
+    this.focusedBranch = focus ?? undefined;
+    if (this.panel.kind === 'sidebar' && (focus === null || focus === CURRENT_BRANCH_FOCUS)) {
+      void MainPanel.globalState?.update(SIDEBAR_SCOPE_KEY, focus === null ? 'all' : 'current');
+    }
+  }
+
+  /** An author filter the webview asked for (null ends it); a malformed one is ignored. */
   /** What makes two walks the same walk (Load more may continue one). */
   private logKey(options: LogOptions): string {
     return JSON.stringify([
@@ -1750,6 +1806,28 @@ export class MainPanel {
     return handle;
   }
 
+  /**
+   * The sidebar view's header: "Graph" and the checked-out branch after it (the
+   * commit's short hash when HEAD is detached, nothing on an unborn branch).
+   * Read from RepoState's cached refs, so it costs no git process.
+   */
+  private async updateHeader(): Promise<void> {
+    if (this.panel.kind !== 'sidebar') return;
+    const seq = ++this.headerSequence;
+    const state = this.repo.state;
+    let label: string | undefined;
+    try {
+      const [branches, head] = await Promise.all([state.branches(), state.head()]);
+      label = head.detached
+        ? (head.hash ? t('graphHeaderDetached', head.hash.slice(0, 7)) : undefined)
+        : branches.find(b => b.current && !b.remote)?.name;
+    } catch {
+      label = undefined;
+    }
+    if (seq !== this.headerSequence || this.disposed) return;
+    this.panel.setHeader(t('graphViewTitle'), label);
+  }
+
   private detachRepo(): void {
     this.repoSubscription?.dispose();
     this.repoSubscription = undefined;
@@ -1765,6 +1843,7 @@ export class MainPanel {
     const d = change.domains;
     const refsLevel = d.has('refs') || d.has('stash') || d.has('worktrees') || d.has('remotes');
     const what = refsLevel ? 'refs' : d.has('operation') ? 'operation' : 'status';
+    if (d.has('refs')) void this.updateHeader();
     this.post({
       type: 'repoChanged',
       payload: { what },

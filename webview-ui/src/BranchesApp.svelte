@@ -28,6 +28,7 @@
   import type { FileLineStats } from './lib/stores/commit-stats.svelte';
   import VirtualRows from './components/common/VirtualRows.svelte';
   import ContextMenu, { type MenuItem } from './components/common/ContextMenu.svelte';
+  import { branchMenuItems, MENU_SEPARATOR as SEP } from './lib/branch-menu';
   import FileTreeList, { type ChangedFile } from './components/sidebar/FileTreeList.svelte';
   import { onAnyMessage, type HostMessage } from './lib/host';
 
@@ -128,7 +129,6 @@
 
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const currentBranch = $derived(branches.find(b => b.current && !b.remote)?.name ?? null);
-  const SEP: MenuItem = { label: '', action: () => {}, separator: true };
 
   type Target = { branch?: { name: string; remote?: string }; remote?: { name: string } };
   const run = (command: BranchViewCommand, target: Target = {}) => vscode.postMessage({ type: 'runCommand', payload: { command, ...target } });
@@ -147,20 +147,7 @@
         { label: t('branches.removeRemote'), danger: true, action: () => run('removeRemote', { remote }) },
       ];
     }
-    const b = node.branch;
-    const branch = { name: b.name, ...(b.remote ? { remote: b.remote } : {}) };
-    const isCurrent = b.current && !b.remote;
-    const other = currentBranch && !isCurrent ? currentBranch : null;
-    const items: MenuItem[] = [];
-    if (!isCurrent) items.push({ label: t('sidebar.checkout'), action: () => run(b.remote ? 'checkoutRemoteBranch' : 'checkoutBranch', { branch }) });
-    if (other) items.push({ label: t('graph.mergeInto', { branch: other }), action: () => run('mergeBranch', { branch }) });
-    if (!b.remote) items.push({ label: t('graph.rename'), action: () => run('renameBranch', { branch }) });
-    items.push(SEP, { label: t('branches.compareWith'), action: () => run('compareRefs', { branch }) });
-    if (other) items.push({ label: t('graph.compareWithCurrent', { branch: other }), action: () => run('compareWithCurrent', { branch }) });
-    items.push(SEP, { label: t('graph.copyBranchName'), action: () => copy(b.name) });
-    if (b.remote) items.push(SEP, { label: t('graph.deleteRemoteBranch'), danger: true, action: () => run('deleteRemoteBranch', { branch }) });
-    else if (!isCurrent) items.push(SEP, { label: t('graph.deleteBranch'), danger: true, action: () => run('deleteBranch', { branch }) });
-    return items;
+    return branchMenuItems(node.branch, currentBranch, run, copy);
   }
 
   function fileMenu(file: ChangedFile): MenuItem[] {

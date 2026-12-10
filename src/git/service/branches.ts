@@ -73,6 +73,22 @@ export const branchesMethods = {
     }
   },
 
+  /**
+   * Brings `target` (the upstream, or one of its commits) into the checked-out
+   * branch: `ff` moves the branch up and fails rather than make a merge commit,
+   * `merge` fast-forwards when it can and otherwise records a merge commit,
+   * `rebase` replays the branch's own commits on top. Uncommitted changes are
+   * stashed and put back (`--autostash`; on a conflict git keeps them until
+   * the merge or rebase ends).
+   */
+  async integrate(this: GitService, target: string, mode: 'ff' | 'merge' | 'rebase'): Promise<void> {
+    this.assertSafeRef(target, 'integrate');
+    const args = mode === 'rebase'
+      ? ['rebase', '--autostash', target]
+      : ['merge', '--autostash', mode === 'ff' ? '--ff-only' : '--no-edit', target];
+    await this.exec(args);
+  },
+
   async abortMerge(this: GitService): Promise<void> {
     await this.exec(['merge', '--abort']);
   },

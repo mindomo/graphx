@@ -1,17 +1,10 @@
 import * as vscode from 'vscode';
 import type { RepoReads } from '../repo/repo-state';
 import type { BranchInfo, LineStat, RemoteInfo } from '../git/types';
-import type { BranchesHostMessage, BranchesViewMessage, BranchViewCommand, CompareViewState } from '@shared/protocol/messages';
+import type { BranchesHostMessage, BranchesViewMessage, CompareViewState } from '@shared/protocol/messages';
 import type { FileIconTheme } from '../utils/icon-theme';
 import { baseResourceRoots, colorThemeKind, loadWebviewIconTheme, readTreeSettings, webviewHtml } from '../panels/webview-support';
-
-/** The `gitGraphPlus.*` commands the page's right-click menus may run. */
-const BRANCH_VIEW_COMMANDS: ReadonlySet<string> = new Set<BranchViewCommand>([
-  'checkoutBranch', 'mergeBranch', 'renameBranch', 'deleteBranch',
-  'checkoutRemoteBranch', 'deleteRemoteBranch',
-  'compareRefs', 'compareWithCurrent', 'createBranch',
-  'openRemoteInBrowser', 'manageRemotes', 'removeRemote',
-]);
+import { runBranchViewCommand } from '../features/branch-commands';
 
 /** What Compare Branches does with a file of the comparison. */
 export interface CompareFileHandlers {
@@ -110,9 +103,7 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
       case 'runCommand': {
         // Only the commands the page's menus offer, with the argument shape
         // the native tree items had ({ branch } / { remote }).
-        const { command, branch, remote } = msg.payload;
-        if (!BRANCH_VIEW_COMMANDS.has(command)) break;
-        void vscode.commands.executeCommand(`gitGraphPlus.${command}`, branch ? { branch } : remote ? { remote } : undefined);
+        runBranchViewCommand(msg.payload);
         break;
       }
       case 'copyToClipboard':

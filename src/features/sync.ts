@@ -18,6 +18,19 @@ export function syncFeature(ctx: FeatureContext) {
       await ctx.refreshAll();
     },
 
+    integrate: async (message) => {
+      const { target, mode } = message.payload;
+      const branch = (await ctx.git.branches()).find(b => b.current && !b.remote)?.name ?? 'HEAD';
+      await ctx.git.integrate(target, mode);
+      ctx.post({ type: 'operationComplete', payload: { operation: 'integrate', success: true } });
+      const shown = await ctx.abbrev(target);
+      const done = mode === 'ff' ? t('integrateFastForwarded', branch, shown)
+        : mode === 'rebase' ? t('integrateRebased', branch, shown)
+        : t('integrateMerged', shown, branch);
+      vscode.window.setStatusBarMessage(done, 4000);
+      await ctx.refreshAll();
+    },
+
     pull: async (message) => {
       if (message.payload.stash) {
         await ctx.git.stashSave('Auto-stash before pull');

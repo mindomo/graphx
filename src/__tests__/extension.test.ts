@@ -158,15 +158,27 @@ describe('activate', () => {
   it('the graph button in the Source Control title bar shows the sidebar graph, for that repository', async () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     activate(makeContext());
-    const sidebar = { switchRepo: vi.fn() };
+    const sidebar = { switchRepo: vi.fn(), isVisible: () => true };
     const panel = MainPanel as unknown as { sidebarView?: unknown };
     panel.sidebarView = sidebar;
     try {
+      // Showing another repository: switch to it and show, even though the view is open.
       const other = nodePath.resolve('/other');
-      await H.commandHandlers['gitGraphPlus.showGraphView']({ rootUri: { fsPath: other } });
+      await H.commandHandlers['gitGraphPlus.toggleGraphView']({ rootUri: { fsPath: other } });
       expect(sidebar.switchRepo).toHaveBeenCalledWith(other);
       expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith('gitGraphPlus.graphView.removeView');
       expect(MainPanel.createOrShow).not.toHaveBeenCalled();
+      // Showing its repository: the button hides it.
+      await H.commandHandlers['gitGraphPlus.toggleGraphView']({ rootUri: { fsPath: other } });
+      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('gitGraphPlus.graphView.removeView');
+      // Hidden or collapsed: the button shows it.
+      sidebar.isVisible = () => false;
+      await H.commandHandlers['gitGraphPlus.toggleGraphView']({ rootUri: { fsPath: other } });
+      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('gitGraphPlus.graphView.focus');
+      delete panel.sidebarView; // never opened yet
+      await H.commandHandlers['gitGraphPlus.toggleGraphView']();
+      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('gitGraphPlus.graphView.focus');
     } finally {
       delete panel.sidebarView;
     }

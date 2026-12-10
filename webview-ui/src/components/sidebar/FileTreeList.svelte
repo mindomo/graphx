@@ -1,5 +1,9 @@
-<script module lang="ts">
+<script lang="ts" module>
   export interface ChangedFile { path: string; status: string; oldPath?: string }
+  /** A titled part of the list (Working Changes: "Staged Changes", "Changes"); the same path may be in several. */
+  export interface FileGroup { id: string; label: string; files: readonly ChangedFile[] }
+  /** The selection key of a file in a group (selectedPath holds it when the list has groups). */
+  export const groupedPath = (group: string, path: string) => `${group}|${path}`;
 </script>
 
 <script lang="ts">
@@ -9,6 +13,9 @@
    * a commit's changed files (sidebar graph) and Compare Branches (Branches
    * view). Rows show the theme's file icon, the name (and folder in list mode),
    * an Open File action, the lines added/removed, and the status letter.
+   *
+   * With `groups`, each group is a row of its own (its label and file count;
+   * it folds like a folder) with its files under it, as a tree or a list.
    *
    * Keyboard: Up/Down/Home/End/Page Up/Down move, Enter or Space opens a file
    * (or toggles a folder), Right/Left open/close a folder or go to its child /
@@ -26,6 +33,7 @@
 
   let {
     files,
+    groups,
     mode = 'tree',
     sortKey = 'path',
     lineStats = null,
@@ -35,8 +43,11 @@
     onOpen,
     onOpenFile,
     onFileContextMenu,
+    rowCount = $bindable(0),
   }: {
     files: readonly ChangedFile[];
+    /** Show these groups instead of `files` (then selectedPath and lineStats' keys are `groupedPath(group, path)`). */
+    groups?: readonly FileGroup[];
     mode?: 'tree' | 'list';
     sortKey?: FileSortKey;
     lineStats?: FileLineStats | null;
@@ -45,13 +56,17 @@
     /** Folders reopen when this changes (another commit or comparison). */
     resetKey?: unknown;
     label?: string;
-    onOpen: (file: ChangedFile) => void;
-    onOpenFile?: (file: ChangedFile) => void;
+    /** `group`: the file's group id, with `groups`. */
+    onOpen: (file: ChangedFile, group?: string) => void;
+    onOpenFile?: (file: ChangedFile, group?: string) => void;
     /** A file row's right-click (or Shift+F10 / Menu key): where to open its menu. */
     onFileContextMenu?: (file: ChangedFile, at: { x: number; y: number }) => void;
+    /** Out: the rows shown (files, and folders in tree mode), for a parent that sizes the list to them. */
+    rowCount?: number;
   } = $props();
 
-  interface Row { key: string; depth: number; node: FileTreeNode; dir?: string; parent?: number }
+  /** `ck`: a folder's (or group's) key in `collapsed`; `group`: the file's group, with `groups`. */
+  interface Row { key: string; depth: number; node: FileTreeNode; dir?: string; parent?: number; ck?: string; group?: string; count?: number }
 
   const listId = `ftl-${Math.random().toString(36).slice(2, 8)}`;
   let list: { scrollToIndex(index: number): void; pageSize(): number } | undefined = $state();
@@ -60,31 +75,57 @@
   let collapsed = $state<Set<string>>(new Set());
   $effect(() => { void resetKey; untrack(() => { collapsed = new Set(); focusIndex = -1; }); });
 
-  const byPath = $derived(new Map(files.map(f => [f.path, f])));
+  // The parts shown: the groups, or `files` as one unnamed part.
+  interface Part { id?: string; label?: string; files: readonly ChangedFile[]; byPath: Map<string, ChangedFile>; tree: FileTreeNode[] | null; flat: ReturnType<typeof toFlatFileList> | null }
   // Built once per file set; opening/closing a folder only re-walks it.
-  const tree = $derived(mode === 'tree' ? buildFileTree(files) : null);
-  const flat = $derived(mode === 'list' ? toFlatFileList(files, sortKey) : null);
+  const parts = $derived((groups ?? [{ files }]).filter(g => !groups || g.files.length > 0).map((g): Part => ({
+    ...g,
+    byPath: new Map(g.files.map(f => [f.path, f])),
+    tree: mode === 'tree' ? buildFileTree(g.files) : null,
+    flat: mode === 'list' ? toFlatFileList(g.files, sortKey) : null,
+  })));
+  const partOf = (group?: string) => parts.find(p => p.id === group) ?? parts[0];
+  /** A file's or folder's key, unique across groups (the plain path without groups). */
+  const scoped = (group: string | undefined, path: string) => (group === undefined ? path : groupedPath(group, path));
+  const groupKey = (group: string) => `\u0000group:${group}`;
 
   const rows = $derived.by((): Row[] => {
-    if (flat) {
-      return flat.map(f => ({
-        key: f.path,
-        depth: 0,
-        dir: f.dir,
-        node: { name: f.name, path: f.path, children: [], isFile: true, status: f.status, oldPath: byPath.get(f.path)?.oldPath },
-      }));
-    }
     const out: Row[] = [];
-    const walk = (nodes: FileTreeNode[], depth: number, parent: number | undefined) => {
-      for (const node of nodes) {
-        const index = out.length;
-        out.push({ key: `${node.isFile ? 'f' : 'd'}:${node.path}`, depth, node, parent });
-        if (!node.isFile && !collapsed.has(node.path)) walk(node.children, depth + 1, index);
+    for (const part of parts) {
+      const g = part.id;
+      let depth = 0;
+      let parent: number | undefined;
+      if (g !== undefined) {
+        parent = out.length;
+        const ck = groupKey(g);
+        out.push({ key: ck, depth: 0, ck, count: part.files.length, node: { name: part.label ?? g, path: ck, children: [], isFile: false } });
+        if (collapsed.has(ck)) continue;
+        depth = 1;
       }
-    };
-    walk(tree ?? [], 0, undefined);
+      if (part.flat) {
+        for (const f of part.flat) {
+          out.push({
+            key: g === undefined ? f.path : `f:${scoped(g, f.path)}`, depth, dir: f.dir, parent, group: g,
+            node: { name: f.name, path: f.path, children: [], isFile: true, status: f.status, oldPath: part.byPath.get(f.path)?.oldPath },
+          });
+        }
+        continue;
+      }
+      const walk = (nodes: FileTreeNode[], d: number, up: number | undefined) => {
+        for (const node of nodes) {
+          const index = out.length;
+          const ck = node.isFile ? undefined : scoped(g, node.path);
+          out.push({ key: `${node.isFile ? 'f' : 'd'}:${scoped(g, node.path)}`, depth: d, node, parent: up, ck, group: g });
+          if (ck !== undefined && !collapsed.has(ck)) walk(node.children, d + 1, index);
+        }
+      };
+      walk(part.tree ?? [], depth, parent);
+    }
     return out;
   });
+  /** What selectedPath holds for a file row. */
+  const selKey = (r: Row) => scoped(r.group, r.node.path);
+  $effect(() => { rowCount = rows.length; });
 
   // The keyboard-focused row (aria-activedescendant).
   let focusIndex = $state(-1);
@@ -98,12 +139,14 @@
   });
 
   async function reveal(path: string) {
-    const hiding = [...collapsed].filter(dir => path.startsWith(`${dir}/`));
+    // `path` is a selection key: with groups, `group|path`, and its group's row may be folded too.
+    const group = groups?.find(g => path.startsWith(`${g.id}|`))?.id;
+    const hiding = [...collapsed].filter(ck => path.startsWith(`${ck}/`) || (group !== undefined && ck === groupKey(group)));
     if (hiding.length) {
-      collapsed = new Set([...collapsed].filter(dir => !hiding.includes(dir)));
+      collapsed = new Set([...collapsed].filter(ck => !hiding.includes(ck)));
       await tick();
     }
-    const index = rows.findIndex(r => r.node.isFile && r.node.path === path);
+    const index = rows.findIndex(r => r.node.isFile && selKey(r) === path);
     if (index >= 0) {
       focusIndex = index;
       list?.scrollToIndex(index);
@@ -118,8 +161,9 @@
     collapsed = next;
   }
 
-  function fileOf(node: FileTreeNode): ChangedFile {
-    return byPath.get(node.path) ?? { path: node.path, status: node.status ?? 'M', oldPath: node.oldPath };
+  function fileOf(row: Row): ChangedFile {
+    const node = row.node;
+    return partOf(row.group).byPath.get(node.path) ?? { path: node.path, status: node.status ?? 'M', oldPath: node.oldPath };
   }
 
   function open(index: number) {
@@ -127,10 +171,10 @@
     if (!row) return;
     focusIndex = index;
     if (row.node.isFile) {
-      selectedPath = row.node.path;
-      onOpen(fileOf(row.node));
-    } else {
-      toggleDir(row.node.path);
+      selectedPath = selKey(row);
+      if (row.group === undefined) onOpen(fileOf(row)); else onOpen(fileOf(row), row.group);
+    } else if (row.ck !== undefined) {
+      toggleDir(row.ck);
     }
   }
 
@@ -154,13 +198,13 @@
         if (focusIndex >= 0) open(focusIndex);
         break;
       case 'ArrowRight':
-        if (row && !row.node.isFile) {
-          if (collapsed.has(row.node.path)) toggleDir(row.node.path, true);
+        if (row?.ck !== undefined) {
+          if (collapsed.has(row.ck)) toggleDir(row.ck, true);
           else moveTo(focusIndex + 1);
         }
         break;
       case 'ArrowLeft':
-        if (row && !row.node.isFile && !collapsed.has(row.node.path)) toggleDir(row.node.path, false);
+        if (row?.ck !== undefined && !collapsed.has(row.ck)) toggleDir(row.ck, false);
         else if (row?.parent !== undefined) moveTo(row.parent);
         break;
       case 'F10':
@@ -196,7 +240,7 @@
     e.preventDefault();
     e.stopPropagation();
     focusIndex = index;
-    onFileContextMenu(fileOf(row.node), { x: e.clientX, y: e.clientY });
+    onFileContextMenu(fileOf(row), { x: e.clientX, y: e.clientY });
   }
 
   /** The focused file's menu, opened under its row. */
@@ -204,7 +248,7 @@
     const row = rows[index];
     if (!onFileContextMenu || !row?.node.isFile) return;
     const rect = document.getElementById(`${listId}-${index}`)?.getBoundingClientRect();
-    onFileContextMenu(fileOf(row.node), { x: (rect?.left ?? 0) + 16, y: rect?.bottom ?? 0 });
+    onFileContextMenu(fileOf(row), { x: (rect?.left ?? 0) + 16, y: rect?.bottom ?? 0 });
   }
 </script>
 
@@ -219,18 +263,19 @@
   {#snippet row(r: Row, index: number)}
     {@const node = r.node}
     {#if node.isFile}
-      {@const ls = lineStats?.[node.path]}
+      {@const ls = lineStats?.[selKey(r)]}
       <div
         id="{listId}-{index}"
         class="file-row"
-        class:selected={selectedPath === node.path}
+        class:selected={selectedPath === selKey(r)}
         class:focused={focusIndex === index}
         data-path={node.path}
+        data-group={r.group}
         role="treeitem"
         tabindex="-1"
-        aria-selected={selectedPath === node.path}
+        aria-selected={selectedPath === selKey(r)}
         aria-level={r.depth + 1}
-        style="padding-left: {8 + r.depth * uiStore.treeIndent + (mode === 'list' ? 0 : 16)}px;"
+        style="padding-left: {8 + r.depth * uiStore.treeIndent + (mode === 'list' && !r.group ? 0 : 16)}px;"
         oncontextmenu={(e) => contextMenu(e, index)}
       >
         <span class="row-main" role="presentation" onclick={() => open(index)} use:tooltip={node.oldPath ? `${node.oldPath} → ${node.path}` : node.path}>
@@ -239,20 +284,43 @@
           {#if r.dir}<span class="file-dir">{r.dir}</span>{/if}
         </span>
         {#if onOpenFile && node.status !== 'D'}
-          <button class="icon-btn row-action" tabindex="-1" onclick={() => onOpenFile(fileOf(node))} use:tooltip={t('sidebar.openFile')} aria-label={t('sidebar.openFile')}>
+          <button class="icon-btn row-action" tabindex="-1" onclick={() => (r.group === undefined ? onOpenFile(fileOf(r)) : onOpenFile(fileOf(r), r.group))} use:tooltip={t('sidebar.openFile')} aria-label={t('sidebar.openFile')}>
             <i class="codicon codicon-go-to-file"></i>
           </button>
         {/if}
-        {#if ls}
-          <span class="line-stats" use:tooltip={`${t('sidebar.hoverAdditions', { count: ls.additions, plural: plural(ls.additions) })}, ${t('sidebar.hoverDeletions', { count: ls.deletions, plural: plural(ls.deletions) })}`}>
-            <span class="lines-added">+{ls.additions}</span>
-            <span class="lines-removed">-{ls.deletions}</span>
+        {#if ls && (ls.additions || ls.deletions)}
+          <!-- A side with no lines is left out ("+3", not "+3 -0"); nothing at all when both are 0 (binary, mode-only, pure rename). -->
+          <span class="line-stats" use:tooltip={() => [
+            ls.additions ? t('sidebar.hoverAdditions', { count: ls.additions, plural: plural(ls.additions) }) : '',
+            ls.deletions ? t('sidebar.hoverDeletions', { count: ls.deletions, plural: plural(ls.deletions) }) : '',
+          ].filter(Boolean).join(', ')}>
+            {#if ls.additions}<span class="lines-added">+{ls.additions}</span>{/if}
+            {#if ls.deletions}<span class="lines-removed">-{ls.deletions}</span>{/if}
           </span>
         {/if}
         <span class="file-status" style="color: {statusColor(node.status)}" use:tooltip={statusLabel(node.status)}>{node.status}</span>
       </div>
+    {:else if r.count !== undefined}
+      {@const isOpen = !collapsed.has(r.ck!)}
+      <div
+        id="{listId}-{index}"
+        class="file-row group-row"
+        class:focused={focusIndex === index}
+        data-group-row={node.name}
+        role="treeitem"
+        aria-selected="false"
+        aria-expanded={isOpen}
+        aria-level={1}
+        style="padding-left: 8px;"
+      >
+        <span class="row-main" role="presentation" onclick={() => open(index)}>
+          <i class="codicon chevron" class:codicon-chevron-down={isOpen} class:codicon-chevron-right={!isOpen}></i>
+          <span class="group-label">{node.name}</span>
+          <span class="group-count">{r.count}</span>
+        </span>
+      </div>
     {:else}
-      {@const isOpen = !collapsed.has(node.path)}
+      {@const isOpen = !collapsed.has(r.ck!)}
       <div
         id="{listId}-{index}"
         class="file-row"
@@ -313,6 +381,29 @@
   }
 
   .chevron { flex-shrink: 0; margin-left: -2px; }
+
+  /* A group's row (Staged Changes / Changes), like Source Control's. */
+  .group-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .group-count {
+    flex-shrink: 0;
+    min-width: 18px;
+    margin-left: auto;
+    padding: 0 5px;
+    box-sizing: border-box;
+    border-radius: 9px;
+    font-size: 11px;
+    line-height: 18px;
+    text-align: center;
+    background: var(--vscode-badge-background, #4d4d4d);
+    color: var(--vscode-badge-foreground, #fff);
+  }
 
   .file-name {
     flex-shrink: 1;

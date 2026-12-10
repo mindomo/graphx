@@ -118,4 +118,50 @@ describe('FileTreeList', () => {
     await fireEvent.keyDown(el, { key: 'F10' }); // without Shift: nothing
     expect(onFileContextMenu).toHaveBeenCalledTimes(3);
   });
+
+  describe('groups (Working Changes: Staged Changes, Changes)', () => {
+    const groups = [
+      { id: 'staged', label: 'Staged Changes', files: [{ path: 'src/a.ts', status: 'M' }] },
+      { id: 'unstaged', label: 'Changes', files: [{ path: 'src/a.ts', status: 'M' }, { path: 'new.ts', status: 'A' }] },
+      { id: 'empty', label: 'Nothing here', files: [] },
+    ];
+    const files = [{ path: 'src/a.ts', status: 'M' }, { path: 'new.ts', status: 'A' }];
+    const groupRows = (c: HTMLElement) => [...c.querySelectorAll('.group-row')].map(r => r.textContent!.replace(/\s+/g, ' ').trim());
+
+    it('shows each group under a row with its count, leaves empty ones out, and folds a group', async () => {
+      const { container } = render(FileTreeList, { files, groups, onOpen: vi.fn() });
+      expect(groupRows(container)).toEqual(['Staged Changes 1', 'Changes 2']);
+      // The same file in both groups is two rows.
+      expect(container.querySelectorAll('[data-path="src/a.ts"]')).toHaveLength(2);
+      await fireEvent.click(container.querySelector('[data-group-row="Staged Changes"] .row-main')!);
+      expect(container.querySelector('[data-group="staged"]')).toBeNull();
+      expect(container.querySelector('[data-path="src/a.ts"][data-group="unstaged"]')).not.toBeNull();
+      // A folder folds within its group only.
+      await fireEvent.click(container.querySelector('[data-group-row="Staged Changes"] .row-main')!);
+      const unstagedSrc = [...container.querySelectorAll('.file-row')].filter(r => r.textContent!.trim() === 'src')[1];
+      await fireEvent.click(unstagedSrc.querySelector('.row-main')!);
+      expect(container.querySelector('[data-path="src/a.ts"][data-group="staged"]')).not.toBeNull();
+      expect(container.querySelector('[data-path="src/a.ts"][data-group="unstaged"]')).toBeNull();
+    });
+
+    it('opens a file with its group, and selects only that group\'s row', async () => {
+      const onOpen = vi.fn();
+      const { container, component } = render(FileTreeList, { files, groups, mode: 'list', onOpen });
+      await fireEvent.click(container.querySelector('[data-path="src/a.ts"][data-group="staged"] .row-main')!);
+      expect(onOpen).toHaveBeenLastCalledWith({ path: 'src/a.ts', status: 'M' }, 'staged');
+      await tick();
+      expect(container.querySelectorAll('.file-row.selected')).toHaveLength(1);
+      expect(container.querySelector('.file-row.selected')!.getAttribute('data-group')).toBe('staged');
+      void component;
+    });
+
+    it('a selection in a folded group opens it', async () => {
+      const { container, rerender } = render(FileTreeList, { files, groups, onOpen: vi.fn(), selectedPath: null });
+      await fireEvent.click(container.querySelector('[data-group-row="Changes"] .row-main')!);
+      expect(container.querySelector('[data-path="new.ts"]')).toBeNull();
+      await rerender({ files, groups, onOpen: vi.fn(), selectedPath: 'unstaged|new.ts' });
+      await tick(); await tick();
+      expect(container.querySelector('[data-path="new.ts"]')!.classList.contains('selected')).toBe(true);
+    });
+  });
 });

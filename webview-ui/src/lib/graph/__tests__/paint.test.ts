@@ -26,6 +26,7 @@ function recordingContext() {
     setTransform: record('setTransform'),
     clearRect: record('clearRect'),
     beginPath: () => {},
+    rect: () => {},
     arc: record('arc'),
     clip: record('clip'),
     fill: record('fill'),
@@ -159,6 +160,21 @@ describe('GraphPainter', () => {
     expect([text.style.globalAlpha, text.style.filter]).toEqual([0.5, 'grayscale(1)']);
     const last = rec.calls.filter(c => c.op === 'stroke').at(-1)!;
     expect([last.style.filter, last.style.globalAlpha]).toEqual(['none', 0.85]);
+  });
+
+  it('draws what lies below a gap lower down, each part clipped to its side', () => {
+    new GraphPainter(canvas, () => {}).paint([stroke('M 0 0 L 0 100')], { ...frame, gap: { y: 330, h: 40 } });
+    const transforms = rec.calls.filter(c => c.op === 'setTransform').map(c => c.args);
+    expect(transforms).toEqual([[1, 0, 0, 1, 0, 0], [2, 0, 0, 2, 0, -600], [2, 0, 0, 2, 0, -520]]);
+    expect(rec.calls.filter(c => c.op === 'clip')).toHaveLength(2);
+    expect(rec.calls.filter(c => c.op === 'stroke')).toHaveLength(2);
+  });
+
+  it('draws a line dashed above its dashUntil and as given below it', () => {
+    new GraphPainter(canvas, () => {}).paint([stroke('M 0 0 L 0 100', { dashUntil: 40 } as Partial<SceneOp>)], frame);
+    const strokes = rec.calls.filter(c => c.op === 'stroke');
+    expect(strokes.map(c => c.style.dash)).toEqual([[4, 3], []]);
+    expect(rec.calls.filter(c => c.op === 'clip')).toHaveLength(2);
   });
 
   it('does nothing without a 2D context', () => {

@@ -1,12 +1,14 @@
 <script lang="ts">
   /**
-   * The graph view in the Source Control panel: graph, message, author avatar and short age.
-   * Double-clicking a commit swaps the graph for that commit's changed files
-   * (Back or Escape returns, the graph keeping its scroll position), and the
-   * commit menu offers the full editor graph for details. Deliberately free of
-   * the details panel, so this bundle carries no Shiki/diff viewer and opens quickly.
+   * The graph view in the Source Control panel: graph, message, author picture and short age.
+   * The scope bar above it picks what it shows (the checked-out branch and its
+   * upstream by default, every branch, or one branch or tag) and compares a
+   * branch with the current one (the files at the top of the graph). Clicking a
+   * commit opens its changed files under its row (× or Escape closes them), and
+   * the commit menu offers the full editor graph for details. Deliberately free
+   * of the details panel, so this bundle carries no Shiki/diff viewer and opens quickly.
    */
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { getVsCodeApi } from './lib/vscode-api';
   import { commitStore } from './lib/stores/commits.svelte';
   import { uiStore } from './lib/stores/ui.svelte';
@@ -19,28 +21,145 @@
   import { uiPrefs } from './lib/stores/uiPrefs.svelte';
   import { fileIconStore } from './lib/stores/fileIcons.svelte';
   import CommitGraph from './components/graph/CommitGraph.svelte';
-  import BranchFocusBar from './components/graph/BranchFocusBar.svelte';
-  import CommitFilesPanel, { type ChangedFile } from './components/sidebar/CommitFilesPanel.svelte';
+  import ScopeBar from './components/sidebar/ScopeBar.svelte';
+  import IncomingBar from './components/sidebar/IncomingBar.svelte';
+  import InlineFiles from './components/sidebar/InlineFiles.svelte';
+  import PanelIcon from './components/sidebar/PanelIcon.svelte';
+  import { groupedPath, type ChangedFile, type FileGroup } from './components/sidebar/FileTreeList.svelte';
+  import { commitStatsStore, type FileLineStats } from './lib/stores/commit-stats.svelte';
+  import { branchStore } from './lib/stores/branches.svelte';
+  import { tooltip } from './lib/actions/tooltip';
   import SharedModals from './components/layout/SharedModals.svelte';
-  import { onAnyMessage, type HostMessage } from './lib/host';
+  import { onAnyMessage, request, type HostMessage } from './lib/host';
   import type { CommitGraphData } from './lib/types';
 
   const vscode = getVsCodeApi();
 
-  // The commit whose files replace the graph; null shows the graph.
-  let filesView = $state<{ hash: string; files: ChangedFile[] | null; error: string | null } | null>(null);
+  // The commit whose files show under its row; null: none. Working Changes (UNCOMMITTED) has
+  // its files in two groups, staged and not, as in Source Control.
+  let filesView = $state<{ hash: string; files: ChangedFile[] | null; error: string | null; groups?: FileGroup[] } | null>(null);
+  const WORKING = 'UNCOMMITTED';
+  let filesHeight = $state(0);
+  let filesSelected = $state<string | null>(null);
+  // The files cover the whole graph (Maximize) instead of sitting under the row.
+  let filesMax = $state(false);
   // The file the active diff editor shows; the file list selects it.
   let activeDiff = $state<{ path: string; ref: string | null } | null>(null);
+  const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
   function showFiles(hash: string) {
+    if (filesView?.hash === hash) return;
     filesView = { hash, files: null, error: null };
-    vscode.postMessage({ type: 'getCommitDiff', payload: { hash } });
+    filesSelected = null;
+    filesMax = false;
+    if (hash === WORKING) {
+      workingStats = undefined;
+      vscode.postMessage({ type: 'getUncommittedDiff' });
+    }
+    else vscode.postMessage({ type: 'getCommitDiff', payload: { hash } });
   }
 
-  function backToGraph() {
+  /** Working Changes' lists as the extension sends them: Staged Changes, then Changes. */
+  function workingGroups(staged: ChangedFile[], unstaged: ChangedFile[]): { files: ChangedFile[]; groups: FileGroup[] } {
+    const seen = new Set<string>();
+    const files = [...staged, ...unstaged].filter(f => !seen.has(f.path) && seen.add(f.path));
+    return {
+      files,
+      groups: [
+        { id: 'staged', label: t('inlineFiles.staged'), files: staged },
+        { id: 'unstaged', label: t('inlineFiles.unstaged'), files: unstaged },
+      ],
+    };
+  }
+
+  // Working Changes' line counts, keyed by groupedPath; only the latest answer applies.
+  let workingStats = $state.raw<FileLineStats | undefined>(undefined);
+  let workingStatsAsk = 0;
+
+  async function loadWorkingStats(unstaged: ChangedFile[]) {
+    const ask = ++workingStatsAsk;
+    try {
+      const stats = await request('workingLineStats', { untracked: unstaged.filter(f => f.status === 'U').map(f => f.path) });
+      if (ask !== workingStatsAsk || filesView?.hash !== WORKING) return;
+      const out: FileLineStats = {};
+      for (const [group, byPath] of [['staged', stats.staged], ['unstaged', stats.unstaged]] as const) {
+        for (const [path, stat] of Object.entries(byPath)) out[groupedPath(group, path)] = stat;
+      }
+      workingStats = out;
+    } catch {
+      // No counts: the rows show without them.
+    }
+  }
+
+  /** Open Working Changes follow the working tree: asked again after a save or a refresh (the old list stays until then). */
+  function refreshWorkingFiles() {
+    if (filesView?.hash === WORKING) vscode.postMessage({ type: 'getUncommittedDiff' });
+  }
+
+  /** A click on a commit: its files open, or close when they are open. */
+  function toggleFiles(hash: string) {
+    if (filesView?.hash === hash) closeFiles();
+    else showFiles(hash);
+  }
+
+  function closeFiles() {
     const hash = filesView?.hash;
     filesView = null;
-    if (hash && commitStore.getCommit(hash)) requestReveal(hash);
+    filesMax = false;
+    // Back on its row, so the keyboard carries on from there.
+    if (hash) void tick().then(() => document.querySelector<HTMLElement>(`.commit-row[data-hash="${CSS.escape(hash)}"]`)?.focus({ preventScroll: true }));
+  }
+
+  /** Maximize / Restore: the panel moves between the commit's row and the whole graph; the toggle keeps the focus. */
+  function toggleFilesMax() {
+    filesMax = !filesMax;
+    void tick().then(() => document.querySelector<HTMLElement>('.inline-files .max-toggle')?.focus({ preventScroll: true }));
+  }
+
+  // Follow the active diff editor: its file is selected in the open list.
+  $effect(() => {
+    const diff = activeDiff;
+    const view = filesView;
+    if (!diff || !view?.files) return;
+    if (view.hash === WORKING) {
+      // Against the working tree: Changes; against the index (ref ''): Staged Changes.
+      const group = diff.ref === null ? 'unstaged' : diff.ref === '' ? 'staged' : null;
+      const match = group && view.groups?.find(g => g.id === group)?.files.find(f => f.path.toLowerCase() === diff.path);
+      if (group && match) filesSelected = groupedPath(group, match.path);
+      return;
+    }
+    if (diff.ref === null) return;
+    if (diff.ref !== EMPTY_TREE && !(diff.ref.length >= 7 && view.hash.startsWith(diff.ref))) return;
+    const match = view.files.find(f => f.path.toLowerCase() === diff.path);
+    if (match) filesSelected = match.path;
+  });
+
+  const filesLineStats = $derived(filesView?.files?.length ? commitStatsStore.files(filesView.hash) : undefined);
+
+  function openCommitFile(file: ChangedFile, group?: string) {
+    if (!filesView) return;
+    if (filesView.hash === WORKING) {
+      vscode.postMessage({ type: 'openDiff', payload: { file: file.path, staged: group === 'staged' } });
+      return;
+    }
+    vscode.postMessage({ type: 'openDiff', payload: { file: file.path, commitHash: filesView.hash, ...(file.oldPath ? { oldPath: file.oldPath } : {}) } });
+  }
+
+  // ---- Compare with the current branch (the scope bar's ⇄) ----
+  let compare = $state<{ ref: string; label: string; base: string; files: ChangedFile[] | null; error: string | null } | null>(null);
+  let compareHeight = $state(0);
+  let compareSelected = $state<string | null>(null);
+
+  function startCompare(ref: string, label: string) {
+    const base = branchStore.head.detached ? 'HEAD' : (branchStore.currentBranch?.name ?? 'HEAD');
+    compare = { ref, label, base, files: null, error: null };
+    compareSelected = null;
+    vscode.postMessage({ type: 'compareCommits', payload: { ref1: base, ref2: ref } });
+  }
+
+  function openCompareFile(file: ChangedFile) {
+    if (!compare) return;
+    vscode.postMessage({ type: 'openDiff', payload: { file: file.path, ref1: compare.base, ref2: compare.ref, ...(file.oldPath ? { oldPath: file.oldPath } : {}) } });
   }
 
   let remoteFilter = $state<string[]>([]);
@@ -107,6 +226,7 @@
       switch (msg.type) {
         case 'logData':
           onLogData(msg.payload);
+          refreshWorkingFiles();
           break;
         case 'logAppend': {
           const data = commitStore.appendData(msg.payload);
@@ -115,6 +235,13 @@
         }
         case 'workingChanges':
           commitStore.setWorkingChanges(msg.payload.row);
+          refreshWorkingFiles();
+          break;
+        case 'uncommittedDiffData':
+          if (filesView?.hash === WORKING) {
+            filesView = { ...filesView, ...workingGroups(msg.payload.staged, msg.payload.unstaged), error: null };
+            void loadWorkingStats(msg.payload.unstaged);
+          }
           break;
         case 'fullRefresh':
           remoteFilter = msg.payload.logData.remoteFilter ?? [];
@@ -134,6 +261,7 @@
           if (msg.payload?.what === 'repo') {
             uiStore.selectCommit(null);
             filesView = null;
+            compare = null;
           }
           break;
         case 'activeDiff':
@@ -142,6 +270,9 @@
         case 'commitDiffData':
           if (filesView && msg.payload.hash === filesView.hash) {
             filesView = { ...filesView, files: msg.payload.files ?? [], error: null };
+          } else if (compare && compare.files === null && !msg.payload.hash) {
+            // compareCommits answers without a hash.
+            compare = { ...compare, files: msg.payload.files ?? [] };
           }
           break;
         case 'setTreeSettings':
@@ -161,6 +292,7 @@
         case 'error':
           // A file list that failed to load says so in place of "Loading…".
           if (filesView && filesView.files === null && !filesView.error) filesView = { ...filesView, error: msg.payload.message };
+          else if (compare && compare.files === null && !compare.error) compare = { ...compare, error: msg.payload.message };
           else uiStore.setError(msg.payload.message);
           commitStore.setLoading(false);
           modalStore.closeForSource(msg.payload.source);
@@ -171,9 +303,8 @@
           }
           break;
         case 'revealCommit':
-          // Asked to show a commit's changes: its files, in place.
+          // Asked to show a commit's changes: its files, under its row.
           if (msg.payload.detailsTab === 'changes') showFiles(msg.payload.hash);
-          else filesView = null;
           if (commitStore.commits.length === 0) pendingRevealHash = msg.payload.hash;
           else showInGraph(msg.payload.hash);
           break;
@@ -219,17 +350,102 @@
       <button class="pinned-clear" onclick={clearPinned}>{t('graph.clearPinned')}</button>
     </div>
   {/if}
-  {#if filesView === null}<BranchFocusBar compact />{/if}
-  <!-- Hidden, not unmounted, so Back returns to the same scroll position. -->
-  <div class="graph-area" class:hidden={filesView !== null}>
-    <CommitGraph compact {revealRequest} {remoteFilter} onCommitOpen={showFiles} />
-  </div>
-  {#if filesView}
-    <div class="graph-area">
-      <CommitFilesPanel hash={filesView.hash} files={filesView.files} error={filesView.error} {activeDiff} onBack={backToGraph} />
+  <ScopeBar onJump={showInGraph} onCompare={startCompare} />
+  <IncomingBar onShow={showInGraph} />
+  {#if compare}
+    {@const cmp = compare}
+    <div class="compare-area" style="height: {compareHeight + 8}px;">
+      <InlineFiles
+        files={cmp.files}
+        error={cmp.error}
+        resetKey={cmp.ref}
+        label={t('scope.compareTitle')}
+        emptyText={t('scope.compareNone')}
+        bind:selectedPath={compareSelected}
+        bind:height={compareHeight}
+        onOpen={openCompareFile}
+        onOpenFile={(f) => vscode.postMessage({ type: 'openFile', payload: { file: f.path, ref: cmp.ref } })}
+        onClose={() => { compare = null; }}
+      >
+        {#snippet title()}
+          <span class="compare-title" use:tooltip={`${cmp.base} ⇄ ${cmp.label}`}>
+            <i class="codicon codicon-git-branch"></i><span class="compare-ref">{cmp.base}</span>
+            <span class="compare-sep">⇄</span>
+            <span class="compare-ref">{cmp.label}</span>
+          </span>
+        {/snippet}
+      </InlineFiles>
     </div>
   {/if}
+  <div class="graph-area">
+    <CommitGraph
+      compact
+      {revealRequest}
+      {remoteFilter}
+      onCommitOpen={toggleFiles}
+      onCommitClose={closeFiles}
+      expandedHash={filesView?.hash ?? null}
+      expandedHeight={filesHeight}
+      expandedPanel={filesView && !filesMax ? commitFiles : undefined}
+    />
+    {#if filesView && filesMax}
+      <div class="files-max">{@render commitFiles()}</div>
+    {/if}
+  </div>
 </div>
+
+{#snippet commitFiles()}
+  {#if filesView}
+    {@const view = filesView}
+    {@const working = view.hash === WORKING}
+    <InlineFiles
+      files={view.files}
+      groups={view.groups}
+      error={view.error}
+      lineStats={working ? workingStats : filesLineStats}
+      resetKey={view.hash}
+      label={working ? t('inlineFiles.workingChanges') : t('inlineFiles.commitFiles', { hash: shortHash(view.hash) })}
+      emptyText={working ? t('inlineFiles.noWorkingChanges') : t('sidebar.noFiles')}
+      bind:selectedPath={filesSelected}
+      bind:height={filesHeight}
+      maximized={filesMax}
+      onToggleMaximize={toggleFilesMax}
+      onOpen={openCommitFile}
+      onOpenFile={(f) => vscode.postMessage({ type: 'openFile', payload: working ? { file: f.path } : { file: f.path, ref: view.hash } })}
+      onClose={closeFiles}
+    >
+      {#snippet title()}
+        {#if filesMax && working}
+          <span class="max-title"><span class="max-subject">{t('inlineFiles.workingChanges')}</span></span>
+        {:else if filesMax}
+          {@const subject = commitStore.getCommit(view.hash)?.subject ?? ''}
+          <span class="max-title" use:tooltip={subject}>
+            <span class="max-hash">{shortHash(view.hash)}</span>
+            <span class="max-subject">{subject}</span>
+          </span>
+        {/if}
+      {/snippet}
+      {#snippet actions()}
+        {#if working}
+          <!-- Staging, discarding and committing stay in Source Control. -->
+          <button
+            class="panel-btn"
+            onclick={() => vscode.postMessage({ type: 'openScmView' })}
+            use:tooltip={t('inlineFiles.openScmTip')}
+            aria-label={t('inlineFiles.openScm')}
+          ><PanelIcon name="link" /></button>
+        {:else}
+          <button
+            class="panel-btn"
+            onclick={() => vscode.postMessage({ type: 'openInEditorGraph', payload: { hash: view.hash } })}
+            use:tooltip={t('inlineFiles.openInEditorTip')}
+            aria-label={t('graph.openInEditorGraph')}
+          ><PanelIcon name="link" /></button>
+        {/if}
+      {/snippet}
+    </InlineFiles>
+  {/if}
+{/snippet}
 
 <SharedModals />
 
@@ -243,12 +459,69 @@
   }
 
   .graph-area {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: hidden;
   }
 
-  .graph-area.hidden { display: none; }
+  /* Maximized commit files: over the whole graph. */
+  .files-max {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    box-sizing: border-box;
+    padding: 4px;
+    background: var(--vscode-sideBar-background, var(--bg-primary, #1e1e1e));
+  }
+
+  .max-title {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .max-hash { flex-shrink: 0; font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .max-subject { overflow: hidden; text-overflow: ellipsis; }
+
+  .compare-area {
+    flex-shrink: 0;
+    box-sizing: border-box;
+    padding: 4px 4px;
+  }
+
+  .compare-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .compare-ref { overflow: hidden; text-overflow: ellipsis; }
+  .compare-sep { color: var(--vscode-descriptionForeground); }
+
+  .panel-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--vscode-icon-foreground, var(--vscode-foreground));
+    cursor: pointer;
+  }
+  .panel-btn:hover { background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1)); }
 
   .error-bar, .pinned-banner {
     display: flex;

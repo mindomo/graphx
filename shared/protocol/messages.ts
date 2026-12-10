@@ -76,6 +76,9 @@ export type WebviewMessage =
   | { type: 'reset'; payload: { ref: string; mode: 'soft' | 'mixed' | 'hard' } }
   | { type: 'push'; payload: { remote?: string; branch?: string; force?: 'with-lease' | 'force'; setUpstream?: boolean; /** Push only up to this commit of the current branch. */ commit?: string } }
   | { type: 'pull'; payload: { remote?: string; branch?: string; rebase?: boolean; stash?: boolean } }
+  // Bring fetched commits into the checked-out branch, without fetching: `target` is
+  // its upstream (e.g. origin/main) or an incoming commit's hash.
+  | { type: 'integrate'; payload: { target: string; mode: 'ff' | 'merge' | 'rebase' } }
   | { type: 'fetch'; payload: { remote?: string; prune?: boolean } }
   | { type: 'stashSave'; payload: { message?: string; includeUntracked?: boolean; keepIndex?: boolean } }
   | { type: 'stashApply'; payload: { index: number; drop?: boolean } }
@@ -129,6 +132,8 @@ export type WebviewMessage =
   | { type: 'pushTag'; payload: { name: string; remote?: string } }
   | { type: 'pushAllTags'; payload: { remote?: string } }
   | { type: 'deleteRemoteTag'; payload: { name: string; remote?: string } }
+  /** The branch picker's menu (sidebar graph): runs `gitGraphPlus.<command>`, as the Branches view's menus do. */
+  | { type: 'runCommand'; payload: { command: BranchViewCommand; branch?: { name: string; remote?: string }; remote?: { name: string } } }
   | { type: 'copyToClipboard'; payload: { text: string } }
   | { type: 'saveCommitPatch'; payload: { hash: string; paths?: string[] } }
   | { type: 'restoreStashFiles'; payload: { index: number; paths: string[] } }

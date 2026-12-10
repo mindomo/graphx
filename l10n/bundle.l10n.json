@@ -1,4 +1,6 @@
 {
+  "graphViewTitle": "Graph",
+  "graphHeaderDetached": "{0} (detached)",
   "noWorkspaceFolder": "No workspace folder open.",
   "fetching": "Fetching...",
   "fetchAllRemotes": "Fetch all remotes",
@@ -84,6 +86,10 @@
   "deleteSourceAfterMergeFailed": "Merge succeeded, but deleting '{0}' failed: {1}",
   "fastForwarded": "Fast-forwarded '{0}' to '{1}'",
   "fetched": "Fetch complete",
+  "fetchingAll": "Fetching from all remotes...",
+  "integrateFastForwarded": "Fast-forwarded {0} to {1}",
+  "integrateMerged": "Merged {0} into {1}",
+  "integrateRebased": "Rebased {0} onto {1}",
   "pulled": "Pull complete",
   "pushed": "Push complete",
   "rebased": "Rebased onto '{0}'",

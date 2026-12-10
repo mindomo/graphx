@@ -967,18 +967,4 @@
     border-top: none;
   }
 
-  :global(.vsg-tooltip) {
-    position: fixed;
-    z-index: 9999;
-    background: var(--vscode-editorHoverWidget-background, #252526);
-    color: var(--vscode-editorHoverWidget-foreground, #cccccc);
-    border: 1px solid var(--vscode-editorHoverWidget-border, #454545);
-    border-radius: 3px;
-    padding: 3px 8px;
-    font-size: calc(var(--vscode-font-size, 13px) - 2px);
-    line-height: 1.5;
-    white-space: nowrap;
-    pointer-events: none;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  }
 </style>

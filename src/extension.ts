@@ -15,7 +15,7 @@ import { StatusBarManager } from './views/status-bar';
 import { RepoDiscoveryService } from './services/repo-discovery';
 import { samePath } from './utils/path';
 import { resolveDefaultWorktreePath } from './utils/worktree-path';
-import { readTimeoutMs } from './utils/config';
+import { readTimeoutMs, readAutoWriteCommitGraph } from './utils/config';
 import { openRemoteInBrowser } from './utils/open-remote';
 import { splitUpstreamRef } from './git/git-parser';
 import { initL10n, t } from './utils/l10n';
@@ -289,9 +289,8 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   // The Source Control "…" > Git Graph Next submenu: show any of our views
-  // (re-showing one the user hid) and open this extension's settings. The
-  // graph's button in the Source Control title bar is showGraphView too: from
-  // there it gets the repository's SourceControl and switches to it first.
+  // (re-showing one the user hid) and open this extension's settings. Given a
+  // SourceControl, showGraphView switches to its repository first.
   const viewCommands: Record<string, string> = {
     'gitGraphPlus.showGraphView': 'gitGraphPlus.graphView',
     'gitGraphPlus.showBranchesView': 'gitGraphPlus.branches',
@@ -308,6 +307,20 @@ export function activate(context: vscode.ExtensionContext) {
       }),
     );
   }
+  // The graph button in the Source Control title bar toggles the Graph view: hides it while it
+  // shows this repository (VS Code has no command to collapse a view, only to hide it), and
+  // otherwise switches to the button's repository and shows it.
+  context.subscriptions.push(
+    vscode.commands.registerCommand('gitGraphPlus.toggleGraphView', (sourceControl?: vscode.SourceControl) => {
+      const repo = sourceControl?.rootUri?.fsPath;
+      const sameRepo = !repo || samePath(repo, activeRepoPath);
+      if (sameRepo && MainPanel.sidebarView?.isVisible()) {
+        return vscode.commands.executeCommand('gitGraphPlus.graphView.removeView');
+      }
+      if (repo) switchToRepo(repo);
+      return vscode.commands.executeCommand('gitGraphPlus.graphView.focus');
+    }),
+  );
   context.subscriptions.push(
     vscode.commands.registerCommand('gitGraphPlus.openSettings', () =>
       vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension?.id ?? EXTENSION_ID}`)),
@@ -527,6 +540,24 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('gitGraphPlus.fetch', () => {
       MainPanel.showModalWithPanel(context.extensionUri, { modal: 'fetch' });
+    }),
+    // The Source Control graph's Fetch button: every remote, pruned, no dialog.
+    // The progress bar runs at the top of the graph view.
+    vscode.commands.registerCommand('gitGraphPlus.fetchAll', async () => {
+      if (!(await isGitAvailable())) { void showGitNotFound(); return; }
+      const git = activeGitService;
+      if ((await sidebarRepo.state.remotes()).length === 0) { void vscode.window.showErrorMessage(t('noRemotes')); return; }
+      try {
+        await vscode.window.withProgress(
+          { location: { viewId: 'gitGraphPlus.graphView' }, title: t('fetchingAll') },
+          () => git.fetch(undefined, { prune: true }),
+        );
+        vscode.window.setStatusBarMessage(t('fetched'), 3000);
+      } catch (err) {
+        void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+      }
+      refreshAll();
+      if (readAutoWriteCommitGraph()) void git.ensureCommitGraph().catch(() => {});
     }),
     vscode.commands.registerCommand('gitGraphPlus.pull', () => {
       MainPanel.showModalWithPanel(context.extensionUri, { modal: 'pull' });

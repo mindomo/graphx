@@ -11,6 +11,15 @@ export const UNREACHABLE_DASH = [3, 2];
 /** Theme colours, resolved by the painter (a canvas can't read CSS variables). */
 export const BG_COLOR = 'var(--bg-primary, #1e1e1e)';
 export const FG_COLOR = 'var(--vscode-foreground, #ccc)';
+/** Commits to pull (on the upstream, not on the branch) and to push. */
+export const INCOMING_COLOR = 'var(--graph-incoming, #75beff)';
+export const OUTGOING_COLOR = 'var(--graph-outgoing, #e8a33d)';
+/** The incoming (upstream-only) part of a lane. */
+export const INCOMING_DASH = [4, 3];
+/** Alpha of what a highlighted lane dims. */
+export const DIMMED_ALPHA = 0.22;
+/** Alpha of commits merged in from elsewhere (the sidebar's This branch scope). */
+export const MERGED_ALPHA = 0.5;
 
 /** Builder coordinates → pixels. */
 export interface GraphGeometry {
@@ -31,6 +40,8 @@ export interface StrokeOp {
   dash: number[] | null;
   /** Set on the dashed Working Changes → HEAD line. */
   wip?: true;
+  /** Graph y (px) above which the line is drawn dashed (INCOMING_DASH), solid below. */
+  dashUntil?: number;
 }
 
 export interface CircleOp {
@@ -42,6 +53,8 @@ export interface CircleOp {
   stroke: string | null;
   width: number;
   dash: number[] | null;
+  /** 1 when absent. */
+  alpha?: number;
 }
 
 /** An author's picture as the commit node: initials on a tinted disc under
@@ -140,7 +153,13 @@ export interface SceneInput {
   geo: GraphGeometry;
   palette: string[];
   /** On-screen paths, in draw order, with their path data. */
-  paths: ReadonlyArray<{ d: string; color: number; colorOverride?: string; unreachable?: boolean }>;
+  paths: ReadonlyArray<{
+    d: string; color: number; colorOverride?: string; unreachable?: boolean;
+    /** Graph y (px) above which it is an incoming line (dashed). */
+    dashUntil?: number;
+    /** Merged in from elsewhere: faded. */
+    faded?: boolean;
+  }>;
   links: ReadonlyArray<GraphLinkData>;
   /** The Working Changes → HEAD line ('' when there is none). */
   wipLinkD: string;
@@ -149,28 +168,52 @@ export interface SceneInput {
   commits: ReadonlyArray<Commit | undefined>;
   /** Avatar nodes (null: plain dots). `picture` may request the image. */
   avatars: { r: number; picture(email: string): string | null } | null;
+  /** Per dot (same index): to pull, to push, or merged in from elsewhere (drawn faded). */
+  nodeStates?: ReadonlyArray<NodeState | undefined>;
+  /** A lane lit up (a label is hovered): its colour stays, the rest dims; `dot` (an index into `dots`) gets a ring. */
+  highlight?: { color: string; dot: number } | null;
 }
 
-const glowAndLine = (ops: SceneOp[], d: string, color: string) => {
-  ops.push({ kind: 'stroke', d, color, width: 5, alpha: 0.07, cap: 'round', dash: null });
-  ops.push({ kind: 'stroke', d, color, width: 2, alpha: 0.85, cap: 'round', dash: null });
+export type NodeState = 'in' | 'out' | 'merged';
+
+/** A small arrow inside an incoming/outgoing node. */
+function arrowD(x: number, y: number, dir: 'up' | 'down'): string {
+  const s = dir === 'down' ? 1 : -1;
+  const tip = y + 3 * s, tail = y - 3.2 * s, wing = tip - 2.6 * s;
+  return `M ${x} ${tail} L ${x} ${tip} M ${x - 2.6} ${wing} L ${x} ${tip} L ${x + 2.6} ${wing}`;
+}
+
+const glowAndLine = (ops: SceneOp[], d: string, color: string, alpha = 1, lit = false, dashUntil?: number) => {
+  ops.push({ kind: 'stroke', d, color, width: lit ? 7 : 5, alpha: (lit ? 0.22 : 0.07) * alpha, cap: 'round', dash: null });
+  const line: StrokeOp = { kind: 'stroke', d, color, width: lit ? 2.5 : 2, alpha: 0.85 * alpha, cap: 'round', dash: null };
+  if (dashUntil !== undefined) line.dashUntil = dashUntil;
+  ops.push(line);
 };
 
 /** The draw list, back to front: paths, links, the Working Changes line, nodes. */
 export function buildScene(input: SceneInput): SceneOp[] {
   const { geo, palette, avatars } = input;
   const ops: SceneOp[] = [];
+  const hl = input.highlight ?? null;
+  // With a lane lit up, everything in another colour dims.
+  const laneAlpha = (color: string) => (hl && color !== hl.color ? DIMMED_ALPHA : 1);
 
   for (const path of input.paths) {
     if (!path.d) continue;
-    if (path.unreachable) ops.push({ kind: 'stroke', d: path.d, color: UNREACHABLE_COLOR, width: 2, alpha: 0.85, cap: 'round', dash: null });
-    else glowAndLine(ops, path.d, resolveGraphColor(palette, path.color, path.colorOverride));
+    if (path.unreachable) ops.push({ kind: 'stroke', d: path.d, color: UNREACHABLE_COLOR, width: 2, alpha: 0.85 * (hl ? DIMMED_ALPHA : 1), cap: 'round', dash: null });
+    else {
+      const color = resolveGraphColor(palette, path.color, path.colorOverride);
+      glowAndLine(ops, path.d, color, laneAlpha(color) * (path.faded && !hl ? MERGED_ALPHA : 1), hl?.color === color, path.dashUntil);
+    }
   }
 
   for (const link of input.links) {
     const d = buildLinkD(link, geo);
-    if (link.unreachable) ops.push({ kind: 'stroke', d, color: UNREACHABLE_COLOR, width: 2, alpha: 0.85, cap: 'round', dash: null });
-    else glowAndLine(ops, d, resolveGraphColor(palette, link.color, link.colorOverride));
+    if (link.unreachable) ops.push({ kind: 'stroke', d, color: UNREACHABLE_COLOR, width: 2, alpha: 0.85 * (hl ? DIMMED_ALPHA : 1), cap: 'round', dash: null });
+    else {
+      const color = resolveGraphColor(palette, link.color, link.colorOverride);
+      glowAndLine(ops, d, color, laneAlpha(color), hl?.color === color);
+    }
   }
 
   if (input.wipLinkD) {
@@ -182,7 +225,15 @@ export function buildScene(input: SceneInput): SceneOp[] {
     const color = dot.unreachable ? UNREACHABLE_COLOR : resolveGraphColor(palette, dot.color, dot.colorOverride);
     const x = geo.laneX(dot.center.x);
     const y = dot.center.y * geo.rowHeight;
-    if (commit?.hash === 'UNCOMMITTED') {
+    const state = input.nodeStates?.[i];
+    const alpha = hl ? laneAlpha(color) : state === 'merged' ? MERGED_ALPHA : 1;
+    const from = ops.length;
+    if (commit?.hash !== 'UNCOMMITTED' && !avatars && (state === 'out' || state === 'in')) {
+      // To push: filled with an up arrow. To pull: hollow with a down arrow.
+      const out = state === 'out';
+      ops.push({ kind: 'circle', x, y, r: 5.5, fill: out ? OUTGOING_COLOR : BG_COLOR, stroke: out ? null : INCOMING_COLOR, width: 1.5, dash: null });
+      ops.push({ kind: 'stroke', d: arrowD(x, y, out ? 'up' : 'down'), color: out ? BG_COLOR : INCOMING_COLOR, width: 1.4, alpha: 1, cap: 'round', dash: null });
+    } else if (commit?.hash === 'UNCOMMITTED') {
       ops.push({ kind: 'circle', x, y, r: avatars ? avatars.r - 2 : 5, fill: BG_COLOR, stroke: UNREACHABLE_COLOR, width: 1.5, dash: UNREACHABLE_DASH });
     } else if (avatars && commit) {
       const letters = initials(commit.author.name, commit.author.email);
@@ -204,6 +255,16 @@ export function buildScene(input: SceneInput): SceneOp[] {
       ops.push({ kind: 'circle', x, y, r: 2, fill: color, stroke: null, width: 0, dash: null });
     } else {
       ops.push({ kind: 'circle', x, y, r: 4, fill: color, stroke: null, width: 0, dash: null });
+    }
+    if (alpha !== 1) {
+      for (let k = from; k < ops.length; k++) {
+        const op = ops[k];
+        if (op.kind === 'circle') op.alpha = alpha;
+        else if (op.kind === 'stroke') op.alpha *= alpha;
+      }
+    }
+    if (hl && hl.dot === i) {
+      ops.push({ kind: 'circle', x, y, r: avatars ? avatars.r + 4 : 8, fill: null, stroke: hl.color, width: 1.5, dash: null });
     }
   });
 

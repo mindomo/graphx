@@ -43,6 +43,7 @@ const H = vi.hoisted(() => {
     stashSave: vi.fn(async () => {}),
     checkout: vi.fn(async () => {}),
     pull: vi.fn(async () => {}),
+    integrate: vi.fn(async () => {}),
     push: vi.fn(async () => ''),
     pushCurrentBranch: vi.fn(async () => ({ pushed: true })),
     pushCommit: vi.fn(async () => ({ pushed: true })),
@@ -115,6 +116,7 @@ vi.mock('vscode', () => {
       createWebviewPanel: vi.fn(makePanel),
       activeTextEditor: undefined,
       showInformationMessage: vi.fn(),
+      setStatusBarMessage: vi.fn(),
       showWarningMessage: vi.fn(),
       showErrorMessage: vi.fn(async () => undefined),
       showSaveDialog: vi.fn(async () => undefined),
@@ -388,6 +390,7 @@ it('getLog fetches log + branches and posts logData', async () => {
     expect(data.focusBranch).toBeUndefined();
     expect(data.branches).toEqual(['main', 'dev']);
   });
+
 
   it('picking branches in the filter ends a branch focus and applies the new filter', async () => {
     H.git.log.mockResolvedValue([commit('aaaaaaa1')]);
@@ -854,6 +857,22 @@ describe('MainPanel orchestration logic', () => {
     expect(H.git.stashSave).toHaveBeenCalled();
     expect(H.git.pull).toHaveBeenCalled();
     expect(postedOfType('error').at(-1)!.payload!.message).toBe('stashPopAfterPullFailed');
+  });
+
+  it('integrate brings the upstream in without fetching, and answers under its own name', async () => {
+    H.git.branches.mockResolvedValueOnce([{ name: 'main', current: true }] as never);
+    await dispatch({ type: 'integrate', payload: { target: 'origin/main', mode: 'rebase' } });
+    expect(H.git.integrate).toHaveBeenCalledWith('origin/main', 'rebase');
+    expect(H.git.fetch).not.toHaveBeenCalled();
+    expect(postedOfType('operationComplete').at(-1)!.payload).toEqual({ operation: 'integrate', success: true });
+  });
+
+  it('integrate failing is reported with its source, so the webview stops waiting', async () => {
+    H.git.integrate.mockRejectedValueOnce(new Error('Not possible to fast-forward'));
+    await dispatch({ type: 'integrate', payload: { target: 'origin/main', mode: 'ff' } });
+    const err = postedOfType('error').at(-1)!;
+    expect(err.payload).toMatchObject({ source: 'integrate' });
+    expect(postedOfType('operationComplete').some(m => m.payload!.operation === 'integrate')).toBe(false);
   });
 
   it('stashSave reports "no changes" when the stash count does not grow', async () => {
@@ -1669,6 +1688,24 @@ describe('MainPanel in the sidebar (webview view)', () => {
     expect((data.payload!.commits as Array<{ hash: string }>).map(c => c.hash)).toEqual(['UNCOMMITTED', 'a1']);
   });
 
+  it('the sidebar graph has no folds, not even one carried over from the editor graph', async () => {
+    // m1 merges f1 in; f1 is its only child, so the editor graph can fold it.
+    const merge = { ...commit('m1'), parents: ['b1', 'f1'] };
+    const rows = [merge, { ...commit('f1'), parents: ['b1'] }, commit('b1')];
+    H.git.log.mockResolvedValue(rows);
+    (MainPanel as unknown as { savedCollapsedMerges: string[] }).savedCollapsedMerges = ['m1'];
+    try {
+      const view = makeView();
+      MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+      await dispatch({ type: 'getLog', payload: {} });
+      const data = sidebarPosts(view).filter(m => m.type === 'logData').at(-1)!.payload!;
+      expect((data.commits as Array<{ hash: string }>).map(c => c.hash)).toEqual(['m1', 'f1', 'b1']);
+      expect((data.dots as Array<{ fold?: string }>).every(d => d.fold === undefined)).toBe(true);
+    } finally {
+      (MainPanel as unknown as { savedCollapsedMerges: string[] }).savedCollapsedMerges = [];
+    }
+  });
+
   it('tells the sidebar which file the active diff shows, once per change', async () => {
     const vscode = await import('vscode') as unknown as { TabInputTextDiff: new (a: unknown, b: unknown) => unknown };
     const gitSide = (rel: string, ref: string) => ({ scheme: 'git', fsPath: `/repo/${rel}`, query: JSON.stringify({ path: `/repo/${rel}`, ref }) });
@@ -1733,6 +1770,76 @@ describe('MainPanel in the sidebar (webview view)', () => {
     expect(H.git.log).not.toHaveBeenCalled();
     view.setVisible(true);
     await vi.waitFor(() => expect(H.git.log).toHaveBeenCalled());
+  });
+
+  it('names the checked-out branch in the view header, and follows a checkout', async () => {
+    const branch = (name: string, current: boolean) => ({ name, current, ahead: 0, behind: 0, hash: 'a1' });
+    H.git.branches.mockResolvedValue([branch('main', true), branch('dev', false)]);
+    const view = makeView() as ReturnType<typeof makeView> & { title?: string; description?: string };
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    await vi.waitFor(() => expect(view.description).toBe('main'));
+    expect(view.title).toBe('graphViewTitle');
+
+    H.git.branches.mockResolvedValue([branch('main', false), branch('dev', true)]);
+    const state = (MainPanel.sidebarView as unknown as { repo: { state: { refresh(d: string[]): Promise<void> } } }).repo.state;
+    await state.refresh(['refs']);
+    await vi.waitFor(() => expect(view.description).toBe('dev'));
+
+    H.git.head.mockResolvedValue({ detached: true, hash: '0123456789abcdef' });
+    await state.refresh(['refs']);
+    await vi.waitFor(() => expect(view.description).toBe('graphHeaderDetached'));
+    H.git.head.mockResolvedValue({ detached: false, hash: '' });
+    H.git.branches.mockResolvedValue([]);
+  });
+
+  it('shows the checked-out branch and its upstream by default, and remembers All branches', async () => {
+    const store = new Map<string, unknown>();
+    MainPanel.setGlobalState({ get: (k: string) => store.get(k), update: async (k: string, v: unknown) => { store.set(k, v); } } as never);
+    try {
+      H.git.branches.mockResolvedValue([
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 0, behind: 0, hash: 'a1' },
+        { name: 'origin/main', remote: 'origin', current: false, ahead: 0, behind: 0, hash: 'a1' },
+      ]);
+      const view = makeView();
+      MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+      await dispatch({ type: 'getLog', payload: {} });
+      expect(H.git.logPage.mock.calls.at(-1)![0].branches).toEqual(['HEAD', 'refs/remotes/origin/main']);
+      expect(sidebarPosts(view).find(m => m.type === 'logData')!.payload!.focusBranch).toBe('@current');
+
+      // One branch: just that one (not remembered).
+      await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/heads/dev', keepFilters: true } });
+      expect(H.git.logPage.mock.calls.at(-1)![0].branches).toEqual(['refs/heads/dev']);
+      expect(store.get('gitGraphPlus.sidebarScope')).toBeUndefined();
+
+      // All branches: no start points, and the next sidebar starts there.
+      await dispatch({ type: 'getLog', payload: { focusBranch: null, keepFilters: true } });
+      expect(H.git.logPage.mock.calls.at(-1)![0].branches).toBeUndefined();
+      expect(store.get('gitGraphPlus.sidebarScope')).toBe('all');
+      MainPanel.resolveSidebarView(makeView() as never, extUri, '/repo');
+      await dispatch({ type: 'getLog', payload: {} });
+      expect(H.git.logPage.mock.calls.at(-1)![0].branches).toBeUndefined();
+
+      // Without an upstream, This branch is HEAD alone.
+      await dispatch({ type: 'getLog', payload: { focusBranch: '@current', keepFilters: true } });
+      expect(store.get('gitGraphPlus.sidebarScope')).toBe('current');
+      H.git.branches.mockResolvedValue([{ name: 'main', current: true, ahead: 0, behind: 0, hash: 'a1' }]);
+      await (MainPanel.sidebarView as unknown as { repo: { state: { refresh(d: string[]): Promise<void> } } }).repo.state.refresh(['refs']);
+      await dispatch({ type: 'getLog', payload: { keepFilters: true } });
+      expect(H.git.logPage.mock.calls.at(-1)![0].branches).toEqual(['HEAD']);
+    } finally {
+      MainPanel.setGlobalState(undefined as never);
+      H.git.branches.mockResolvedValue([]);
+    }
+  });
+
+  it('runs the branch picker\'s menu commands, only the whitelisted ones', async () => {
+    const vscode = await import('vscode');
+    MainPanel.resolveSidebarView(makeView() as never, extUri, '/repo');
+    await dispatch({ type: 'runCommand', payload: { command: 'checkoutBranch', branch: { name: 'dev' } } });
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.checkoutBranch', { branch: { name: 'dev' } });
+    vi.mocked(vscode.commands.executeCommand).mockClear();
+    await dispatch({ type: 'runCommand', payload: { command: 'workbench.action.quit' } });
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
   });
 
   it('revealCommit shows the view and posts the reveal', () => {

@@ -8,6 +8,7 @@
 // error); call it from the webview with `request()` in lib/host.ts.
 
 import type { GrammarRegistration } from '../model/theme';
+import type { LineStat } from '../model/git';
 
 /** What merging/rebasing/cherry-picking would conflict on (`git merge-tree`). */
 export interface ConflictPrediction {
@@ -28,6 +29,8 @@ export interface RpcMethods {
   commitBodies: { params: { hashes: string[] }; result: Record<string, string> };
   /** The loaded graph commits whose body contains `query` (lowercase substring, as the search bar matches the rest). */
   searchBodies: { params: { query: string }; result: string[] };
+  /** Lines added/removed per uncommitted file (path → counts, null = binary); `untracked`: the untracked files to count from disk. */
+  workingLineStats: { params: { untracked: string[] }; result: { staged: Record<string, LineStat | null>; unstaged: Record<string, LineStat | null> } };
   /** The TextMate grammar an installed extension contributes for a language id (null: none). */
   getGrammar: { params: { languageId: string }; result: GrammarRegistration[] | null };
 }

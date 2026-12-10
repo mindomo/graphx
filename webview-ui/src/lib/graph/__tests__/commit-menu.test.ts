@@ -66,6 +66,16 @@ describe('commitMenuItems', () => {
     expect(actions.revert).toHaveBeenCalledWith('c1');
   });
 
+  it('leads an incoming commit\'s menu with bringing the branch up to it', () => {
+    const bringIn = vi.fn();
+    const { ctx } = context({ incomingItems: (hash) => (hash === 'in1' ? [{ label: 'Fast-forward main to this commit', action: bringIn }] : []) });
+    const items = commitMenuItems(commit('in1'), ctx);
+    expect(labels(items).slice(0, 2)).toEqual(['Fast-forward main to this commit', '---']);
+    items[0].action();
+    expect(bringIn).toHaveBeenCalled();
+    expect(labels(commitMenuItems(commit('other'), ctx))[0]).not.toBe('Fast-forward main to this commit');
+  });
+
   it('leaves revert, interactive rebase and bisect out for reflog-only commits', () => {
     const c = { ...commit('c1'), unreachable: true };
     const items = commitMenuItems(c, context().ctx);

@@ -1,7 +1,7 @@
 // Draws a scene (scene.ts) onto the graph's canvas. The canvas covers the
 // rendered row window only and is redrawn when that window moves (a row
 // boundary crossed), not on every scrolled pixel.
-import { BG_COLOR, FG_COLOR, type AvatarOp, type CircleOp, type SceneOp, type StrokeOp } from './scene';
+import { BG_COLOR, FG_COLOR, INCOMING_DASH, type AvatarOp, type CircleOp, type SceneOp, type StrokeOp } from './scene';
 
 export interface PaintFrame {
   /** CSS pixels. */
@@ -10,6 +10,10 @@ export interface PaintFrame {
   /** Graph y (pixels from the first row's top) at the canvas's top edge. */
   top: number;
   dpr: number;
+  /** Space opened between two rows (a panel shows there): graph y where it
+   *  starts and its height. What lies below `y` is drawn `h` lower, and the
+   *  lines crossing it pause there. `height` includes it. */
+  gap?: { y: number; h: number } | null;
 }
 
 /** Most entries kept per cache before it starts over (a long scroll session). */
@@ -43,15 +47,33 @@ export class GraphPainter {
     if (canvas.height !== h) canvas.height = h;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    ctx.setTransform(frame.dpr, 0, 0, frame.dpr, 0, -frame.top * frame.dpr);
     ctx.lineJoin = 'miter';
+    const gap = frame.gap;
+    if (!gap) {
+      ctx.setTransform(frame.dpr, 0, 0, frame.dpr, 0, -frame.top * frame.dpr);
+      this.draw(ctx, ops);
+    } else {
+      // Above the gap as usual; below it, the same scene shifted down.
+      for (const [shift, from, to] of [[0, -1e7, gap.y], [gap.h, gap.y, 1e7]] as const) {
+        ctx.save();
+        ctx.setTransform(frame.dpr, 0, 0, frame.dpr, 0, (shift - frame.top) * frame.dpr);
+        ctx.beginPath();
+        ctx.rect(-1e5, from, 2e5, to - from);
+        ctx.clip();
+        this.draw(ctx, ops);
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+  }
+
+  private draw(ctx: CanvasRenderingContext2D, ops: readonly SceneOp[]): void {
     for (const op of ops) {
       if (op.kind === 'stroke') this.stroke(ctx, op);
       else if (op.kind === 'circle') this.circle(ctx, op);
       else this.avatar(ctx, op);
     }
-    ctx.globalAlpha = 1;
-    ctx.setLineDash([]);
   }
 
   dispose(): void {
@@ -65,12 +87,25 @@ export class GraphPainter {
     ctx.strokeStyle = this.color(op.color);
     ctx.lineWidth = op.width;
     ctx.lineCap = op.cap;
-    ctx.setLineDash(op.dash ?? []);
-    ctx.stroke(this.path(op.d));
+    if (op.dashUntil === undefined) {
+      ctx.setLineDash(op.dash ?? []);
+      ctx.stroke(this.path(op.d));
+      return;
+    }
+    // Dashed above dashUntil, as given below it.
+    for (const [dash, from, to] of [[INCOMING_DASH, -1e7, op.dashUntil], [op.dash ?? [], op.dashUntil, 1e7]] as const) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-1e5, from, 2e5, to - from);
+      ctx.clip();
+      ctx.setLineDash(dash);
+      ctx.stroke(this.path(op.d));
+      ctx.restore();
+    }
   }
 
   private circle(ctx: CanvasRenderingContext2D, op: CircleOp): void {
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = op.alpha ?? 1;
     ctx.beginPath();
     ctx.arc(op.x, op.y, op.r, 0, 2 * Math.PI);
     if (op.fill) {

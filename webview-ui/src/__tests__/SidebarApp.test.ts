@@ -6,6 +6,7 @@ import { branchStore } from '../lib/stores/branches.svelte';
 import { uiStore } from '../lib/stores/ui.svelte';
 import { modalStore } from '../lib/stores/modals.svelte';
 import type { Commit } from '../lib/types';
+import { answerRpc, lastRpc } from './rpc';
 
 function postMsg(type: string, payload?: unknown) {
   window.dispatchEvent(new MessageEvent('message', { data: { type, payload } }));
@@ -74,67 +75,102 @@ describe('SidebarApp', () => {
     expect(commitStore.hasMore).toBe(false);
   });
 
-  it('double-click swaps the graph for the commit’s changed files, and Back returns', async () => {
+  it('a click opens the commit’s changed files under its row; a second click or × closes them', async () => {
     const { container, getByLabelText } = render(SidebarApp);
     const c = makeCommit('b'.repeat(40), 'pick me');
-    postMsg('logData', logData([c]));
+    const older = makeCommit('a'.repeat(40), 'older');
+    postMsg('logData', logData([c, older]));
     await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
+    const row = () => container.querySelector<HTMLElement>(`.commit-row[data-hash="${c.hash}"]`)!;
 
-    await fireEvent.dblClick(container.querySelector<HTMLElement>('.commit-row')!);
+    await fireEvent.click(row());
     expect(uiStore.selectedCommitHash).toBe(c.hash);
     expect(posted().at(-1)).toEqual({ type: 'getCommitDiff', payload: { hash: c.hash } });
-    expect(container.querySelector('.graph-area.hidden')).not.toBeNull();
-    expect(container.querySelector('.files-panel')!.textContent).toContain('Loading');
-    expect(container.querySelector('.files-panel')!.textContent).toContain('pick me');
-    // No checkout: the sidebar's double-click only opens the file list.
+    // In place: the graph stays, the panel opens under the row and the rows below move down.
+    const panel = () => container.querySelector('.expanded-panel .inline-files');
+    expect(panel()!.textContent).toContain('Loading');
+    expect(row().getAttribute('aria-expanded')).toBe('true');
+    const olderRow = container.querySelector<HTMLElement>(`.commit-row[data-hash="${older.hash}"]`)!;
+    expect(parseFloat(olderRow.style.top)).toBeGreaterThan(22);
+    // No checkout: the sidebar's click only opens the file list.
     expect(posted().some(m => m.type === 'checkout')).toBe(false);
 
     postMsg('commitDiffData', { hash: c.hash, files: [
       { path: 'src/new.ts', status: 'R', oldPath: 'src/old.ts' },
       { path: 'README.md', status: 'M' },
     ] });
-    await waitFor(() => expect(container.querySelector('.files-panel')!.textContent).toContain('new.ts'));
-    const rows = [...container.querySelectorAll<HTMLElement>('.files-panel .file-row')];
+    await waitFor(() => expect(panel()!.textContent).toContain('new.ts'));
+    expect(panel()!.textContent).toContain('2 files');
+    const rows = [...container.querySelectorAll<HTMLElement>('.inline-files .file-row')];
     expect(rows.map(r => r.querySelector('.file-name')!.textContent)).toEqual(['src', 'new.ts', 'README.md']);
 
     await fireEvent.click(rows[1].querySelector('.row-main')!);
     expect(posted().at(-1)).toEqual({ type: 'openDiff', payload: { file: 'src/new.ts', commitHash: c.hash, oldPath: 'src/old.ts' } });
     await fireEvent.click(rows[1].querySelector('.row-action')!);
     expect(posted().at(-1)).toEqual({ type: 'openFile', payload: { file: 'src/new.ts', ref: c.hash } });
+    await fireEvent.click(getByLabelText('Open in Git Graph Next Editor'));
+    expect(posted().at(-1)).toEqual({ type: 'openInEditorGraph', payload: { hash: c.hash } });
 
     // Collapsing a folder hides its files.
     await fireEvent.click(rows[0].querySelector('.row-main')!);
-    expect(container.querySelectorAll('.files-panel .file-row')).toHaveLength(2);
+    expect(container.querySelectorAll('.inline-files .file-row')).toHaveLength(2);
 
-    await fireEvent.click(getByLabelText('Back to graph (Esc)'));
-    expect(container.querySelector('.files-panel')).toBeNull();
-    expect(container.querySelector('.graph-area.hidden')).toBeNull();
+    // A second click closes it; × too.
+    await fireEvent.click(row());
+    expect(panel()).toBeNull();
+    expect(parseFloat(container.querySelector<HTMLElement>(`.commit-row[data-hash="${older.hash}"]`)!.style.top)).toBe(22);
+    await fireEvent.click(row());
+    await waitFor(() => expect(panel()).not.toBeNull());
+    await fireEvent.click(getByLabelText('Close (Esc)'));
+    expect(panel()).toBeNull();
     expect(uiStore.selectedCommitHash).toBe(c.hash);
   });
 
-  it('shows the commit message and details above the files, with a remembered toggle', async () => {
-    const { container, getByLabelText } = render(SidebarApp);
-    const parent = makeCommit('1'.repeat(40), 'parent');
-    const c = { ...makeCommit('2'.repeat(40), 'Fix login', [parent.hash]), body: 'Longer explanation\nof the fix.', refs: [{ type: 'branch' as const, name: 'main' }] };
-    postMsg('logData', logData([c, parent]));
-    await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
-    await fireEvent.dblClick(container.querySelector<HTMLElement>('.commit-row')!);
+  it('Working Changes opens in place, staged and unstaged apart, and follows the working tree', async () => {
+    const { container, getByText, queryByText } = render(SidebarApp);
+    const wip = { ...makeCommit('UNCOMMITTED', 'Working Changes'), body: JSON.stringify({ staged: 1, unstaged: 2, files: 2 }) };
+    postMsg('logData', logData([wip, makeCommit('a'.repeat(40), 'first')]));
+    await waitFor(() => expect(container.querySelector('.commit-row[data-hash="UNCOMMITTED"]')).not.toBeNull());
+    globalThis.__postedMessages = [];
+    await fireEvent.click(container.querySelector('.commit-row[data-hash="UNCOMMITTED"]')!);
+    expect(posted()).toContainEqual({ type: 'getUncommittedDiff' });
+    expect(posted().some(m => m.type === 'openScmView')).toBe(false);
 
-    const info = container.querySelector('.commit-info')!;
-    expect(info).not.toBeNull();
-    expect(info.querySelector('.info-subject')!.textContent).toBe('Fix login');
-    expect(info.querySelector('.info-body')!.textContent).toBe('Longer explanation\nof the fix.');
-    expect(info.textContent).toContain('main');
-    expect(info.textContent).not.toContain('Committer'); // same person as the author
-    // Only the short age: no full date, no SHA or parents.
-    expect(info.querySelector('.info-meta')!.textContent).toMatch(/^\d+(mo|[mhdwy])$|^now$/);
-    expect(container.querySelector('.files-panel')!.textContent).not.toContain(c.abbreviatedHash); // not in the title either
-    expect(info.textContent).not.toContain(parent.abbreviatedHash);
+    postMsg('uncommittedDiffData', { staged: [{ path: 'src/a.ts', status: 'M' }], unstaged: [{ path: 'src/a.ts', status: 'M' }, { path: 'b.ts', status: 'A' }] });
+    await waitFor(() => expect(container.querySelector('.inline-files .group-row')).not.toBeNull());
+    expect([...container.querySelectorAll('.inline-files .group-row .group-label')].map(e => e.textContent)).toEqual(['Staged Changes', 'Changes']);
+    expect(container.querySelector('.inline-files')!.getAttribute('aria-label')).toBe('Working Changes');
+    expect(getByText('2 files')).toBeTruthy();
 
-    await fireEvent.click(getByLabelText('Hide Commit Message and Details'));
-    expect(container.querySelector('.commit-info')).toBeNull();
-    await fireEvent.click(getByLabelText('Show Commit Message and Details'));
-    expect(container.querySelector('.commit-info')).not.toBeNull();
+    // Line counts per group; the untracked files are counted from disk.
+    expect(lastRpc('workingLineStats').params).toEqual({ untracked: [] });
+    answerRpc('workingLineStats', { staged: { 'src/a.ts': { additions: 4, deletions: 1 } }, unstaged: { 'src/a.ts': { additions: 2, deletions: 0 }, 'b.ts': null } });
+    await waitFor(() => expect(container.querySelector('[data-path="src/a.ts"][data-group="staged"] .line-stats')?.textContent?.replace(/\s+/g, '')).toBe('+4-1'));
+    expect(container.querySelector('[data-path="src/a.ts"][data-group="unstaged"] .line-stats')!.textContent!.replace(/\s+/g, '')).toBe('+2');
+    expect(container.querySelector('[data-path="b.ts"] .line-stats')).toBeNull();
+
+    // A file opens its staged or its unstaged diff.
+    await fireEvent.click(container.querySelector('.inline-files [data-path="src/a.ts"][data-group="staged"] .row-main')!);
+    expect(posted().at(-1)).toEqual({ type: 'openDiff', payload: { file: 'src/a.ts', staged: true } });
+    await fireEvent.click(container.querySelector('.inline-files [data-path="b.ts"][data-group="unstaged"] .row-main')!);
+    expect(posted().at(-1)).toEqual({ type: 'openDiff', payload: { file: 'b.ts', staged: false } });
+
+    // The active diff editor's side picks the row: the index is Staged Changes.
+    postMsg('activeDiff', { path: 'src/a.ts', ref: '' });
+    await waitFor(() => expect(container.querySelector('.inline-files .file-row.selected')!.getAttribute('data-group')).toBe('staged'));
+    postMsg('activeDiff', { path: 'src/a.ts', ref: null });
+    await waitFor(() => expect(container.querySelector('.inline-files .file-row.selected')!.getAttribute('data-group')).toBe('unstaged'));
+
+    // A save asks again; the list follows.
+    globalThis.__postedMessages = [];
+    postMsg('workingChanges', { row: { ...wip, body: JSON.stringify({ staged: 0, unstaged: 0, files: 0 }) } });
+    expect(posted()).toContainEqual({ type: 'getUncommittedDiff' });
+    postMsg('uncommittedDiffData', { staged: [], unstaged: [] });
+    await waitFor(() => expect(queryByText('No uncommitted changes')).toBeTruthy());
+
+    // Staging and committing stay in Source Control: the header's button opens it.
+    await fireEvent.click(container.querySelector('.inline-files [aria-label="Open Source Control"]')!);
+    expect(posted().at(-1)).toEqual({ type: 'openScmView' });
   });
 
   it('selects the file whose diff is open, following the active diff editor', async () => {
@@ -142,11 +178,11 @@ describe('SidebarApp', () => {
     const c = makeCommit('3'.repeat(40), 'select me');
     postMsg('logData', logData([c]));
     await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
-    await fireEvent.dblClick(container.querySelector<HTMLElement>('.commit-row')!);
+    await fireEvent.click(container.querySelector<HTMLElement>('.commit-row')!);
     postMsg('commitDiffData', { hash: c.hash, files: [
       { path: 'src/a.ts', status: 'M' }, { path: 'src/b.ts', status: 'M' }, { path: 'gone.ts', status: 'D' },
     ] });
-    await waitFor(() => expect(container.querySelectorAll('.files-panel .file-row')).toHaveLength(4));
+    await waitFor(() => expect(container.querySelectorAll('.inline-files .file-row')).toHaveLength(4));
     const selected = () => container.querySelector('.file-row.selected')?.getAttribute('data-path') ?? null;
     const row = (p: string) => container.querySelector<HTMLElement>(`.file-row[data-path="${p}"]`)!;
 
@@ -176,22 +212,71 @@ describe('SidebarApp', () => {
     await waitFor(() => expect(selected()).toBe('src/a.ts'));
   });
 
-  it('Escape leaves the file list; a stale or failed load is handled', async () => {
+  it('Maximize spreads the files over the whole graph; Restore or Escape puts them back under the row', async () => {
+    const { container, getByLabelText } = render(SidebarApp);
+    const c = makeCommit('7'.repeat(40), 'many files here');
+    const older = makeCommit('6'.repeat(40), 'older');
+    c.parents = [older.hash];
+    postMsg('logData', logData([c, older]));
+    await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
+    await fireEvent.click(container.querySelector<HTMLElement>(`.commit-row[data-hash="${c.hash}"]`)!);
+    postMsg('commitDiffData', { hash: c.hash, files: [{ path: 'a.ts', status: 'M' }, { path: 'b.ts', status: 'A' }] });
+    await waitFor(() => expect(container.querySelector('.expanded-panel .inline-files')).not.toBeNull());
+
+    // Between the editor-graph link and ×, each a 16 px codicon.
+    const buttons = () => [...container.querySelectorAll('.inline-header button')].map(b => b.getAttribute('aria-label'));
+    expect(buttons().slice(-3)).toEqual(['Open in Git Graph Next Editor', 'Maximize', 'Close (Esc)']);
+    expect(container.querySelector('.max-toggle [data-icon="maximize"]')).not.toBeNull();
+
+    await fireEvent.click(getByLabelText('Maximize'));
+    const max = container.querySelector('.graph-area > .files-max .inline-files')!;
+    expect(max).not.toBeNull();
+    expect(max.classList.contains('maximized')).toBe(true);
+    expect(container.querySelector('.expanded-panel')).toBeNull();
+    // The row is covered, so the header names the commit.
+    expect(max.querySelector('.max-title')!.textContent).toContain('many files here');
+    expect(max.querySelector('.max-toggle [data-icon="restore"]')).not.toBeNull();
+    expect(max.querySelectorAll('.file-row')).toHaveLength(2);
+
+    // Restore: back under the row.
+    await fireEvent.click(getByLabelText('Restore (Esc)'));
+    expect(container.querySelector('.files-max')).toBeNull();
+    expect(container.querySelector('.expanded-panel .inline-files')).not.toBeNull();
+
+    // Escape restores first, then closes.
+    await fireEvent.click(getByLabelText('Maximize'));
+    await fireEvent.keyDown(container.querySelector('.files-max .inline-files')!, { key: 'Escape' });
+    expect(container.querySelector('.files-max')).toBeNull();
+    expect(container.querySelector('.expanded-panel .inline-files')).not.toBeNull();
+    await fireEvent.keyDown(container.querySelector('.expanded-panel .inline-files')!, { key: 'Escape' });
+    expect(container.querySelector('.inline-files')).toBeNull();
+
+    // Opening the files again starts under the row; × closes a maximized panel.
+    await fireEvent.click(container.querySelector<HTMLElement>(`.commit-row[data-hash="${c.hash}"]`)!);
+    await waitFor(() => expect(container.querySelector('.expanded-panel .inline-files')).not.toBeNull());
+    await fireEvent.click(getByLabelText('Maximize'));
+    await fireEvent.click(getByLabelText('Close (Esc)'));
+    expect(container.querySelector('.inline-files')).toBeNull();
+    await fireEvent.click(container.querySelector<HTMLElement>(`.commit-row[data-hash="${c.hash}"]`)!);
+    await waitFor(() => expect(container.querySelector('.expanded-panel .inline-files')).not.toBeNull());
+  });
+
+  it('Escape closes the file list; a stale or failed load is handled', async () => {
     const { container } = render(SidebarApp);
     const c = makeCommit('e'.repeat(40), 'esc');
     postMsg('logData', logData([c]));
     await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
-    await fireEvent.dblClick(container.querySelector<HTMLElement>('.commit-row')!);
+    await fireEvent.click(container.querySelector<HTMLElement>('.commit-row')!);
 
     // A reply for another commit is ignored.
     postMsg('commitDiffData', { hash: 'f'.repeat(40), files: [{ path: 'other.ts', status: 'M' }] });
     postMsg('error', { message: 'bad object' });
-    await waitFor(() => expect(container.querySelector('.files-panel')!.textContent).toContain('bad object'));
+    await waitFor(() => expect(container.querySelector('.inline-files')!.textContent).toContain('bad object'));
     expect(container.textContent).not.toContain('other.ts');
     expect(uiStore.errorMessage).toBeNull();
 
     await fireEvent.keyDown(window, { key: 'Escape' });
-    expect(container.querySelector('.files-panel')).toBeNull();
+    expect(container.querySelector('.inline-files')).toBeNull();
   });
 
   it('revealCommit with the changes tab opens the file list in place', async () => {
@@ -200,12 +285,124 @@ describe('SidebarApp', () => {
     postMsg('logData', logData([c]));
     await waitFor(() => expect(commitStore.commits).toHaveLength(1));
     postMsg('revealCommit', { hash: c.hash, detailsTab: 'changes' });
-    await waitFor(() => expect(container.querySelector('.files-panel')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('.inline-files')).not.toBeNull());
     expect(uiStore.selectedCommitHash).toBe(c.hash);
     expect(posted()).toContainEqual({ type: 'getCommitDiff', payload: { hash: c.hash } });
 
     postMsg('commitDiffData', { hash: c.hash, files: [] });
-    await waitFor(() => expect(container.querySelector('.files-panel')!.textContent).toContain('This commit changed no files.'));
+    await waitFor(() => expect(container.querySelector('.inline-files')!.textContent).toContain('This commit changed no files.'));
+  });
+
+  it('the scope picker shows this branch, every branch or one branch, and compares a branch with the current one', async () => {
+    const { container, getByText, getByLabelText } = render(SidebarApp);
+    const c = makeCommit('c'.repeat(40), 'tip');
+    postMsg('logData', logData([c], { focusBranch: '@current' }));
+    postMsg('branchData', {
+      branches: [
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 2, behind: 1, hash: 'c' },
+        { name: 'feature/x', current: false, ahead: 0, behind: 0, hash: 'd' },
+        { name: 'origin/main', remote: 'origin', current: false, ahead: 0, behind: 0, hash: 'e' },
+      ],
+      tags: [{ name: 'v1.0', hash: 'c', isAnnotated: false }],
+      head: { detached: false, hash: c.hash, branch: 'main' },
+    });
+    // The button names the branch "This branch" stands for.
+    await waitFor(() => expect(container.querySelector('.scope-button')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('This branch: main'));
+    // The commits waiting to pull and to push.
+    expect(container.querySelector('.count-chip.behind')!.textContent).toBe('↓1');
+    expect(container.querySelector('.count-chip.ahead')!.textContent).toBe('↑2');
+
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    const labels = () => [...container.querySelectorAll('.picker-row .row-label')].map(e => e.textContent);
+    expect(labels()).toEqual(['This branch', 'All branches', 'main', 'feature/x', 'origin/main', 'v1.0']);
+    expect([...container.querySelectorAll('.picker-group')].map(e => e.textContent)).toEqual(['Local', 'origin', 'Tags']);
+
+    // A press inside the picker keeps it; one anywhere else closes it, on its own row too.
+    await fireEvent.pointerDown(container.querySelector('.picker-filter')!);
+    expect(container.querySelector('.picker')).not.toBeNull();
+    await fireEvent.pointerDown(container.querySelector('.scope-bar .spacer')!);
+    expect(container.querySelector('.picker')).toBeNull();
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.pointerDown(container.querySelector('.count-chip.ahead')!);
+    expect(container.querySelector('.picker')).toBeNull();
+    await fireEvent.click(container.querySelector('.scope-button')!);
+
+    // Filtering narrows the list (and hides the modes).
+    const input = getByLabelText('Filter branches and tags') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: 'feat' } });
+    expect(labels()).toEqual(['feature/x']);
+
+    // A click shows only that branch (after the double-click wait).
+    globalThis.__postedMessages = [];
+    await fireEvent.click(getByText('feature/x'));
+    await waitFor(() => expect(posted()).toContainEqual(expect.objectContaining({ type: 'getLog', payload: expect.objectContaining({ focusBranch: 'refs/heads/feature/x' }) })));
+    expect(container.querySelector('.picker')).toBeNull();
+
+    // All branches.
+    commitStore.focusBranch = 'refs/heads/feature/x';
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.click(getByText('All branches'));
+    expect(posted().at(-1)).toEqual({ type: 'getLog', payload: expect.objectContaining({ focusBranch: null }) });
+
+    // ⇄ compares with the checked-out branch: the files open above the graph.
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.click(getByLabelText('Compare feature/x with main'));
+    expect(posted().at(-1)).toEqual({ type: 'compareCommits', payload: { ref1: 'main', ref2: 'refs/heads/feature/x' } });
+    expect(container.querySelector('.compare-area')!.textContent).toContain('Loading');
+    postMsg('commitDiffData', { hash: '', files: [{ path: 'a.ts', status: 'M' }] });
+    await waitFor(() => expect(container.querySelector('.compare-area')!.textContent).toContain('a.ts'));
+    await fireEvent.click(container.querySelector<HTMLElement>('.compare-area .file-row[data-path="a.ts"] .row-main')!);
+    expect(posted().at(-1)).toEqual({ type: 'openDiff', payload: { file: 'a.ts', ref1: 'main', ref2: 'refs/heads/feature/x' } });
+    await fireEvent.click(container.querySelector<HTMLElement>('.compare-area [aria-label="Close (Esc)"]')!);
+    expect(container.querySelector('.compare-area')).toBeNull();
+  });
+
+  it('brings the upstream in: ↓ fast-forwards when only behind, offers merge or rebase once diverged, and the bar says so', async () => {
+    const { container, getByText, queryByText } = render(SidebarApp);
+    const c = makeCommit('c'.repeat(40), 'tip');
+    postMsg('logData', logData([c], { focusBranch: '@current' }));
+    const branchData = (ahead: number, behind: number, upHash = 'e') => postMsg('branchData', {
+      branches: [
+        { name: 'main', current: true, upstream: 'origin/main', ahead, behind, hash: 'c' },
+        { name: 'origin/main', remote: 'origin', current: false, ahead: 0, behind: 0, hash: upHash },
+      ],
+      tags: [],
+      head: { detached: false, hash: c.hash, branch: 'main' },
+    });
+    const integrations = () => posted().filter(m => m.type === 'integrate').map(m => m.payload);
+
+    // Diverged: the chip opens the choice, the bar offers both.
+    branchData(2, 1);
+    await waitFor(() => expect(container.querySelector('.incoming-bar')).not.toBeNull());
+    expect(container.querySelector('.incoming-bar .text')!.textContent).toBe('1 new commit on origin/main');
+    expect([...container.querySelectorAll('.incoming-bar .act')].map(b => b.textContent)).toEqual(['Merge', 'Rebase']);
+    const chip = container.querySelector('.count-chip.behind') as HTMLButtonElement;
+    expect(chip.getAttribute('aria-haspopup')).toBe('menu');
+    await fireEvent.click(chip);
+    expect(integrations()).toEqual([]);
+    expect(getByText('Merge origin/main into main')).toBeTruthy();
+    expect(getByText('Rebase main onto origin/main')).toBeTruthy();
+    await fireEvent.click(getByText('Rebase main onto origin/main'));
+    expect(integrations()).toEqual([{ target: 'origin/main', mode: 'rebase' }]);
+    // Busy until the extension answers: the bar says so, the chip waits.
+    await waitFor(() => expect(container.querySelector('.incoming-bar .busy')).not.toBeNull());
+    expect(chip.disabled).toBe(true);
+    postMsg('operationComplete', { operation: 'integrate', success: true });
+    await waitFor(() => expect(chip.disabled).toBe(false));
+
+    // Only behind: one click fast-forwards.
+    branchData(0, 3);
+    await waitFor(() => expect([...container.querySelectorAll('.incoming-bar .act')].map(b => b.textContent)).toEqual(['Fast-forward']));
+    await fireEvent.click(container.querySelector('.count-chip.behind')!);
+    expect(integrations().at(-1)).toEqual({ target: 'origin/main', mode: 'ff' });
+    postMsg('error', { message: 'Not possible to fast-forward', source: 'integrate' });
+
+    // × hides the bar until the upstream moves again.
+    await fireEvent.click(container.querySelector('.incoming-bar .close')!);
+    await waitFor(() => expect(container.querySelector('.incoming-bar')).toBeNull());
+    branchData(0, 4, 'f');
+    await waitFor(() => expect(container.querySelector('.incoming-bar')).not.toBeNull());
+    expect(queryByText('4 new commits on origin/main')).toBeTruthy();
   });
 
   it('revealCommit selects a loaded commit, and asks for a pinned slice otherwise', async () => {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  BG_COLOR, UNREACHABLE_COLOR, UNREACHABLE_DASH, buildLinkD, buildPathD, buildScene,
+  BG_COLOR, DIMMED_ALPHA, INCOMING_COLOR, MERGED_ALPHA, OUTGOING_COLOR, UNREACHABLE_COLOR, UNREACHABLE_DASH, buildLinkD, buildPathD, buildScene,
   type AvatarOp, type CircleOp, type GraphGeometry, type SceneInput, type StrokeOp,
 } from '../scene';
 import type { Commit, GraphDotData } from '../../types';
@@ -112,5 +112,42 @@ describe('buildScene', () => {
     ]);
     expect(ops[0]).toMatchObject({ x: 10, y: 5, r: 8 });
     expect(ops[0].fontSize).toBeGreaterThan(0);
+  });
+});
+
+describe('buildScene: the sidebar\'s node states and lane highlight', () => {
+  const dots = [dot(0), dot(1), dot(2)];
+  const commits = [commit('a'), commit('b'), commit('c')];
+
+  it('draws a commit to push filled with an up arrow, one to pull hollow with a down arrow, a merged-in one faded', () => {
+    const ops = scene({ dots, commits, nodeStates: ['out', 'in', 'merged'] });
+    const [outDisc, outArrow, inDisc, inArrow, merged] = ops as [CircleOp, StrokeOp, CircleOp, StrokeOp, CircleOp];
+    expect(outDisc).toMatchObject({ kind: 'circle', y: 5, fill: OUTGOING_COLOR, stroke: null });
+    expect(outArrow).toMatchObject({ kind: 'stroke', color: BG_COLOR });
+    // Up: the line runs from below the centre to above it.
+    expect(outArrow.d.startsWith('M 10 8.2 L 10 2')).toBe(true);
+    expect(inDisc).toMatchObject({ y: 15, fill: BG_COLOR, stroke: INCOMING_COLOR });
+    expect(inArrow).toMatchObject({ color: INCOMING_COLOR });
+    expect(inArrow.d.startsWith('M 10 11.8 L 10 18')).toBe(true);
+    expect(merged).toMatchObject({ y: 25, fill: '#0a0', alpha: MERGED_ALPHA });
+  });
+
+  it('passes an incoming lane\'s dashed part on to its line (not its glow), and fades merged-in lanes', () => {
+    const ops = scene({ paths: [{ d: 'M 0 0 L 0 30', color: 1, dashUntil: 20 }, { d: 'M 2 0 L 2 30', color: 0, faded: true }] }) as StrokeOp[];
+    expect(ops.map(o => o.dashUntil)).toEqual([undefined, 20, undefined, undefined]);
+    expect(ops[3].alpha).toBeCloseTo(0.85 * MERGED_ALPHA);
+  });
+
+  it('lights up the hovered label\'s lane, dims the others and rings its commit', () => {
+    const ops = scene({
+      paths: [{ d: 'M 0 0 L 0 30', color: 1 }, { d: 'M 2 0 L 2 30', color: 0 }],
+      dots, commits,
+      highlight: { color: '#0a0', dot: 1 },
+    });
+    const strokes = ops.filter((o): o is StrokeOp => o.kind === 'stroke');
+    expect(strokes.map(o => [o.color, o.width])).toEqual([['#0a0', 7], ['#0a0', 2.5], ['#a00', 5], ['#a00', 2]]);
+    expect(strokes[3].alpha).toBeCloseTo(0.85 * DIMMED_ALPHA);
+    const ring = ops.filter((o): o is CircleOp => o.kind === 'circle' && o.fill === null);
+    expect(ring).toEqual([expect.objectContaining({ y: 15, r: 8, stroke: '#0a0' })]);
   });
 });

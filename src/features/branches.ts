@@ -5,9 +5,14 @@ import * as vscode from 'vscode';
 import { splitUpstreamRef } from '../git/git-parser';
 import { t } from '../utils/l10n';
 import type { FeatureContext, HandlerTable } from './context';
+import { runBranchViewCommand } from './branch-commands';
 
 export function branchesFeature(ctx: FeatureContext) {
   const handlers = {
+    runCommand: async (message) => {
+      runBranchViewCommand(message.payload);
+    },
+
     checkout: async (message) => {
       // "Stash and checkout" sets the local changes aside and leaves them
       // in the stash — it must not pop them back, which would carry them
