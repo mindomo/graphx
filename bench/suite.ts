@@ -78,7 +78,7 @@ function finish(t0: number, t1: number, payload: unknown, rows: number): StepRes
   return { gitMs: t1 - t0, layoutMs: t2 - t1, serializeMs: t3 - t2, payloadBytes: Buffer.byteLength(json), rows };
 }
 
-const LOAD_MORE = 50; // gitGraphPlus.loadMoreCommitCount's default
+const LOAD_MORE = 50; // graphx.loadMoreCommitCount's default
 
 async function logPageWithRepoState(git: GitService, state: RepoState, options: LogOptions & { limit: number }) {
   const [stashes, workingChanges, tagRefs] = await Promise.all([state.stashList(), state.workingCounts().catch(() => undefined), state.tagRefsForLog()]);

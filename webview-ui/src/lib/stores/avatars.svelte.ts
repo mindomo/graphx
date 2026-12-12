@@ -37,7 +37,7 @@ class AvatarStore {
     });
   }
 
-  /** Mirrors `gitGraphPlus.avatars`. Avatars are cached per mode: switching
+  /** Mirrors `graphx.avatars`. Avatars are cached per mode: switching
    *  drops what was resolved under the old one, so they are requested again. */
   mode = $state<AvatarMode>('online');
 

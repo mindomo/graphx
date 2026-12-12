@@ -15,7 +15,7 @@ import {
 const TICK_MS = 30_000;
 
 /**
- * Mirrors `gitGraphPlus.dateType`, `dateFormat`, `dateFormatPattern` and
+ * Mirrors `graphx.dateType`, `dateFormat`, `dateFormatPattern` and
  * `dateLocale` (issue #125). `short()` drives the graph's date column;
  * `long()` is the full date used by tooltips, hover cards and commit details.
  */

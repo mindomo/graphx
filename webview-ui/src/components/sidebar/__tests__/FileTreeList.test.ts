@@ -164,4 +164,52 @@ describe('FileTreeList', () => {
       expect(container.querySelector('[data-path="new.ts"]')!.classList.contains('selected')).toBe(true);
     });
   });
+
+  describe('levels and Alt+click', () => {
+    // src → auth → hooks, and src → components/login (one row: a chain of single folders).
+    const files = [
+      { path: 'src/auth/session.ts', status: 'M' },
+      { path: 'src/auth/hooks/useRememberMe.ts', status: 'A' },
+      { path: 'src/components/login/LoginForm.tsx', status: 'M' },
+      { path: 'src/components/login/Checkbox.tsx', status: 'A' },
+      { path: 'README.md', status: 'M' },
+    ];
+    const names = (c: HTMLElement) => [...c.querySelectorAll('.file-row .file-name')].map(e => e.textContent);
+    const rowOf = (c: HTMLElement, name: string) =>
+      [...c.querySelectorAll<HTMLElement>('.file-row')].find(r => r.querySelector('.file-name')?.textContent === name)!.querySelector('.row-main')!;
+
+    it('shows the tree as many levels deep as asked, a folder chain counting as one', async () => {
+      const { container, rerender } = render(FileTreeList, { files, level: 1, onOpen: vi.fn() });
+      await tick();
+      expect(names(container)).toEqual(['src', 'README.md']);
+      await rerender({ files, level: 2, onOpen: vi.fn() });
+      expect(names(container)).toEqual(['src', 'auth', 'components/login', 'README.md']);
+      await rerender({ files, level: 3, onOpen: vi.fn() });
+      expect(names(container)).toEqual(['src', 'auth', 'hooks', 'session.ts', 'components/login', 'Checkbox.tsx', 'LoginForm.tsx', 'README.md']);
+      await rerender({ files, level: null, onOpen: vi.fn() });
+      expect(names(container)).toHaveLength(9);
+    });
+
+    it('picking the level again undoes the folders opened by hand since', async () => {
+      const onOpen = vi.fn();
+      const { container, rerender } = render(FileTreeList, { files, level: 2, levelNonce: 0, onOpen });
+      await tick();
+      await fireEvent.click(rowOf(container, 'auth'));
+      expect(names(container)).toContain('hooks');
+      await rerender({ files, level: 2, levelNonce: 1, onOpen });
+      expect(names(container)).toEqual(['src', 'auth', 'components/login', 'README.md']);
+    });
+
+    it('Alt+click on a folder closes everything under it, and opens it all again', async () => {
+      const { container } = render(FileTreeList, { files, level: 1, onOpen: vi.fn() });
+      await tick();
+      await fireEvent.click(rowOf(container, 'src'), { altKey: true });
+      expect(names(container)).toHaveLength(9);
+      await fireEvent.click(rowOf(container, 'src'), { altKey: true });
+      expect(names(container)).toEqual(['src', 'README.md']);
+      // A plain click opens just the one folder: its own folders stay as they were (closed).
+      await fireEvent.click(rowOf(container, 'src'));
+      expect(names(container)).toEqual(['src', 'auth', 'components/login', 'README.md']);
+    });
+  });
 });

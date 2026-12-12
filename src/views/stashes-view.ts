@@ -57,8 +57,8 @@ class StashItem extends vscode.TreeItem {
     this.tooltip = stash.message ? `${stash.message}\n${date}` : date;
 
     this.command = {
-      command: 'gitGraphPlus.showStashInGraph',
-      title: 'Show Stash in Git Graph Next',
+      command: 'graphx.showStashInGraph',
+      title: 'Show Stash in Graphx',
       arguments: [{ stash: this.stash, index: this.stash.index }],
     };
   }

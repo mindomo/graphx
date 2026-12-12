@@ -33,6 +33,7 @@ export { MAX_DIFF_CONTENT_BYTES } from './service/diff';
 export { LFS_LOCKS_RETRY_MS } from './service/lfs';
 export { MIN_COMMIT_GRAPH_GIT, COMMIT_GRAPH_MAX_AGE_MS, binCommitTime } from './service/history';
 export type { CommitGraphResult } from './service/history';
+export type { FastForwardPlan, FastForwardPlace } from './service/branches';
 export { buildAmendCommandStr } from './service/rebase';
 
 /** How long an unused `git cat-file` reader stays open. Short, because an
@@ -76,7 +77,7 @@ export class GitService {
   private extraEnv: Record<string, string> = {};
   // Default per-command timeout (ms). Callers can override per call via the
   // `timeout` option; this is the fallback used when they don't. Configurable
-  // via the `gitGraphPlus.timeout` setting so large repos can extend it.
+  // via the `graphx.timeout` setting so large repos can extend it.
   defaultTimeoutMs = 60000;
   /** Decoder label for file content that isn't valid UTF-8 (#101); null = UTF-8 only. */
   fallbackEncoding: string | null = null;
@@ -173,7 +174,7 @@ export class GitService {
   /**
    * Override the default per-command timeout (in milliseconds). Non-positive
    * or non-finite values are ignored, keeping the built-in fallback. Wired to
-   * the `gitGraphPlus.timeout` setting so users with large repos can extend it.
+   * the `graphx.timeout` setting so users with large repos can extend it.
    */
   setDefaultTimeout(ms: number): void {
     if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
@@ -211,7 +212,7 @@ export class GitService {
   }
 
   warn(message: string): void {
-    console.warn(`Git Graph Next: ${message}`);
+    console.warn(`Graphx: ${message}`);
     try { this.warningHandler?.(message); } catch { /* never let a handler break a git call */ }
   }
 

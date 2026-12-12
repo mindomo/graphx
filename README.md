@@ -1,41 +1,85 @@
-# Git Graph Next
+# Graphx
 
-[![VS Code Marketplace](https://img.shields.io/badge/Install-VS%20Code%20Marketplace-007ACC?logo=visual-studio-code&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=mindomo.git-graph-next)
-[![Open VSX](https://img.shields.io/badge/Install-Open%20VSX-a60ee5?logo=eclipse-ide&logoColor=white)](https://open-vsx.org/extension/mindomo/git-graph-next)
+[![VS Code Marketplace](https://img.shields.io/badge/Install-VS%20Code%20Marketplace-007ACC?logo=visual-studio-code&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=mindomo.graphx)
+[![Open VSX](https://img.shields.io/badge/Install-Open%20VSX-a60ee5?logo=eclipse-ide&logoColor=white)](https://open-vsx.org/extension/mindomo/graphx)
 
-[![CI](https://github.com/zoltanlorincz/git-graph-next/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zoltanlorincz/git-graph-next/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/zoltanlorincz/git-graph-next/branch/main/graph/badge.svg)](https://codecov.io/gh/zoltanlorincz/git-graph-next)
+[![CI](https://github.com/mindomo/graphx/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mindomo/graphx/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/mindomo/graphx/branch/main/graph/badge.svg)](https://codecov.io/gh/mindomo/graphx)
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 
-A modern, full-featured Git GUI for VS Code. Visualize your commit history, manage branches, and perform advanced git operations - all without leaving your editor.
+**A complete Git panel in VS Code's Source Control sidebar.** See your history, branches and worktrees at a glance and act on them in a click, while the editor stays free for your code and every diff opens in VS Code's own full-size diff editor.
 
-> Staging, committing, and inline blame use VS Code's built-in Source Control. Git Graph Next focuses on everything else.
+> Staging, committing, and inline blame use VS Code's built-in Source Control. Graphx focuses on everything else.
 
-![Git Graph Next](resources/main.gif)
-
----
-
-## Highlights
-
-- **Interactive Commit Graph** - Color-coded rails drawn rounded or angular, with a Simplify mode and collapsible merges to tame busy histories
-- **Graph in Source Control** - A compact graph right in the Source Control panel: double-click a commit to see its message and changed files without leaving the sidebar
-- **Compare Branches** - The files that differ between two branches, right in the Branches view
-- **Fast on Large Repositories** - The first commits of a 500,000-commit history in about a tenth of a second, Load more that reads only the next page, saves that never reload the graph, a canvas-drawn graph that scrolls smoothly, and commits with tens of thousands of changed files that open at once
-- **Full Git Workflow** - Branch, merge, rebase, cherry-pick, revert, reset, stash, worktree, tags, and remotes - including pushing only up to a selected commit
-- **Drag to Rebase & Merge** - Drag one branch onto another to rebase or merge it - no commands needed
-- **Interactive Rebase** - Keyboard-driven, drag-to-reorder editor with per-commit actions (pick, reword, edit, squash, fixup, drop), or classic `git rebase -i` in a terminal
-- **Fixup, Squash & Amend Workflow** - Create `fixup!`/`squash!`/`amend!` commits from the graph, then fold them in with the interactive-rebase autosquash toggle
-- **Conflict Prediction & Resolution** - See which files would conflict before you merge, rebase, cherry-pick, or revert, then resolve in VS Code's merge editor
-- **Built-in Diff Viewer** - Highlighted with your own VS Code color theme, tree or list file view, reverse a file/hunk/lines, image diff (side-by-side, swipe, onion-skin), or hand off to your external diff tool
-- **Next Change Across Files** - In VS Code's diff editor, `Alt+F5` / `Shift+Alt+F5` continue into the next or previous file of the commit, comparison or uncommitted changes you are reviewing
-- **Readable Commit Messages** - Markdown rendering with a Plain toggle, plus clickable issue/PR links auto-detected for GitHub and GitLab
-- **Make It Yours** - Your own avatar pictures, online avatars or initials, relative or custom-format dates, and branch colors by pattern
-- **Advanced Git Tooling** - Git Flow, Bisect, LFS file locks, Submodules, Statistics, and Reflog with dangling-commit recovery
+![Graphx](resources/main.gif)
 
 ---
 
-## Features
+## Why Graphx
+
+Graphx is a fork of [Git Graph+](https://github.com/the0807/git-graph-plus). Git Graph+ shows its graph in an editor tab, with the commit details and diffs in a panel at the bottom of that tab. Graphx keeps that editor graph, and adds what it set out to build: **a fully functional Git panel on the left.**
+
+- **Everything on the left** - The graph, the branch picker, worktrees, changed files, branch comparison and the everyday operations live in the Source Control panel, next to Changes. Your editor stays as it is: no graph tab covering the code you are working on.
+- **Diffs use the full space** - A changed file opens in VS Code's own diff editor across the whole editor area, not in a panel under the graph. `Alt+F5` walks through every change of a commit, a comparison or your working tree, file after file.
+- **Easy overview** - Your branch and its upstream first, the commits to pull and to push marked in the graph, ahead/behind counts on every branch, and the branch colours of the graph everywhere.
+- **Quick operations** - Check out, fetch, fast-forward or bring in the incoming commits, compare branches, open, add or remove a worktree: one or two clicks from the sidebar.
+- **Faster** - The loading, refreshing and drawing of the graph were rewritten: the first commits of a 500,000-commit history in about a tenth of a second, Load more that reads only the next page, saves that never reload the graph, smooth scrolling, and commits with tens of thousands of files that open at once.
+- **Clearer** - Author pictures on the graph's nodes, parallel lines squeezed together, hover cards and tooltips that say what each label, node, line and button is and what clicking it does.
+
+---
+
+## What Graphx Adds
+
+### In the Source Control panel
+
+| Feature | Description |
+| ------- | ----------- |
+| **Graphx View** | A compact commit graph next to Changes: message, short age (`2d`, `3w`, `1y`) and the author's picture, loaded without the syntax highlighter so it opens at once. Its header shows the checked-out branch. Only this view shows at first; the others are in the Source Control **…** menu → **Graphx** → **Views** |
+| **This Branch First** | The view shows the checked-out branch and its upstream; the picker above it switches to **All branches** or to any branch, remote branch or tag, with a filter, folding groups (Local, each remote, Tags) and each branch's ahead/behind. Click shows it, double-click checks it out, right-click opens the branch menu, ⇄ compares it with the current branch |
+| **Worktrees** | With more than one worktree they come first in the picker: click shows the history, double-click opens the folder in a new window, right-click to reveal, copy the path, remove or prune; **Add Worktree...** at the end |
+| **Files in Place** | Click a commit to see the files it changed right under its row (tree or list, your file icon theme, lines added and removed). A click opens VS Code's diff editor; the file of the open diff stays selected. Maximize spreads the list over the view |
+| **Working Changes** | The top row shows the number of changed files; click it for the uncommitted files under **Staged Changes** and **Changes**, following your saves |
+| **To Pull and To Push** | Commits on the upstream you have not pulled have a hollow blue ↓ node and a dashed line; commits you have not pushed an orange ↑ node |
+| **Bring Fetched Commits In** | A bar says how many commits the upstream has that you don't, with Fast-forward, or Merge and Rebase once you have commits of your own; the ↓ count does it in one click. Uncommitted changes are stashed and put back |
+| **One-Click Fetch** | Fetch from every remote (with prune) from the view's title bar, with a progress bar |
+| **Fast-Forward Any Branch** | Right-click a branch that is behind its upstream and fast-forward it without checking it out, also in another worktree |
+| **Branches View** | Local, then each remote's branches, in the graph's colours, with worktrees, ↑/↓ counts, right-click menus and keyboard navigation; only the rows in view are drawn, so thousands of branches stay quick. Shown beneath the graph by the Branches button in the Graphx view's title bar |
+| **Compare Branches** | Pick a branch, tag or any commit from the branch picker and see the files that differ in the Branches view, as a tree or a list with line counts; each opens in VS Code's diff editor |
+| **Hover Cards** | Resting on a commit shows its author, age, hash, files and lines changed and the whole message; labels, nodes, pictures and lines explain what they are and what a click does |
+| **Graphx Menu** | The Source Control **…** menu has a Graphx submenu: open the graph, compare, fetch/pull/push, create, manage, refresh, show any view, settings |
+
+### In the graph
+
+| Feature | Description |
+| ------- | ----------- |
+| **Avatars on the Nodes** | Each commit's node is its author's picture in the lane's colour; initials for people without one; your own pictures from `~/.config/git/avatars` (see [Custom avatars](#custom-avatars)) |
+| **Bundled Parallel Lines** | 3 or more branch lines without commits are squeezed together so messages start further left (`graphx.bundleParallelLines`) |
+| **Branch Folding** | Fold a merge's merged-in commits or a branch tip's own commits from the chevrons in front of the graph |
+| **Show One Branch** | Click a branch label to see only that branch; **← All Branches** brings the full graph back |
+| **One Author's Commits** | Alt+click an author's picture to list only their commits, `.mailmap` included |
+| **Changes Across Files** | In VS Code's diff editor, `Alt+F5` / `Shift+Alt+F5` continue into the next or previous file of the list the diff came from (`graphx.navigateChangesAcrossFiles`) |
+
+### Performance
+
+Measured on 100,000- and 500,000-commit repositories on Windows:
+
+| | Before the rewrite (Git Graph+ 0.8.0) | Graphx 0.1.1 |
+| --- | --- | --- |
+| First 200 commits of a 500,000-commit history | ~670 ms | ~120 ms |
+| Load 50 more after 5,000 rows | ~0.5 s, 10 MB sent | ~13 ms, 30 KB sent |
+| Saving a file | full graph reload | Working Changes row only, no git process |
+| Full refresh | 8 git processes | 2–3 git processes |
+| Scroll work per frame, thousands of rows | ~40 ms | ~5 ms |
+| Open a file's diff | 0.4–1 s | ~50–90 ms |
+| Open a commit with 20,000 changed files | ~3 s | < 0.1 s |
+| Graph script / Source Control graph script | 530 KB / 350 KB | 360 KB / 240 KB |
+
+---
+
+## All Features
+
+The full editor graph (`Graphx: Open Graph in Editor`) is still there, with everything Git Graph+ offers and the improvements above.
 
 ### Commit Graph & History
 
@@ -46,7 +90,7 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 
 | Feature                 | Description                                                                                                           |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **Graph Visualization** | Interactive commit graph with color-coded branch rails and merge lines, drawn with rounded curves or angular elbows (`gitGraphPlus.graphStyle`) |
+| **Graph Visualization** | Interactive commit graph with color-coded branch rails and merge lines, drawn with rounded curves or angular elbows (`graphx.graphStyle`) |
 | **Simplify & Collapse Merges** | Simplify hides linear runs and keeps branch tips, merges, and fork points; fold any merge or branch tip (click the chevron in front of the graph or press ←/→), or all merges at once, with a `+N` badge for hidden commits |
 | **Reflog Commits**      | Optionally show reflog-only commits (e.g. pre-rebase originals) in the graph, drawn with gray lines and dashed nodes |
 | **Commit Ordering**     | Topological ordering like Fork for clear branch history                                                               |
@@ -59,8 +103,9 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 | **Jump to HEAD**        | A button beside the search box scrolls to the current HEAD commit (emphasized when off-screen); search also matches the `HEAD` keyword |
 | **Keyboard Navigation** | Move the graph selection with arrow keys; Ctrl/Cmd jumps to the first parent or newest child, remembering the path back. Ctrl/Cmd+1/2/3 switch views, Ctrl/Cmd+F searches, Ctrl/Cmd+R refreshes |
 | **Branch Filter**       | Show only commits reachable from one or more selected branches, or filter by local/remote source                     |
-| **Bundled Parallel Lines** | Branch lines without commits (3 or more side by side for 4+ rows) are squeezed together so messages start further left; turn off with `gitGraphPlus.bundleParallelLines` |
+| **Bundled Parallel Lines** | Branch lines without commits (3 or more side by side for 4+ rows) are squeezed together so messages start further left; turn off with `graphx.bundleParallelLines` |
 | **Show One Branch**     | Click a branch label in the graph to see only that branch's history; **← All Branches** above the graph brings the full graph back |
+| **One Author's Commits** | Alt+click an author's picture (or **Show Only Commits by …** in a commit's menu) to list only their commits, without the graph lines; **← Graph** brings the graph back |
 | **Working Changes** | The top row of both graphs shows the number of changed files and the current branch. Clicking it opens the VS Code SCM view for staging/committing. |
 | **Push Status**         | Blue dot for local-only commits (not pushed), gray dot for remote-only commits (remote ahead)                         |
 | **Avatars & Dates**     | Each commit's node is its author's picture. Your own pictures from `~/.config/git/avatars`, Gravatar/GitHub avatars, two-letter initials for people without one (and offline), or names only; absolute, relative, or custom-format dates |
@@ -82,7 +127,7 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 | **Amend**                | Amend the last commit directly from the graph with a single click                                    |
 | **Merge**                | Default (fast-forward when possible), `--no-ff`, and squash merge strategies, with optional push after and source branch deletion |
 | **Rebase**               | Standard rebase and interactive rebase with drag-to-reorder UI                                        |
-| **Interactive Rebase**   | Keyboard-driven visual UI with action dropdown (pick, reword, edit, squash, fixup, drop), drop warnings, and an autosquash toggle that folds `fixup!`/`squash!`/`amend!` commits into their targets - start it from a branch or a multi-commit selection. An optional classic mode runs `git rebase -i` in an integrated terminal (`gitGraphPlus.interactiveRebase.mode`) |
+| **Interactive Rebase**   | Keyboard-driven visual UI with action dropdown (pick, reword, edit, squash, fixup, drop), drop warnings, and an autosquash toggle that folds `fixup!`/`squash!`/`amend!` commits into their targets - start it from a branch or a multi-commit selection. An optional classic mode runs `git rebase -i` in an integrated terminal (`graphx.interactiveRebase.mode`) |
 | **Drag to Rebase/Merge** | Drag one branch onto another in the graph to rebase it onto, or merge it into, the target             |
 | **Squash Commits**       | Select multiple consecutive commits in the graph and squash them into one                             |
 | **Fixup / Squash / Amend Commit** | Commit staged changes as a `fixup!` or `squash!` of any commit straight from its context menu, or an `amend!` that also replaces its message (staged changes optional), ready for autosquash |
@@ -142,8 +187,8 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 | **Open in Editor**      | Right-click any file in the diff viewer to open it, view its changes in VS Code, or open it with your configured external diff tool (`git difftool`) |
 | **File Path Actions**   | Right-click a file to reveal it in the OS file explorer, copy its absolute path, or copy its repo-relative path |
 | **Reverse Changes**     | Undo a whole file, a single hunk, or gutter-selected lines of a commit against your working tree - and copy selected lines - right from the diff |
-| **Encodings**           | Non-UTF-8 files (e.g. EUC-KR, Shift_JIS) decode with a configurable fallback encoding (`gitGraphPlus.diffEncoding`) |
-| **Changes Across Files** | In VS Code's diff editor, **Next Change** (`Alt+F5`) past a file's last change opens the next file of the list the diff came from (a commit's files, a comparison, or your uncommitted changes) at its first change; **Previous Change** (`Shift+Alt+F5`) goes back to the previous file's last change. Turn off with `gitGraphPlus.navigateChangesAcrossFiles` |
+| **Encodings**           | Non-UTF-8 files (e.g. EUC-KR, Shift_JIS) decode with a configurable fallback encoding (`graphx.diffEncoding`) |
+| **Changes Across Files** | In VS Code's diff editor, **Next Change** (`Alt+F5`) past a file's last change opens the next file of the list the diff came from (a commit's files, a comparison, or your uncommitted changes) at its first change; **Previous Change** (`Shift+Alt+F5`) goes back to the previous file's last change. Turn off with `graphx.navigateChangesAcrossFiles` |
 
 ### Stash & Worktree
 
@@ -178,30 +223,16 @@ A modern, full-featured Git GUI for VS Code. Visualize your commit history, mana
 
 ### Source Control Panel
 
-Git Graph Next adds its views to VS Code's own Source Control panel, next to Changes.
-
-| Feature                 | Description                                                                              |
-| ----------------------- | ---------------------------------------------------------------------------------------- |
-| **Graph View**          | A compact graph with each commit's author avatar on its node, message and age (`1h`, `2d`, `3w`, `1y`), loaded without the syntax highlighter so it opens quickly. Rest the pointer on a commit for a second to see its author, age, short hash, files changed, lines added/removed and full message in a panel below it; right-click for the full commit menu, or open it in the editor graph |
-| **Changed Files**       | Double-click a commit (or press Enter) to replace the graph with the files it changed, as a tree or a list with your file icon theme (Seti, the default, included) and each file's lines added and removed (`+12 -3`); click a file to open VS Code's diff editor. Back (or Esc) returns to the same place in the graph |
-| **Commit Message & Details** | Above the file list: the commit message with clickable links, the author, the age and the refs. Show or hide it with the info button |
-| **Follows the Diff Editor** | The file whose diff is open stays selected, also when Next/Previous Change (`Alt+F5`) or a tab switch moves to another file |
-| **Compare Branches**    | In the Branches view, click the compare button or right-click a branch → **Compare Branches...**, then pick the branch to compare it with from a filterable list grouped like the editor graph's branch filter (Local, then each remote, then tags). The view switches to the files that differ between the two branch tips, titled `branch1 <> branch2`, as a tree or a list with each file's lines added and removed (`+12 -3`); click a file for VS Code's diff editor, and Back returns to the branches. **Compare with Current Branch** in the Remotes/Tags views and **Compare with &lt;branch&gt;** in the graph menu open a comparison there too |
-| **Branches, Remotes, Tags, Stashes, Worktrees** | Side bar views; click a branch, remote branch, or tag to select it in the Source Control graph (a stash opens in the editor graph with its changes), right-click for the full context menu. The Branches view groups branches under **Local** and then each remote (`origin`, ...), with the remote branches' own right-click menu there too, and the current branch shows its commits ahead/behind (`↑2 ↓1`). Branches are sorted `main`/`master` first, then alphabetically. It draws only the rows in view, so repositories with thousands of branches stay quick; arrow keys, Home/End and Page Up/Down move, Enter shows a branch or opens a group |
-| **Git Graph Next Menu** | The Source Control **…** menu has a Git Graph Next submenu: open the graph, compare, fetch/pull/push, create a branch, tag, stash or worktree, manage remotes, refresh, show any of the views again, and open the settings |
-
-Prefer a dedicated sidebar? Drag any view header onto the Activity Bar to give it its own container.
+See [What Graphx Adds](#what-graphx-adds). Prefer a dedicated sidebar? Drag any view header onto the Activity Bar to give it its own container.
 
 ---
 
 ## Getting Started
 
-1. Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=mindomo.git-graph-next)
+1. Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=mindomo.graphx)
 2. Open a folder containing a Git repository
-3. Open Git Graph Next using any of:
-   - **Command Palette** - `Git Graph Next: Open Graph`
-   - **Status bar** or **Editor title bar** - Click the git-merge icon
-   - **Source Control panel** - The compact graph view sits next to Changes (the git-merge icon in the Source Control title bar shows or hides it); the Source Control **…** menu → **Git Graph Next** has the rest, and the graph view's own git-merge icon opens the full editor graph
+3. Open the **Source Control** panel: the **Graphx** view sits next to Changes (the graph icon in the Source Control title bar shows or hides it), and the Source Control **…** menu → **Graphx** has the rest
+4. For the full editor graph, use the Graphx view's open-in-editor button, the status bar or editor title bar's git-merge icon, or the Command Palette: `Graphx: Open Graph in Editor`
 
 > [!Tip]
 > For the best experience, enable these VS Code settings:
@@ -220,7 +251,7 @@ Git stores no profile picture, only a name and an email. To show your own pictur
 
 for example `~/.config/git/avatars/ann.lee@example.com.png` (on Windows, `%USERPROFILE%\.config\git\avatars\`). `.jpg`, `.jpeg`, `.gif`, `.webp` and `.svg` work too, file names are matched ignoring case, and files over 1 MB are ignored. If `XDG_CONFIG_HOME` is set, the folder is `$XDG_CONFIG_HOME/git/avatars`, the same place git keeps its own config.
 
-A picture in this folder is used before the Gravatar/GitHub avatar or the initials (with `gitGraphPlus.avatars` set to `online` or `local`), and nothing is sent over the network for it. New or replaced pictures appear on the next refresh. In Remote-SSH, WSL or dev container windows, the folder is on the remote machine.
+A picture in this folder is used before the Gravatar/GitHub avatar or the initials (with `graphx.avatars` set to `online` or `local`), and nothing is sent over the network for it. New or replaced pictures appear on the next refresh. In Remote-SSH, WSL or dev container windows, the folder is on the remote machine.
 
 ---
 
@@ -228,36 +259,36 @@ A picture in this folder is used before the Gravatar/GitHub avatar or the initia
 
 | Setting                                | Default       | Description                                              |
 | -------------------------------------- | ------------- | -------------------------------------------------------- |
-| `gitGraphPlus.autoRefresh`             | `true`        | Auto-refresh on repository changes                       |
-| `gitGraphPlus.timeout`                 | `60`          | Max time (seconds) to wait for a Git command before abort |
-| `gitGraphPlus.diffEncoding`           | `auto`        | Encoding for diff content that is not valid UTF-8 (e.g. `euc-kr`); `auto` follows `files.encoding` |
-| `gitGraphPlus.navigateChangesAcrossFiles` | `true` | In diff editors, Next/Previous Change (`Alt+F5` / `Shift+Alt+F5`) continue into the next/previous file of the current change list instead of wrapping around within the file |
-| `gitGraphPlus.initialCommitCount`      | `200`         | Commits loaded on first render / refresh (lower = faster in huge repos) |
-| `gitGraphPlus.loadMoreCommitCount`     | `50`          | Extra commits fetched per **Load more commits** click    |
-| `gitGraphPlus.autoLoadHistory`         | `true`        | Load more commits automatically when scrolling near the bottom of the graph |
-| `gitGraphPlus.showReflogCommits`       | `false`       | Also show reflog-only commits (e.g. pre-rebase originals), dimmed; also toggled from the graph search bar |
-| `gitGraphPlus.autoWriteCommitGraph`    | `true`        | Write/refresh the repo's commit-graph file in the background (the index `git gc` writes) so large histories load ~10x faster; Git 2.37.2+, skips shallow clones and repos that opt out |
-| `gitGraphPlus.commitDetails.defaultTab` | `commit`     | Tab the commit details panel opens on when a commit is selected (`commit`, `changes`) |
-| `gitGraphPlus.graphSortOrder`          | `topological` | Commit sort order (`topological`, `date`, `author-date`) |
-| `gitGraphPlus.graphStyle`              | `rounded`     | Graph line style (`rounded` curves, `angular` right-angled elbows) |
-| `gitGraphPlus.interactiveRebase.mode`  | `ui`          | Interactive rebase mode (`ui` visual editor, `classic` `git rebase -i` in a terminal) |
-| `gitGraphPlus.avatars`                 | `online`      | Author avatars: `online` (Gravatar, or GitHub for noreply emails, cached; people without one get their initials), `local` (initials from the name, else the email, nothing sent over the network), `off` (names only). In `online` and `local`, a picture in `~/.config/git/avatars/` wins; see [Custom avatars](#custom-avatars) |
-| `gitGraphPlus.dateType`               | `absolute`    | Graph date column: `absolute` date/time or `relative` time (e.g. "5 minutes ago"); hover shows the full date |
-| `gitGraphPlus.dateFormat`             | `default`     | Absolute date format: `default` (locale's format) or `custom` (uses `dateFormatPattern`) |
-| `gitGraphPlus.dateFormatPattern`      | `YYYY-MM-DD HH:mm` | Custom date pattern (tokens like `YYYY MM DD HH mm ss A`; `[text]` is literal) |
-| `gitGraphPlus.dateLocale`             | `""`          | Locale for dates, e.g. `en-CA`; empty uses VS Code's default |
-| `gitGraphPlus.showSignatureStatus`     | `true`        | Show GPG/SSH signature status in the graph               |
-| `gitGraphPlus.commitMessageLinks`      | `[]`          | Custom `{ pattern, url }` regex rules that turn commit-message text into clickable links |
-| `gitGraphPlus.autoDetectRepoLinks`     | `true`        | Auto-link `#123` issues (github.com, or hosts containing `gitlab`) and `!123` GitLab MRs from the `origin` remote |
-| `gitGraphPlus.branchBadgeBarThickness` | `thin`        | Branch badge bar thickness (`thin`, `medium`, `thick`)   |
-| `gitGraphPlus.branchColors`            | `[]`          | Fixed branch colors by name pattern (regex → hex)        |
-| `gitGraphPlus.graphColors`             | 12 colors     | Color palette auto-assigned to graph rails (hex strings) |
+| `graphx.autoRefresh`                   | `true`        | Auto-refresh on repository changes                       |
+| `graphx.timeout`                       | `60`          | Max time (seconds) to wait for a Git command before abort |
+| `graphx.diffEncoding`                  | `auto`        | Encoding for diff content that is not valid UTF-8 (e.g. `euc-kr`); `auto` follows `files.encoding` |
+| `graphx.navigateChangesAcrossFiles`    | `true` | In diff editors, Next/Previous Change (`Alt+F5` / `Shift+Alt+F5`) continue into the next/previous file of the current change list instead of wrapping around within the file |
+| `graphx.initialCommitCount`            | `200`         | Commits loaded on first render / refresh (lower = faster in huge repos) |
+| `graphx.loadMoreCommitCount`           | `50`          | Extra commits fetched per **Load more commits** click    |
+| `graphx.autoLoadHistory`               | `true`        | Load more commits automatically when scrolling near the bottom of the graph |
+| `graphx.showReflogCommits`             | `false`       | Also show reflog-only commits (e.g. pre-rebase originals), dimmed; also toggled from the graph search bar |
+| `graphx.autoWriteCommitGraph`          | `true`        | Write/refresh the repo's commit-graph file in the background (the index `git gc` writes) so large histories load ~10x faster; Git 2.37.2+, skips shallow clones and repos that opt out |
+| `graphx.commitDetails.defaultTab`      | `commit`     | Tab the commit details panel opens on when a commit is selected (`commit`, `changes`) |
+| `graphx.graphSortOrder`                | `topological` | Commit sort order (`topological`, `date`, `author-date`) |
+| `graphx.graphStyle`                    | `rounded`     | Graph line style (`rounded` curves, `angular` right-angled elbows) |
+| `graphx.interactiveRebase.mode`        | `ui`          | Interactive rebase mode (`ui` visual editor, `classic` `git rebase -i` in a terminal) |
+| `graphx.avatars`                       | `online`      | Author avatars: `online` (Gravatar, or GitHub for noreply emails, cached; people without one get their initials), `local` (initials from the name, else the email, nothing sent over the network), `off` (names only). In `online` and `local`, a picture in `~/.config/git/avatars/` wins; see [Custom avatars](#custom-avatars) |
+| `graphx.dateType`                      | `absolute`    | Graph date column: `absolute` date/time or `relative` time (e.g. "5 minutes ago"); hover shows the full date |
+| `graphx.dateFormat`                    | `default`     | Absolute date format: `default` (locale's format) or `custom` (uses `dateFormatPattern`) |
+| `graphx.dateFormatPattern`             | `YYYY-MM-DD HH:mm` | Custom date pattern (tokens like `YYYY MM DD HH mm ss A`; `[text]` is literal) |
+| `graphx.dateLocale`                    | `""`          | Locale for dates, e.g. `en-CA`; empty uses VS Code's default |
+| `graphx.showSignatureStatus`           | `true`        | Show GPG/SSH signature status in the graph               |
+| `graphx.commitMessageLinks`            | `[]`          | Custom `{ pattern, url }` regex rules that turn commit-message text into clickable links |
+| `graphx.autoDetectRepoLinks`           | `true`        | Auto-link `#123` issues (github.com, or hosts containing `gitlab`) and `!123` GitLab MRs from the `origin` remote |
+| `graphx.branchBadgeBarThickness`       | `thin`        | Branch badge bar thickness (`thin`, `medium`, `thick`)   |
+| `graphx.branchColors`                  | `[]`          | Fixed branch colors by name pattern (regex → hex)        |
+| `graphx.graphColors`                   | 12 colors     | Color palette auto-assigned to graph rails (hex strings) |
 
 ### Operation Defaults
 
-Preset the default options for each operation dialog under `gitGraphPlus.defaults.*` (configure in VS Code Settings):
+Preset the default options for each operation dialog under `graphx.defaults.*` (configure in VS Code Settings):
 
-| Operation       | Options (under `gitGraphPlus.defaults.`)                                                     |
+| Operation       | Options (under `graphx.defaults.`)                                                     |
 | --------------- | -------------------------------------------------------------------------------------------- |
 | Push            | `push.force`, `push.setUpstream`, `push.allTags`                                             |
 | Pull            | `pull.rebase`, `pull.stash`                                                                  |
@@ -281,13 +312,14 @@ Preset the default options for each operation dialog under `gitGraphPlus.default
 ## Requirements
 
 - VS Code 1.101.0 or later
-- Git installed and available in PATH (or configured via the `git.path` setting) - Git Graph Next shows a guidance message if it can't be found
+- Git installed and available in PATH (or configured via the `git.path` setting) - Graphx shows a guidance message if it can't be found
 
 ## Acknowledgements
 
-- UI/UX ideas from [Git Graph](https://github.com/mhutchie/vscode-git-graph), [Fork](https://git-fork.com/), and [SourceGit](https://github.com/sourcegit-scm/sourcegit)
-- This project does not use any code from [Git Graph](https://github.com/mhutchie/vscode-git-graph). All code has been written from scratch.
-- Extension icon from [VS Code Codicons](https://github.com/microsoft/vscode-codicons), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Graphx is a fork of [Git Graph+](https://github.com/the0807/git-graph-plus) by the0807, bkk21 and the Git Graph+ contributors, released under the Apache License 2.0. Thank you for the foundation.
+- The commit graph lane layout is ported from [SourceGit](https://github.com/sourcegit-scm/sourcegit) (MIT).
+- UI/UX ideas from [Git Graph](https://github.com/mhutchie/vscode-git-graph), [Fork](https://git-fork.com/), and [SourceGit](https://github.com/sourcegit-scm/sourcegit). Neither Graphx nor Git Graph+ uses any code from Git Graph.
+- Extension icon from [VS Code Codicons](https://github.com/microsoft/vscode-codicons), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); fallback file icons from [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT).
 
 ## Changelog
 
@@ -295,4 +327,10 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
-[Apache-2.0](LICENSE)
+Graphx is licensed under the [Apache License 2.0](LICENSE).
+
+- **Copyright** - Copyright 2026 Zoltan Lorincz for Graphx, and Copyright 2026 the0807, bkk21 and the Git Graph+ contributors for the code that comes from Git Graph+. Both are under Apache-2.0.
+- **Modified work** - Graphx is a modified version of Git Graph+ 0.8.0. [NOTICE](NOTICE) states the origin and the modifications; [CHANGELOG.md](CHANGELOG.md) describes them.
+- **Third-party software** - The bundled libraries, the ported SourceGit layout, Codicons and Material Icon Theme keep their own licences (MIT, ISC, CC BY 4.0), listed with their full texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Redistributing** - If you redistribute Graphx or a modified version, include `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and state your own changes.
+- **No endorsement** - Graphx is not affiliated with or endorsed by the authors of Git Graph+, Git Graph, Fork or SourceGit.

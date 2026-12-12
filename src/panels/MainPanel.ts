@@ -12,7 +12,7 @@ import { diffGraph } from '@shared/graph/append';
 
 type LogPage = { commits: Commit[]; hasMore: boolean; cursor: LogCursor | null };
 import { applyGraphFilters, expandableMerges, SIMPLIFIED } from '../git/commit-filter';
-import type { BranchInfo, Commit, CommitGraphData, LogOptions } from '../git/types';
+import type { AuthorFilter, BranchInfo, Commit, CommitGraphData, LogOptions } from '../git/types';
 import { compileBranchColorRules, makeBranchColorResolver } from '../git/branch-color-resolver';
 import { resolveGraphColors } from '../git/graph-colors';
 import { triggerVSCodeGitAuth } from '../git/vscode-git-bridge';
@@ -57,7 +57,7 @@ import { relativeInside } from '../utils/path';
 import { CURRENT_BRANCH_FOCUS } from '@shared/graph/focus';
 
 /** The sidebar graph's remembered scope: 'current' (default) or 'all'. */
-const SIDEBAR_SCOPE_KEY = 'gitGraphPlus.sidebarScope';
+const SIDEBAR_SCOPE_KEY = 'graphx.sidebarScope';
 
 /**
  * Where a graph webview lives: an editor tab (WebviewPanel) or the graph view
@@ -138,7 +138,7 @@ export class MainPanel {
   public static currentPanel: MainPanel | undefined;
   /** The graph view in the Source Control panel, while its view is resolved. */
   public static sidebarView: MainPanel | undefined;
-  private static readonly viewType = 'gitGraphPlus';
+  private static readonly viewType = 'graphx';
   private static savedRemoteFilter: string[] | undefined = undefined;
   private static savedBranchFilter: string[] | undefined = undefined;
   // Graph view state (#95 Simplify + collapsed merges), kept for the session
@@ -167,12 +167,15 @@ export class MainPanel {
   /** A branch label was clicked: the log shows only this full ref until Back.
    *  Overrides the branch filter without replacing it, and is never saved. */
   private focusedBranch: string | undefined = undefined;
+  /** Only this author's commits, listed flat (no layout) until cleared.
+   *  Combines with the branch focus and filters; never saved. */
+  private authorFilter: AuthorFilter | undefined = undefined;
   private isFirstGetLog = true;
   private graphStateRestored = false;
   private simplifyGraph = false;
   private collapsedMerges = new Set<string>();
   /** Last normal (unpinned) log, so view toggles re-render without git log. */
-  private rawLog: { commits: Commit[]; branches: BranchInfo[]; hasMore: boolean; remoteFilter: string[] | undefined; branchFilter: string[] | undefined; focus: string | undefined; limit: number } | null = null;
+  private rawLog: { commits: Commit[]; branches: BranchInfo[]; hasMore: boolean; remoteFilter: string[] | undefined; branchFilter: string[] | undefined; focus: string | undefined; author: string | undefined; limit: number } | null = null;
   /** Layout of the unfiltered rawLog, reused when every view filter is off. */
   private fullGraphCache: { raw: Commit[]; data: FullGraphData } | null = null;
   /** The lane assignment of the last laid-out rows, continued by layoutRows. */
@@ -202,6 +205,8 @@ export class MainPanel {
   public static onRepoChange: ((repoPath: string) => void) | null = null;
   /** A graph asked to compare two refs. */
   public static onCompareRequested: ((req: CompareRequest) => void | Promise<void>) | null = null;
+  /** The sidebar graph's lane colour of each branch (the Branches view colours its rows with them). */
+  public static onLaneColors: ((colors: Record<string, string>) => void) | null = null;
   /** Set while the sidebar view is hidden and a refresh was skipped. */
   private staleWhileHidden = false;
 
@@ -235,7 +240,7 @@ export class MainPanel {
   }
 
   private static readUiPrefs(): { diffMode: 'inline' | 'side-by-side'; fileViewMode: 'tree' | 'list'; fileSortKey: 'path' | 'name' | 'status' } {
-    const stored = MainPanel.globalState?.get<{ diffMode?: 'inline' | 'side-by-side'; fileViewMode?: 'tree' | 'list'; fileSortKey?: 'path' | 'name' | 'status' }>('gitGraphPlus.uiPrefs') ?? {};
+    const stored = MainPanel.globalState?.get<{ diffMode?: 'inline' | 'side-by-side'; fileViewMode?: 'tree' | 'list'; fileSortKey?: 'path' | 'name' | 'status' }>('graphx.uiPrefs') ?? {};
     return { diffMode: stored.diffMode ?? 'inline', fileViewMode: stored.fileViewMode ?? 'tree', fileSortKey: stored.fileSortKey ?? 'path' };
   }
 
@@ -282,7 +287,7 @@ export class MainPanel {
     svc.setWarningHandler(msg => {
       // Surface non-fatal git failures (e.g., stash log / uncommitted status / remote list
       // failures) to the webview so the user knows the displayed graph may be incomplete.
-      this.post({ type: 'error', payload: { message: `Git Graph Next: ${msg}` } });
+      this.post({ type: 'error', payload: { message: `Graphx: ${msg}` } });
     });
     // On auth failure (missing/invalid HTTPS credentials), route through the
     // built-in `vscode.git` extension so the user sees the same credential
@@ -295,7 +300,7 @@ export class MainPanel {
   }
 
   private readModalDefaults(): ModalDefaults {
-    const cfg = vscode.workspace.getConfiguration('gitGraphPlus');
+    const cfg = vscode.workspace.getConfiguration('graphx');
     const g = <T>(key: string, fallback: T): T => cfg.get<T>(`defaults.${key}`, fallback);
     return {
       push: { force: g('push.force', 'none'), setUpstream: g('push.setUpstream', true), allTags: g('push.allTags', false) },
@@ -349,25 +354,25 @@ export class MainPanel {
   // Width (px) of the colored branch-badge bar, mapped from the user setting.
   private readBadgeBarWidth(): number {
     const level = vscode.workspace
-      .getConfiguration('gitGraphPlus')
+      .getConfiguration('graphx')
       .get<'thin' | 'medium' | 'thick'>('branchBadgeBarThickness', 'thin');
     return level === 'thick' ? 8 : level === 'medium' ? 6 : 4;
   }
 
   private makeBranchColorResolver(): (name: string) => string | undefined {
-    const raw = vscode.workspace.getConfiguration('gitGraphPlus').get('branchColors');
+    const raw = vscode.workspace.getConfiguration('graphx').get('branchColors');
     return makeBranchColorResolver(compileBranchColorRules(raw));
   }
 
   // Validated graph rail palette from the user setting (falls back to default).
   private readGraphColors(): string[] {
-    const raw = vscode.workspace.getConfiguration('gitGraphPlus').get('graphColors');
+    const raw = vscode.workspace.getConfiguration('graphx').get('graphColors');
     return resolveGraphColors(raw);
   }
 
   // Resolve commit-message link rules from settings + the origin remote URL.
   private async getCommitLinkRules(): Promise<LinkRule[]> {
-    const cfg = vscode.workspace.getConfiguration('gitGraphPlus');
+    const cfg = vscode.workspace.getConfiguration('graphx');
     const custom = cfg.get('commitMessageLinks');
     const autoDetect = cfg.get<boolean>('autoDetectRepoLinks', true);
     let remoteUrl: string | null = null;
@@ -403,63 +408,63 @@ export class MainPanel {
 
     this.disposables.push(
       vscode.workspace.onDidChangeConfiguration(e => {
-        if (e.affectsConfiguration('gitGraphPlus.graphSortOrder')) {
+        if (e.affectsConfiguration('graphx.graphSortOrder')) {
           this.refreshAll();
         }
-        if (e.affectsConfiguration('gitGraphPlus.interactiveRebase.mode')) {
+        if (e.affectsConfiguration('graphx.interactiveRebase.mode')) {
           this.post({ type: 'setInteractiveRebaseMode', payload: { mode: readInteractiveRebaseMode() } });
         }
-        if (e.affectsConfiguration('gitGraphPlus.defaults')) {
+        if (e.affectsConfiguration('graphx.defaults')) {
           this.post({ type: 'setDefaults', payload: this.readModalDefaults() });
         }
-        if (e.affectsConfiguration('gitGraphPlus.branchBadgeBarThickness')) {
+        if (e.affectsConfiguration('graphx.branchBadgeBarThickness')) {
           this.post({ type: 'setBadgeBarThickness', payload: { width: this.readBadgeBarWidth() } });
         }
-        if (e.affectsConfiguration('gitGraphPlus.loadMoreCommitCount')) {
+        if (e.affectsConfiguration('graphx.loadMoreCommitCount')) {
           this.post({ type: 'setLoadMoreCount', payload: { count: readLoadMoreCommitCount() } });
         }
-        if (e.affectsConfiguration('gitGraphPlus.graphStyle')) {
+        if (e.affectsConfiguration('graphx.graphStyle')) {
           this.post({ type: 'setGraphStyle', payload: { style: readGraphStyle() } });
         }
-        if (e.affectsConfiguration('gitGraphPlus.bundleParallelLines')) {
+        if (e.affectsConfiguration('graphx.bundleParallelLines')) {
           // Re-lay out the loaded log; the cached layout was built with the old value.
           this.fullGraphCache = null;
           this.postFilteredLog();
         }
-        if (e.affectsConfiguration('gitGraphPlus.autoLoadHistory')) {
+        if (e.affectsConfiguration('graphx.autoLoadHistory')) {
           this.post({ type: 'setAutoLoadHistory', payload: { enabled: readAutoLoadHistory() } });
         }
-        if (e.affectsConfiguration('gitGraphPlus.commitDetails.defaultTab')) {
+        if (e.affectsConfiguration('graphx.commitDetails.defaultTab')) {
           this.post({ type: 'setCommitDetailsDefaultTab', payload: { tab: readCommitDetailsDefaultTab() } });
         }
-        if (e.affectsConfiguration('gitGraphPlus.showSignatureStatus')) {
+        if (e.affectsConfiguration('graphx.showSignatureStatus')) {
           // Icons are fetched lazily by the webview, so no log reload is needed.
           this.post({ type: 'setShowSignatureStatus', payload: { enabled: readShowSignatureStatus() } });
         }
-        if (e.affectsConfiguration('gitGraphPlus.avatars') || e.affectsConfiguration('gitGraphPlus.showAvatars')) {
+        if (e.affectsConfiguration('graphx.avatars') || e.affectsConfiguration('graphx.showAvatars')) {
           this.post({ type: 'setAvatarMode', payload: { mode: readAvatarMode() } });
         }
         if (
-          e.affectsConfiguration('gitGraphPlus.dateType') ||
-          e.affectsConfiguration('gitGraphPlus.dateFormat') ||
-          e.affectsConfiguration('gitGraphPlus.dateFormatPattern') ||
-          e.affectsConfiguration('gitGraphPlus.dateLocale')
+          e.affectsConfiguration('graphx.dateType') ||
+          e.affectsConfiguration('graphx.dateFormat') ||
+          e.affectsConfiguration('graphx.dateFormatPattern') ||
+          e.affectsConfiguration('graphx.dateLocale')
         ) {
           this.post({ type: 'setDateFormat', payload: readDateFormat() });
         }
-        if (e.affectsConfiguration('gitGraphPlus.showReflogCommits')) {
+        if (e.affectsConfiguration('graphx.showReflogCommits')) {
           this.post({ type: 'setShowReflogCommits', payload: { enabled: readShowReflogCommits() } });
           this.refreshAll();
         }
-        if (e.affectsConfiguration('gitGraphPlus.branchColors')) {
+        if (e.affectsConfiguration('graphx.branchColors')) {
           this.refreshAll();
         }
-        if (e.affectsConfiguration('gitGraphPlus.graphColors')) {
+        if (e.affectsConfiguration('graphx.graphColors')) {
           this.post({ type: 'setGraphColors', payload: { colors: this.readGraphColors() } });
         }
         if (
-          e.affectsConfiguration('gitGraphPlus.commitMessageLinks') ||
-          e.affectsConfiguration('gitGraphPlus.autoDetectRepoLinks')
+          e.affectsConfiguration('graphx.commitMessageLinks') ||
+          e.affectsConfiguration('graphx.autoDetectRepoLinks')
         ) {
           void this.postCommitLinkRules();
         }
@@ -469,10 +474,10 @@ export class MainPanel {
         if (e.affectsConfiguration('workbench.iconTheme')) {
           void this.postFileIconTheme().catch(() => {});
         }
-        if (e.affectsConfiguration('gitGraphPlus.timeout')) {
+        if (e.affectsConfiguration('graphx.timeout')) {
           this.gitService.setDefaultTimeout(readTimeoutMs());
         }
-        if (e.affectsConfiguration('gitGraphPlus.diffEncoding') || e.affectsConfiguration('files.encoding')) {
+        if (e.affectsConfiguration('graphx.diffEncoding') || e.affectsConfiguration('files.encoding')) {
           // Applies to the next diff the user opens.
           this.gitService.setFallbackEncoding(readDiffEncoding(this.repoPath));
         }
@@ -571,7 +576,7 @@ export class MainPanel {
     }
 
     if (!repoPath) {
-      vscode.window.showWarningMessage('Git Graph Next: No workspace folder open.');
+      vscode.window.showWarningMessage('Graphx: No workspace folder open.');
       return;
     }
 
@@ -589,7 +594,7 @@ export class MainPanel {
     // Open in the active editor group, like any other editor.
     const panel = vscode.window.createWebviewPanel(
       MainPanel.viewType,
-      'Git Graph Next',
+      'Graphx',
       vscode.ViewColumn.Active,
       {
         enableScripts: true,
@@ -663,6 +668,7 @@ export class MainPanel {
     this.currentRemoteFilter = undefined;
     this.currentBranchFilter = undefined;
     this.focusedBranch = this.baseFocus();
+    this.authorFilter = undefined;
     // Collapsed merges are hashes of the old repo; Simplify is a view mode and stays.
     this.collapsedMerges.clear();
     this.rawLog = null;
@@ -698,6 +704,12 @@ export class MainPanel {
     });
 
     await this.refreshAll();
+  }
+
+  /** Opens the Add Worktree dialog in this graph (its menu, the picker, the Graph view's "…" menu). */
+  public async showAddWorktree(startPoint?: string): Promise<void> {
+    const defaultPath = await resolveDefaultWorktreePath(this.gitService, this.gitService.rootPath);
+    this.postShowModal({ modal: 'addWorktree', defaultPath, startPoint });
   }
 
   public postShowModal(payload: ShowModalPayload): void {
@@ -867,7 +879,7 @@ export class MainPanel {
       return;
     }
     MainPanel.pendingSidebarReveal = hash;
-    void vscode.commands.executeCommand('gitGraphPlus.graphView.focus');
+    void vscode.commands.executeCommand('graphx.graphView.focus');
   }
 
   /** A full commit hash shortened like git's `%h`; branch and tag names (and
@@ -936,9 +948,9 @@ export class MainPanel {
     // sidebar's changed-files list); the syntax theme only the details panel's
     // diff viewer, which the sidebar bundle doesn't have.
     this.postTreeSettings();
-    void this.postFileIconTheme().catch(err => console.warn('Git Graph Next: file icon theme load failed:', err));
+    void this.postFileIconTheme().catch(err => console.warn('Graphx: file icon theme load failed:', err));
     if (this.panel.kind === 'sidebar') return;
-    void this.postSyntaxTheme().catch(err => console.warn('Git Graph Next: syntax theme load failed:', err));
+    void this.postSyntaxTheme().catch(err => console.warn('Graphx: syntax theme load failed:', err));
   }
 
   /**
@@ -957,12 +969,13 @@ export class MainPanel {
         const forced = message.payload.refresh
           ? this.repo.state.refresh(ALL_DOMAINS, { origin: this, force: true }).catch(() => {})
           : undefined;
-        const cfg = vscode.workspace.getConfiguration('gitGraphPlus');
+        const cfg = vscode.workspace.getConfiguration('graphx');
         const sortOrder = cfg.get<'author-date' | 'date' | 'topological'>('graphSortOrder', 'topological');
         const requestedLimit = message.payload.limit ?? readInitialCommitCount();
         this.currentLimit = requestedLimit;
         // On first load, apply saved filter if the webview didn't specify one.
         if (message.payload.focusBranch !== undefined) this.setFocus(message.payload.focusBranch);
+        if (message.payload.author !== undefined) this.setAuthorFilter(message.payload.author);
         const keepFilters = message.payload.keepFilters === true && !this.isFirstGetLog;
         const effectiveFilter = keepFilters
           ? this.currentRemoteFilter
@@ -978,7 +991,7 @@ export class MainPanel {
         this.restoreGraphState();
         this.currentRemoteFilter = effectiveFilter;
         this.currentBranchFilter = effectiveBranchFilter;
-        const { refresh: _refresh, ...requested } = message.payload;
+        const { refresh: _refresh, author: _author, ...requested } = message.payload;
         const logPayload = { ...requested, remoteFilter: effectiveFilter, branches: effectiveBranchFilter, limit: requestedLimit, sortOrder, includeReflog: readShowReflogCommits() };
         const seq = ++this.logSequence;
         await forced;
@@ -1031,7 +1044,7 @@ export class MainPanel {
         const pinnedStash = (await this.repo.state.stashList()).find(s => s.hash === found.hash);
         const pinnedStart = pinnedStash?.parentHash ?? found.hash;
         const pinnedLimit = readInitialCommitCount();
-        const pinnedCfg = vscode.workspace.getConfiguration('gitGraphPlus');
+        const pinnedCfg = vscode.workspace.getConfiguration('graphx');
         const pinnedOptions = {
           sortOrder: pinnedCfg.get<'author-date' | 'date' | 'topological'>('graphSortOrder', 'topological'),
         };
@@ -1046,6 +1059,7 @@ export class MainPanel {
         // A pinned slice replaces the branch focus; the pin's Clear returns to
         // all branches (the sidebar: to its remembered scope).
         this.focusedBranch = this.baseFocus();
+        this.authorFilter = undefined;
         const pinnedColorResolver = this.makeBranchColorResolver();
         const pinnedGraph = pinnedCommits.length > 0
           ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver, { bundleIdleLanes: readBundleParallelLines() })
@@ -1092,6 +1106,9 @@ export class MainPanel {
       compareRefs: async (message) => {
         await MainPanel.onCompareRequested?.({ repoPath: this.repoPath, git: this.gitService, base: message.payload.base, compare: message.payload.compare });
       },
+      laneColors: async (message) => {
+        if (this.panel.kind === 'sidebar') MainPanel.onLaneColors?.(message.payload.colors);
+      },
       openInEditorGraph: async (message) => {
         MainPanel.revealInGraph(this.extensionUri, this.repoPath, message.payload.hash);
       },
@@ -1109,7 +1126,7 @@ export class MainPanel {
         // specific scope that already defines it (otherwise a workspace value
         // would silently override a global write); the configuration
         // listener then re-posts the state and refreshes the graph.
-        const reflogCfg = vscode.workspace.getConfiguration('gitGraphPlus');
+        const reflogCfg = vscode.workspace.getConfiguration('graphx');
         const scope = reflogCfg.inspect<boolean>('showReflogCommits');
         const target = scope?.workspaceFolderValue !== undefined
           ? vscode.ConfigurationTarget.WorkspaceFolder
@@ -1119,8 +1136,7 @@ export class MainPanel {
         await reflogCfg.update('showReflogCommits', message.payload.enabled === true, target);
       },
       worktreeAddModalRequest: async (message) => {
-        const defaultPath = await resolveDefaultWorktreePath(this.gitService, this.gitService.rootPath);
-        this.postShowModal({ modal: 'addWorktree', defaultPath, startPoint: message.payload.startPoint });
+        await this.showAddWorktree(message.payload.startPoint);
       },
       getReflog: async (message) => {
         const seq = ++this.reflogSequence;
@@ -1187,7 +1203,7 @@ export class MainPanel {
       },
       setUiPref: async (message) => {
         const current = MainPanel.readUiPrefs();
-        void MainPanel.globalState?.update('gitGraphPlus.uiPrefs', { ...current, ...message.payload });
+        void MainPanel.globalState?.update('graphx.uiPrefs', { ...current, ...message.payload });
       },
     } satisfies Partial<HandlerTable>;
   }
@@ -1361,7 +1377,8 @@ export class MainPanel {
     limit: number,
     viewOnly = false,
   ): CommitGraphData {
-    this.rawLog = { commits, branches, hasMore, remoteFilter, branchFilter, focus: this.focusedBranch, limit };
+    this.rawLog = { commits, branches, hasMore, remoteFilter, branchFilter, focus: this.focusedBranch, author: this.authorFilter?.email, limit };
+    if (this.authorFilter) return this.authorListPayload(commits, hasMore, remoteFilter, branchFilter, limit, viewOnly);
     // The sidebar graph doesn't fold: no fold arrows, and no fold carried over from the editor
     // graph that it would have no way to open again.
     const folds = this.panel.kind !== 'sidebar';
@@ -1418,6 +1435,39 @@ export class MainPanel {
     return payload;
   }
 
+  /**
+   * An author filter's payload: the commits as a flat list. Their parents are
+   * mostly not in it, so there is nothing to lay out, and folds and Simplify
+   * (which rewire parents) don't apply.
+   */
+  private authorListPayload(
+    commits: Commit[],
+    hasMore: boolean,
+    remoteFilter: string[] | undefined,
+    branchFilter: string[] | undefined,
+    limit: number,
+    viewOnly: boolean,
+  ): CommitGraphData {
+    this.postedRaw = commits;
+    const payload: CommitGraphData = {
+      commits: commits.map(c => this.toWire(c)),
+      hasMore,
+      currentLimit: limit,
+      paths: [],
+      links: [],
+      dots: [],
+      commitLeftMargin: [],
+      remoteFilter,
+      branches: branchFilter,
+      simplifyGraph: this.simplifyGraph,
+      authorFilter: this.authorFilter,
+    };
+    if (this.focusedBranch) payload.focusBranch = this.focusedBranch;
+    if (viewOnly) payload.viewOnly = true;
+    payload.version = ++this.logVersion;
+    this.posted = payload;
+    return payload;
+  }
 
   /**
    * The layout of `rows`: continued from the last one when `rows` starts
@@ -1425,7 +1475,7 @@ export class MainPanel {
    * the lane assignment; laid out from the top otherwise.
    */
   private layoutRows(rows: Commit[], branches: BranchInfo[], options: BuildGraphOptions): FullGraphData {
-    const colorKey = JSON.stringify(vscode.workspace.getConfiguration('gitGraphPlus').get('branchColors') ?? null);
+    const colorKey = JSON.stringify(vscode.workspace.getConfiguration('graphx').get('branchColors') ?? null);
     const kept = this.graphLayout;
     let layout: GraphLayout;
     if (kept && kept.colorKey === colorKey && rows.length >= kept.layout.rows && startsWith(rows, kept.rows)) {
@@ -1445,6 +1495,7 @@ export class MainPanel {
    * and the normal log runs, so the graph never gets stuck on an error.
    */
   private async focusedLog(options: LogOptions & { limit: number }): Promise<LogPage> {
+    if (this.authorFilter) options = { ...options, authors: [this.authorFilter.email] };
     const focus = this.focusedBranch;
     if (!focus) return this.gitService.logPage(options);
     try {
@@ -1491,11 +1542,17 @@ export class MainPanel {
   }
 
   /** An author filter the webview asked for (null ends it); a malformed one is ignored. */
+  private setAuthorFilter(author: AuthorFilter | null): void {
+    if (author === null) { this.authorFilter = undefined; return; }
+    if (typeof author?.email !== 'string') return;
+    this.authorFilter = { name: typeof author.name === 'string' ? author.name : '', email: author.email };
+  }
+
   /** What makes two walks the same walk (Load more may continue one). */
   private logKey(options: LogOptions): string {
     return JSON.stringify([
       options.remoteFilter ?? [], options.branches ?? [], options.branch ?? null,
-      this.focusedBranch ?? null, options.sortOrder ?? null, !!options.includeReflog,
+      this.focusedBranch ?? null, this.authorFilter?.email ?? null, options.sortOrder ?? null, !!options.includeReflog,
     ]);
   }
 
@@ -1605,7 +1662,7 @@ export class MainPanel {
       // The log doesn't wait for it (see the full scope below).
       const refreshed = opts.fromRepoChange ? Promise.resolve()
         : this.repo.state.refresh(scope === 'status' ? ['workingTree'] : ALL_DOMAINS, { origin: this }).then(() => {});
-      const refreshCfg = vscode.workspace.getConfiguration('gitGraphPlus');
+      const refreshCfg = vscode.workspace.getConfiguration('graphx');
       const sortOrder = refreshCfg.get<'author-date' | 'date' | 'topological'>('graphSortOrder', 'topological');
       const refreshLimit = this.currentLimit || readInitialCommitCount();
       // Until the webview's first getLog establishes this session's filter,
@@ -1639,13 +1696,16 @@ export class MainPanel {
         && raw.limit === this.currentLimit
         && sameFilter(raw.remoteFilter, remoteFilter) && sameFilter(raw.branchFilter, branchFilter)
         && raw.focus === this.focusedBranch
+        && raw.author === this.authorFilter?.email
       ) {
+        // An author's list has no Working Changes row: nothing to update.
+        if (this.authorFilter) return;
         // A working-tree/index edit can't move any commit or ref: only the
         // "Working Changes" row can change its counts. Swap that row into the
         // last loaded log instead of re-running a `git log` over the whole
         // loaded window on every save.
         const row = await this.repo.state.workingCounts().then(uncommittedRowFromCounts, (err: unknown) => {
-          this.post({ type: 'error', payload: { message: `Git Graph Next: failed to check uncommitted status: ${err instanceof Error ? err.message : err}` } });
+          this.post({ type: 'error', payload: { message: `Graphx: failed to check uncommitted status: ${err instanceof Error ? err.message : err}` } });
           return null;
         });
         if (repoGeneration !== this.repoGeneration || this.rawLog !== raw) return;
@@ -1708,7 +1768,7 @@ export class MainPanel {
         this.post({ type: 'bisectState', payload: { message: bisect } });
       }
     } catch (err) {
-      console.warn('Git Graph Next: refresh failed:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: refresh failed:', err instanceof Error ? err.message : err);
       if (repoGeneration === this.repoGeneration && err instanceof GitError && /not a git repository/.test(err.stderr)) {
         try { this.post({ type: 'notGitRepo' }); } catch { /* panel disposed */ }
       }
@@ -1807,7 +1867,7 @@ export class MainPanel {
   }
 
   /**
-   * The sidebar view's header: "Graph" and the checked-out branch after it (the
+   * The sidebar view's header: "Graphx" and the checked-out branch after it (the
    * commit's short hash when HEAD is detached, nothing on an unborn branch).
    * Read from RepoState's cached refs, so it costs no git process.
    */

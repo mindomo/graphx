@@ -69,7 +69,7 @@ class WorktreeItem extends vscode.TreeItem {
     }
     this.description = worktree.isMain ? '' : displayPath;
     this.command = {
-      command: 'gitGraphPlus.openWorktree',
+      command: 'graphx.openWorktree',
       title: 'Open Worktree',
       arguments: [this],
     };

@@ -98,7 +98,7 @@ export function rebaseFeature(ctx: FeatureContext) {
     runClassicRebase: async (message) => {
       const command = buildClassicRebaseCommand(message.payload.base);
       if (!command) { return; }
-      const name = 'Git Graph Next Rebase';
+      const name = 'Graphx Rebase';
       const terminal =
         vscode.window.terminals.find(t => t.name === name && t.exitStatus === undefined)
         ?? vscode.window.createTerminal({ name, cwd: ctx.repoPath });

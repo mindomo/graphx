@@ -102,7 +102,7 @@ describe('TagsViewProvider', () => {
     const items = await new TagsViewProvider(mockSvc({ tags })).getChildren();
     expect(items[0].label).toBe('v1.0');
     expect(items[0].description).toBe('abcdef1234');
-    expect(items[0].command?.command).toBe('gitGraphPlus.showRefInGraph');
+    expect(items[0].command?.command).toBe('graphx.showRefInGraph');
     expect(items[0].command?.arguments).toEqual([{ hash: 'abcdef1234' }]);
     expect(themeId(items[0])).toBe('tag');
   });
@@ -114,7 +114,7 @@ describe('StashesViewProvider', () => {
     const items = await new StashesViewProvider(mockSvc({ stashList })).getChildren();
     expect(items[0].label).toBe('stash@{0}');
     expect(items[0].description).toBe('WIP');
-    expect(items[0].command?.command).toBe('gitGraphPlus.showStashInGraph');
+    expect(items[0].command?.command).toBe('graphx.showStashInGraph');
     expect(items[0].command?.arguments).toEqual([{ stash: stashList[0], index: 0 }]);
   });
 
@@ -209,12 +209,12 @@ describe('StatusBarManager', () => {
   it('creates a right-aligned status item wired to the open command, and disposes it', () => {
     const createFn = vscode.window.createStatusBarItem as unknown as ReturnType<typeof vi.fn>;
     const mgr = new StatusBarManager();
-    expect(createFn).toHaveBeenCalledWith('gitGraphPlus.open', 2 /* Right */, 0);
+    expect(createFn).toHaveBeenCalledWith('graphx.open', 2 /* Right */, 0);
     const item = createFn.mock.results.at(-1)!.value;
-    expect(item.name).toBe('Git Graph Next');
+    expect(item.name).toBe('Graphx');
     expect(item.text).toBe('$(git-merge)');
-    expect(item.command).toBe('gitGraphPlus.open');
-    expect(item.tooltip).toContain('Git Graph Next');
+    expect(item.command).toBe('graphx.open');
+    expect(item.tooltip).toContain('Graphx');
     expect(item.show).toHaveBeenCalled();
     mgr.dispose();
     expect(item.dispose).toHaveBeenCalled();

@@ -38,6 +38,12 @@ export function worktreesFeature(ctx: FeatureContext) {
       const wtUri = vscode.Uri.file(resolved);
       await vscode.commands.executeCommand('vscode.openFolder', wtUri, true);
     },
+
+    revealWorktree: async (message) => {
+      const resolved = ctx.assertSafeArgPath(message.payload.path, 'revealWorktree');
+      // VS Code's own Explorer action: Finder / Explorer / the Linux file manager alike.
+      await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(resolved));
+    },
   } satisfies Partial<HandlerTable>;
 
   return { handlers };

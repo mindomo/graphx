@@ -1,9 +1,12 @@
 import { compareNames } from './fileTree';
+import type { WorktreeInfo } from '../types';
+import { worktreeName } from '../worktree-menu';
 
-// The Branches view's tree: a Local group with the local branches, then one
-// group per remote (sorted by name) with its branches. Slashed names nest in
-// folders. Built once per branch list; opening a group or folder only
-// re-flattens it.
+// The Branches view's tree: with linked worktrees a Worktrees group first (one
+// row per folder, then Add Worktree and, when a folder is gone, Prune), then a
+// Local group with the local branches, then one group per remote (sorted by
+// name) with its branches. Slashed names nest in folders. Built once per branch
+// list; opening a group or folder only re-flattens it.
 
 export interface BranchEntry {
   name: string;
@@ -23,10 +26,21 @@ export interface RemoteEntry {
   pushUrl: string;
 }
 
+export type WorktreeAction = 'addWorktree' | 'pruneWorktrees';
+
 export type BranchNode =
   | { kind: 'group'; id: string; label: string; remote?: RemoteEntry; children: BranchNode[] }
   | { kind: 'folder'; id: string; label: string; children: BranchNode[] }
-  | { kind: 'branch'; id: string; label: string; branch: BranchEntry };
+  | { kind: 'branch'; id: string; label: string; branch: BranchEntry }
+  /** A worktree's folder; `here`: the one this repository is. */
+  | { kind: 'worktree'; id: string; label: string; worktree: WorktreeInfo; here: boolean }
+  | { kind: 'action'; id: string; label: string; icon: string; action: WorktreeAction };
+
+/** A group or folder: a row that opens and closes. */
+export type BranchContainer = Extract<BranchNode, { kind: 'group' | 'folder' }>;
+export const isContainer = (node: BranchNode): node is BranchContainer => node.kind === 'group' || node.kind === 'folder';
+
+export const WORKTREES_GROUP_ID = 'worktrees';
 
 export interface BranchRow {
   node: BranchNode;
@@ -100,7 +114,29 @@ export function buildBranchGroups(branches: readonly BranchEntry[], remotes: rea
   return groups;
 }
 
-/** Whether a node is open before the user opens or closes it: only the Local group. */
+/**
+ * The Worktrees group: every worktree (git's order: the main one first) and the
+ * actions after them; null without linked worktrees. `herePath`: the path of the
+ * worktree this repository is (unknown: the main one).
+ */
+export function buildWorktreeGroup(
+  worktrees: readonly WorktreeInfo[],
+  herePath: string | undefined,
+  labels: { group: string; add: string; prune: string },
+): BranchNode | null {
+  if (worktrees.length < 2) return null;
+  const here = worktrees.find(w => w.path === herePath) ?? worktrees.find(w => w.isMain);
+  const children: BranchNode[] = worktrees.map(w => ({
+    kind: 'worktree', id: `${WORKTREES_GROUP_ID}/w:${w.path}`, label: worktreeName(w.path), worktree: w, here: w === here,
+  }));
+  children.push({ kind: 'action', id: `${WORKTREES_GROUP_ID}/a:add`, label: labels.add, icon: 'add', action: 'addWorktree' });
+  if (worktrees.some(w => w.prunable)) {
+    children.push({ kind: 'action', id: `${WORKTREES_GROUP_ID}/a:prune`, label: labels.prune, icon: 'clear-all', action: 'pruneWorktrees' });
+  }
+  return { kind: 'group', id: WORKTREES_GROUP_ID, label: labels.group, children };
+}
+
+/** Whether a node is open before the user opens or closes it: Local and Worktrees. */
 export function openByDefault(node: BranchNode): boolean {
   return node.kind === 'group' && !node.remote;
 }
@@ -112,7 +148,7 @@ export function flattenBranches(groups: readonly BranchNode[], isOpen: (node: Br
     for (const node of nodes) {
       const index = rows.length;
       rows.push({ node, depth, parent });
-      if (node.kind !== 'branch' && isOpen(node)) walk(node.children, depth + 1, index);
+      if (isContainer(node) && isOpen(node)) walk(node.children, depth + 1, index);
     }
   };
   walk(groups, 0, undefined);
@@ -126,7 +162,7 @@ export function currentBranchAncestors(groups: readonly BranchNode[]): string[] 
     for (const node of nodes) {
       if (node.kind === 'branch') {
         if (node.branch.current && !node.branch.remote) return true;
-      } else {
+      } else if (isContainer(node)) {
         path.push(node.id);
         if (find(node.children)) return true;
         path.pop();

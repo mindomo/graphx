@@ -10,6 +10,7 @@
   import { t } from './lib/i18n/index.svelte';
   import CommitGraph from './components/graph/CommitGraph.svelte';
   import BranchFocusBar from './components/graph/BranchFocusBar.svelte';
+  import AuthorFilterBar from './components/graph/AuthorFilterBar.svelte';
   import BottomPanel from './components/layout/BottomPanel.svelte';
   import Toolbar from './components/layout/Toolbar.svelte';
   import SearchBar from './components/common/SearchBar.svelte';
@@ -574,6 +575,7 @@
         </div>
       {/if}
       <BranchFocusBar />
+      <AuthorFilterBar />
       {#if !bisectMessage}
         <SearchBar
           onResults={handleSearchResults}

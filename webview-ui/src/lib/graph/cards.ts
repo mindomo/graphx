@@ -83,7 +83,7 @@ export function labelCard(ref: Ref, ctx: LabelCardContext, cloudOnly = false): L
         title: ref.name,
         body: t('card.worktreeBody'),
         facts: [{ mark: '⌂', tone: 'muted', text: wt }, ...tracking],
-        hints: [click],
+        hints: [click, { key: t('card.doubleClick'), text: t('card.openWorktree') }, { key: t('card.rightClick'), text: t('card.worktreeMenu') }],
       };
     }
     return {

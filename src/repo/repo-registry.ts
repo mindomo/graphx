@@ -89,11 +89,11 @@ class Entry {
       );
     }
     this.disposables.push(vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('gitGraphPlus.autoRefresh')) {
+      if (e.affectsConfiguration('graphx.autoRefresh')) {
         this.enabled = readAutoRefresh();
         this.state.setLive(this.enabled);
       }
-      if (e.affectsConfiguration('gitGraphPlus.timeout')) this.git.setDefaultTimeout(readTimeoutMs());
+      if (e.affectsConfiguration('graphx.timeout')) this.git.setDefaultTimeout(readTimeoutMs());
       if (e.affectsConfiguration('git.autorefresh') || e.affectsConfiguration('git.untrackedChanges') || e.affectsConfiguration('git.statusLimit')) {
         this.attachGitExtension();
       }
@@ -197,7 +197,7 @@ function gitExtensionUsable(repoPath: string): boolean {
 }
 
 function readAutoRefresh(): boolean {
-  return vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoRefresh', true);
+  return vscode.workspace.getConfiguration('graphx').get<boolean>('autoRefresh', true);
 }
 
 class RepoRegistry {

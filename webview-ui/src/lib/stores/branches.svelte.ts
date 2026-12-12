@@ -19,6 +19,15 @@ class BranchStore {
   private _localBranches = $derived(this.branches.filter((b) => !b.remote));
   private _remoteBranches = $derived(this.branches.filter((b) => !!b.remote));
   private _currentBranch = $derived(this.branches.find((b) => b.current));
+  private _hereWorktree = $derived.by(() => {
+    const local = this.branches.find((b) => b.current && !b.remote);
+    const here = this.head.detached
+      ? this.worktrees.find((w) => w.detached && !!this.head.hash && w.hash === this.head.hash)
+      : local ? this.worktrees.find((w) => !w.detached && w.branch === local.name) : undefined;
+    // Not known yet (no head, unborn branch): the main worktree, as before.
+    return here ?? this.worktrees.find((w) => w.isMain);
+  });
+  private _otherWorktrees = $derived(this.worktrees.filter((w) => w !== this._hereWorktree));
 
   get localBranches(): BranchInfo[] {
     return this._localBranches;
@@ -30,6 +39,21 @@ class BranchStore {
 
   get currentBranch(): BranchInfo | undefined {
     return this._currentBranch;
+  }
+
+  /** The worktree this window shows: the one with HEAD's branch (or, detached, HEAD's commit). */
+  get hereWorktree(): WorktreeInfo | undefined {
+    return this._hereWorktree;
+  }
+
+  /** Every worktree but this window's, the main one included when this window is a linked one. */
+  get otherWorktrees(): WorktreeInfo[] {
+    return this._otherWorktrees;
+  }
+
+  /** The other worktree that has `branch` checked out (so it can't be checked out here). */
+  worktreeOf(branch: string): WorktreeInfo | undefined {
+    return this._otherWorktrees.find((w) => !w.detached && w.branch === branch);
   }
 
   setData(data: BranchData) {

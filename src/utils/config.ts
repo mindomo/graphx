@@ -2,12 +2,12 @@ import * as vscode from 'vscode';
 import { normalizeInteractiveRebaseMode, type InteractiveRebaseMode } from '../git/classic-rebase';
 
 /**
- * Reads the `gitGraphPlus.timeout` setting (in seconds) and returns the
+ * Reads the `graphx.timeout` setting (in seconds) and returns the
  * equivalent in milliseconds for `GitService.setDefaultTimeout`. Falls back to
  * the 60s default when the value is missing or non-positive.
  */
 export function readTimeoutMs(): number {
-  const seconds = vscode.workspace.getConfiguration('gitGraphPlus').get<number>('timeout', 60);
+  const seconds = vscode.workspace.getConfiguration('graphx').get<number>('timeout', 60);
   return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 60000;
 }
 
@@ -15,16 +15,16 @@ export function readTimeoutMs(): number {
 export const DEFAULT_INITIAL_COMMIT_COUNT = 200;
 /** Default number of extra commits fetched each time "Load more" is clicked. */
 export const DEFAULT_LOAD_MORE_COMMIT_COUNT = 50;
-/** Default for `gitGraphPlus.autoLoadHistory`: on, so scrolling loads history. */
+/** Default for `graphx.autoLoadHistory`: on, so scrolling loads history. */
 export const DEFAULT_AUTO_LOAD_HISTORY = true;
 
 function readPositiveIntSetting(key: string, fallback: number): number {
-  const raw = vscode.workspace.getConfiguration('gitGraphPlus').get<number>(key, fallback);
+  const raw = vscode.workspace.getConfiguration('graphx').get<number>(key, fallback);
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : fallback;
 }
 
 /**
- * Reads `gitGraphPlus.initialCommitCount` — how many commits to load when the
+ * Reads `graphx.initialCommitCount` — how many commits to load when the
  * graph first renders (and on refresh). Falls back to 200 when unset/invalid.
  */
 export function readInitialCommitCount(): number {
@@ -32,7 +32,7 @@ export function readInitialCommitCount(): number {
 }
 
 /**
- * Reads `gitGraphPlus.loadMoreCommitCount` — how many additional commits each
+ * Reads `graphx.loadMoreCommitCount` — how many additional commits each
  * "Load more" click fetches. Falls back to 50 when unset/invalid.
  */
 export function readLoadMoreCommitCount(): number {
@@ -40,64 +40,64 @@ export function readLoadMoreCommitCount(): number {
 }
 
 /**
- * Reads `gitGraphPlus.autoLoadHistory` — whether scrolling near the bottom of
+ * Reads `graphx.autoLoadHistory` — whether scrolling near the bottom of
  * the graph automatically fetches the next chunk (issue #61). Falls back to
  * the default (on) when unset or not a boolean.
  */
 export function readAutoLoadHistory(): boolean {
   const raw = vscode.workspace
-    .getConfiguration('gitGraphPlus')
+    .getConfiguration('graphx')
     .get<boolean>('autoLoadHistory', DEFAULT_AUTO_LOAD_HISTORY);
   return typeof raw === 'boolean' ? raw : DEFAULT_AUTO_LOAD_HISTORY;
 }
 
-/** `gitGraphPlus.bundleParallelLines` — squeeze idle parallel graph lines (lane-bundling.ts). Default on. */
+/** `graphx.bundleParallelLines` — squeeze idle parallel graph lines (lane-bundling.ts). Default on. */
 export function readBundleParallelLines(): boolean {
-  const raw = vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('bundleParallelLines', true);
+  const raw = vscode.workspace.getConfiguration('graphx').get<boolean>('bundleParallelLines', true);
   return typeof raw === 'boolean' ? raw : true;
 }
 
 export type CommitDetailsTab = 'commit' | 'changes';
 
 /**
- * Reads `gitGraphPlus.commitDetails.defaultTab` — the tab the details panel
+ * Reads `graphx.commitDetails.defaultTab` — the tab the details panel
  * opens on when a commit is selected (issue #72). Anything but `'changes'`
  * falls back to the default, `'commit'`.
  */
 export function readCommitDetailsDefaultTab(): CommitDetailsTab {
-  const raw = vscode.workspace.getConfiguration('gitGraphPlus').get<string>('commitDetails.defaultTab', 'commit');
+  const raw = vscode.workspace.getConfiguration('graphx').get<string>('commitDetails.defaultTab', 'commit');
   return raw === 'changes' ? 'changes' : 'commit';
 }
 
 /**
- * Reads `gitGraphPlus.showReflogCommits` — whether the graph also shows
+ * Reads `graphx.showReflogCommits` — whether the graph also shows
  * commits only the HEAD/local-branch reflogs remember (issue #64). Off by
  * default; anything but a boolean `true` counts as off.
  */
-/** gitGraphPlus.showSignatureStatus: show signature icons in the graph (default on). */
+/** graphx.showSignatureStatus: show signature icons in the graph (default on). */
 export function readShowSignatureStatus(): boolean {
-  return vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('showSignatureStatus', true) !== false;
+  return vscode.workspace.getConfiguration('graphx').get<boolean>('showSignatureStatus', true) !== false;
 }
 
 export function readShowReflogCommits(): boolean {
-  return vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('showReflogCommits', false) === true;
+  return vscode.workspace.getConfiguration('graphx').get<boolean>('showReflogCommits', false) === true;
 }
 
 /**
- * Reads `gitGraphPlus.interactiveRebase.mode` — whether interactive rebase
+ * Reads `graphx.interactiveRebase.mode` — whether interactive rebase
  * opens the GUI editor (`ui`, default) or runs classic `git rebase -i` in the
  * integrated terminal (`classic`).
  */
 export function readInteractiveRebaseMode(): InteractiveRebaseMode {
   return normalizeInteractiveRebaseMode(
-    vscode.workspace.getConfiguration('gitGraphPlus').get<string>('interactiveRebase.mode', 'ui'),
+    vscode.workspace.getConfiguration('graphx').get<string>('interactiveRebase.mode', 'ui'),
   );
 }
 
 /** Line style used when drawing the commit graph. */
 export type GraphStyle = 'rounded' | 'angular';
 
-/** Default value of `gitGraphPlus.graphStyle`. */
+/** Default value of `graphx.graphStyle`. */
 export const DEFAULT_GRAPH_STYLE: GraphStyle = 'rounded';
 
 /** Maps any raw setting value to a supported graph style (`rounded` fallback). */
@@ -106,18 +106,18 @@ export function normalizeGraphStyle(value: unknown): GraphStyle {
 }
 
 /**
- * Reads `gitGraphPlus.graphStyle` — `rounded` (default) draws smooth curves,
+ * Reads `graphx.graphStyle` — `rounded` (default) draws smooth curves,
  * `angular` draws straight lines with right-angled elbows. Falls back to
  * `rounded` when unset or invalid.
  */
 export function readGraphStyle(): GraphStyle {
   return normalizeGraphStyle(
-    vscode.workspace.getConfiguration('gitGraphPlus').get<string>('graphStyle', DEFAULT_GRAPH_STYLE),
+    vscode.workspace.getConfiguration('graphx').get<string>('graphStyle', DEFAULT_GRAPH_STYLE),
   );
 }
 
 /**
- * Reads `gitGraphPlus.diffEncoding` for a repository — the encoding used to
+ * Reads `graphx.diffEncoding` for a repository — the encoding used to
  * decode diff/file content that is not valid UTF-8 (issue #101). `auto` (the
  * default) follows VS Code's `files.encoding` for that folder. The raw name is
  * returned; `GitService.setFallbackEncoding` maps it and ignores UTF-8 or
@@ -125,7 +125,7 @@ export function readGraphStyle(): GraphStyle {
  */
 export function readDiffEncoding(repoPath: string): string {
   const scope = vscode.Uri.file(repoPath);
-  const raw = vscode.workspace.getConfiguration('gitGraphPlus', scope).get<string>('diffEncoding', 'auto');
+  const raw = vscode.workspace.getConfiguration('graphx', scope).get<string>('diffEncoding', 'auto');
   const value = typeof raw === 'string' ? raw.trim() : '';
   if (value && value.toLowerCase() !== 'auto') return value;
   return vscode.workspace.getConfiguration('files', scope).get<string>('encoding', 'utf8') ?? 'utf8';
@@ -137,13 +137,13 @@ export type AvatarMode = 'online' | 'local' | 'off';
 const AVATAR_MODES: readonly AvatarMode[] = ['online', 'local', 'off'];
 
 /**
- * Reads `gitGraphPlus.avatars`. Until the user sets it, the deprecated
- * `gitGraphPlus.showAvatars: false` it replaced still maps to `off`, so
+ * Reads `graphx.avatars`. Until the user sets it, the deprecated
+ * `graphx.showAvatars: false` it replaced still maps to `off`, so
  * people who had turned avatars off don't get them back on upgrade. An
  * unknown value falls back to the `online` default.
  */
 export function readAvatarMode(): AvatarMode {
-  const cfg = vscode.workspace.getConfiguration('gitGraphPlus');
+  const cfg = vscode.workspace.getConfiguration('graphx');
   const scope = cfg.inspect<string>('avatars');
   const explicit = scope?.globalValue !== undefined
     || scope?.workspaceValue !== undefined
@@ -166,14 +166,14 @@ export interface DateFormatSettings {
 }
 
 /**
- * Reads `gitGraphPlus.dateType` (`absolute` | `relative`),
- * `gitGraphPlus.dateFormat` (`default` | `custom`, for absolute dates),
- * `gitGraphPlus.dateFormatPattern` (used when `custom`) and
- * `gitGraphPlus.dateLocale` (BCP 47 tag; empty = VS Code's default).
+ * Reads `graphx.dateType` (`absolute` | `relative`),
+ * `graphx.dateFormat` (`default` | `custom`, for absolute dates),
+ * `graphx.dateFormatPattern` (used when `custom`) and
+ * `graphx.dateLocale` (BCP 47 tag; empty = VS Code's default).
  * Unknown values fall back to `absolute` / `default`.
  */
 export function readDateFormat(): DateFormatSettings {
-  const config = vscode.workspace.getConfiguration('gitGraphPlus');
+  const config = vscode.workspace.getConfiguration('graphx');
   const pattern = config.get<string>('dateFormatPattern', '');
   const locale = config.get<string>('dateLocale', '');
   return {
@@ -185,10 +185,10 @@ export function readDateFormat(): DateFormatSettings {
 }
 
 /**
- * Reads `gitGraphPlus.autoWriteCommitGraph` — whether the graph may write the
+ * Reads `graphx.autoWriteCommitGraph` — whether the graph may write the
  * repository's commit-graph file in the background so large histories load
  * fast. On unless explicitly turned off.
  */
 export function readAutoWriteCommitGraph(): boolean {
-  return vscode.workspace.getConfiguration('gitGraphPlus').get<boolean>('autoWriteCommitGraph', true) !== false;
+  return vscode.workspace.getConfiguration('graphx').get<boolean>('autoWriteCommitGraph', true) !== false;
 }

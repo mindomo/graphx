@@ -23,7 +23,9 @@
   import CommitGraph from './components/graph/CommitGraph.svelte';
   import ScopeBar from './components/sidebar/ScopeBar.svelte';
   import IncomingBar from './components/sidebar/IncomingBar.svelte';
+  import AuthorFilterBar from './components/graph/AuthorFilterBar.svelte';
   import InlineFiles from './components/sidebar/InlineFiles.svelte';
+  import CommitSummary from './components/sidebar/CommitSummary.svelte';
   import PanelIcon from './components/sidebar/PanelIcon.svelte';
   import { groupedPath, type ChangedFile, type FileGroup } from './components/sidebar/FileTreeList.svelte';
   import { commitStatsStore, type FileLineStats } from './lib/stores/commit-stats.svelte';
@@ -32,8 +34,22 @@
   import SharedModals from './components/layout/SharedModals.svelte';
   import { onAnyMessage, request, type HostMessage } from './lib/host';
   import type { CommitGraphData } from './lib/types';
+  import { graphColorsStore } from './lib/stores/graph-colors.svelte';
+  import { refLaneColors } from './lib/graph/lane-colors';
 
   const vscode = getVsCodeApi();
+
+  // The Branches view colours its rows like the picker: with this graph's lane colours.
+  // An author's list has no lanes, and an empty log is only loading: keep the last ones.
+  let sentLaneColors = '';
+  $effect(() => {
+    if (commitStore.authorFilter || commitStore.commits.length === 0) return;
+    const colors = refLaneColors(commitStore.commits, commitStore.dots, graphColorsStore.palette);
+    const json = JSON.stringify(colors);
+    if (json === sentLaneColors) return;
+    sentLaneColors = json;
+    vscode.postMessage({ type: 'laneColors', payload: { colors } });
+  });
 
   // The commit whose files show under its row; null: none. Working Changes (UNCOMMITTED) has
   // its files in two groups, staged and not, as in Source Control.
@@ -352,6 +368,7 @@
   {/if}
   <ScopeBar onJump={showInGraph} onCompare={startCompare} />
   <IncomingBar onShow={showInGraph} />
+  <AuthorFilterBar compact />
   {#if compare}
     {@const cmp = compare}
     <div class="compare-area" style="height: {compareHeight + 8}px;">
@@ -423,6 +440,13 @@
             <span class="max-hash">{shortHash(view.hash)}</span>
             <span class="max-subject">{subject}</span>
           </span>
+        {/if}
+      {/snippet}
+      {#snippet details()}
+        <!-- Who, when and the hash (the subject is on the row above); the whole message on demand. -->
+        {@const commit = working ? undefined : commitStore.getCommit(view.hash)}
+        {#if commit}
+          <CommitSummary {commit} onOpenCommit={(hash) => { showInGraph(hash); showFiles(hash); }} />
         {/if}
       {/snippet}
       {#snippet actions()}

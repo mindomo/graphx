@@ -44,6 +44,12 @@ function fakeGit(branches: unknown[] = [{ name: 'main', current: true, ahead: 0,
   return {
     branches: vi.fn(async () => branches),
     remotes: vi.fn(async () => [{ name: 'origin', fetchUrl: 'f', pushUrl: 'p' }]),
+    tags: vi.fn(async () => [{ name: 'v2' }, { name: 'v1' }]),
+    worktreeList: vi.fn(async () => [
+      { path: '/repo', hash: 'h', branch: 'main', detached: false, locked: false, prunable: false, isMain: true },
+      { path: '/wt', hash: 'h2', branch: 'topic', detached: false, locked: false, prunable: false, isMain: false },
+      { path: '/wt2', hash: 'h3', branch: '', detached: true, locked: false, prunable: false, isMain: false },
+    ]),
   } as unknown as GitService & Record<string, ReturnType<typeof vi.fn>>;
 }
 
@@ -97,7 +103,67 @@ describe('BranchesWebview', () => {
     expect(v.ofType('branches')[0].payload).toMatchObject({ branches: [{ name: 'main' }], remotes: [{ name: 'origin' }] });
     expect(v.ofType('compare')).toEqual([{ type: 'compare', payload: null }]);
     expect(git.branches).toHaveBeenCalledTimes(1); // the prefetched data is reused
-    expect(H.executed).toContainEqual(['setContext', 'gitGraphPlus.currentBranchHasUpstream', true]);
+    expect(H.executed).toContainEqual(['setContext', 'graphx.currentBranchHasUpstream', true]);
+  });
+
+  it('sends the linked worktrees\' branches with the branches', async () => {
+    const p = new BranchesWebview(extUri, fakeGit());
+    const v = fakeView();
+    p.resolveWebviewView(v.view as never);
+    v.send({ type: 'ready' });
+    await flush();
+    expect(v.ofType('branches')[0].payload).toMatchObject({ worktrees: { topic: '/wt' } });
+    expect(Object.keys((v.ofType('branches')[0].payload as { worktrees: object }).worktrees)).toEqual(['topic']);
+  });
+
+  it('sends every worktree and which one this repository is; another one\'s branches, the main one\'s included', async () => {
+    const git = Object.assign(fakeGit(), { rootPath: '/wt' });
+    const p = new BranchesWebview(extUri, git);
+    const v = fakeView();
+    p.resolveWebviewView(v.view as never);
+    v.send({ type: 'ready' });
+    await flush();
+    const payload = v.ofType('branches')[0].payload as { worktrees: object; worktreeList: Array<{ path: string }>; hereWorktree: string };
+    expect(payload.worktreeList.map(w => w.path)).toEqual(['/repo', '/wt', '/wt2']);
+    expect(payload.hereWorktree).toBe('/wt');
+    expect(payload.worktrees).toEqual({ main: '/repo' });
+    expect(v.ofType('branches')[0].payload).toMatchObject({ tags: ['v2', 'v1'] });
+  });
+
+  it('opens the page’s compare picker only when it is shown and loaded', async () => {
+    const p = new BranchesWebview(extUri, fakeGit());
+    expect(p.openComparePicker('main')).toBe(false); // no view
+    const v = fakeView();
+    p.resolveWebviewView(v.view as never);
+    expect(p.openComparePicker('main')).toBe(false); // not loaded
+    v.send({ type: 'ready' });
+    await flush();
+    expect(p.openComparePicker('main')).toBe(true);
+    expect(v.ofType('pickCompare')).toEqual([{ type: 'pickCompare', payload: { base: 'main' } }]);
+    v.setVisible(false);
+    expect(p.openComparePicker('main')).toBe(false);
+  });
+
+  it('passes the sidebar graph\'s lane colours on, again to a re-created page, and forgets them on a repo switch', async () => {
+    const p = new BranchesWebview(extUri, fakeGit());
+    const v = fakeView();
+    p.resolveWebviewView(v.view as never);
+    v.send({ type: 'ready' });
+    await flush();
+    expect(v.ofType('laneColors')).toEqual([{ type: 'laneColors', payload: { colors: {} } }]);
+    p.setLaneColors({ main: '#63b0f4' });
+    p.setLaneColors({ main: '#63b0f4' }); // unchanged: not sent again
+    expect(v.ofType('laneColors')).toHaveLength(2);
+    expect(v.ofType('laneColors')[1].payload).toEqual({ colors: { main: '#63b0f4' } });
+
+    const v2 = fakeView();
+    p.resolveWebviewView(v2.view as never);
+    v2.send({ type: 'ready' });
+    await flush();
+    expect(v2.ofType('laneColors')).toEqual([{ type: 'laneColors', payload: { colors: { main: '#63b0f4' } } }]);
+
+    p.setGitService(fakeGit());
+    expect(v2.ofType('laneColors').at(-1)!.payload).toEqual({ colors: {} });
   });
 
   it('a refresh with the same branches (a background build) sends nothing; a change is sent', async () => {
@@ -133,7 +199,7 @@ describe('BranchesWebview', () => {
   it('a gone upstream counts as none (Publish instead of Push)', async () => {
     const p = new BranchesWebview(extUri, fakeGit([{ name: 'x', current: true, ahead: 0, behind: 0, hash: 'h', upstream: 'origin/x', upstreamGone: true }]));
     await p.refresh();
-    expect(H.executed).toContainEqual(['setContext', 'gitGraphPlus.currentBranchHasUpstream', false]);
+    expect(H.executed).toContainEqual(['setContext', 'graphx.currentBranchHasUpstream', false]);
   });
 
   it('shows the load error only when nothing was loaded before', async () => {
@@ -156,16 +222,19 @@ describe('BranchesWebview', () => {
     v.send({ type: 'selectBranch', payload: null });
     expect(p.selectedBranch).toBeNull();
     v.send({ type: 'showRefInGraph', payload: { hash: 'abc' } });
-    expect(H.executed).toContainEqual(['gitGraphPlus.showRefInGraph', { hash: 'abc' }]);
+    expect(H.executed).toContainEqual(['graphx.showRefInGraph', { hash: 'abc' }]);
     v.send({ type: 'openRemoteInBrowser', payload: { name: 'origin' } });
-    expect(H.executed).toContainEqual(['gitGraphPlus.openRemoteInBrowser', { remote: { name: 'origin' } }]);
+    expect(H.executed).toContainEqual(['graphx.openRemoteInBrowser', { remote: { name: 'origin' } }]);
 
-    const handlers = { openDiff: vi.fn(), openFile: vi.fn() };
+    const handlers = { openDiff: vi.fn(), openFile: vi.fn(), start: vi.fn() };
     p.setCompareHandlers(handlers);
     v.send({ type: 'openCompareDiff', payload: { path: 'a.ts', oldPath: 'o.ts' } });
     v.send({ type: 'openCompareFile', payload: { path: 'a.ts' } });
+    v.send({ type: 'compareRefs', payload: { base: 'main', compare: 'origin/main' } });
+    v.send({ type: 'compareRefs', payload: { base: 'main' } });
     expect(handlers.openDiff).toHaveBeenCalledWith('a.ts', 'o.ts');
     expect(handlers.openFile).toHaveBeenCalledWith('a.ts');
+    expect(handlers.start.mock.calls).toEqual([['main', 'origin/main']]);
   });
 
   it('sends the comparison, its line counts and the followed diff, dropping stale ones', async () => {
@@ -211,11 +280,17 @@ describe('BranchesWebview', () => {
     v.send({ type: 'runCommand', payload: { command: 'removeRemote', remote: { name: 'origin' } } });
     v.send({ type: 'runCommand', payload: { command: 'createBranch' } });
     v.send({ type: 'runCommand', payload: { command: 'workbench.action.quit' } });
+    v.send({ type: 'runCommand', payload: { command: 'openWorktree', worktree: { path: '/wt', branch: '' } } });
+    v.send({ type: 'runCommand', payload: { command: 'removeWorktreeInGraphView', worktree: { path: '/wt', branch: 'topic' } } });
+    v.send({ type: 'runCommand', payload: { command: 'addWorktreeInGraphView' } });
     expect(H.executed).toEqual([
-      ['gitGraphPlus.checkoutBranch', { branch: { name: 'dev' } }],
-      ['gitGraphPlus.deleteRemoteBranch', { branch: { name: 'origin/x', remote: 'origin' } }],
-      ['gitGraphPlus.removeRemote', { remote: { name: 'origin' } }],
-      ['gitGraphPlus.createBranch', undefined],
+      ['graphx.checkoutBranch', { branch: { name: 'dev' } }],
+      ['graphx.deleteRemoteBranch', { branch: { name: 'origin/x', remote: 'origin' } }],
+      ['graphx.removeRemote', { remote: { name: 'origin' } }],
+      ['graphx.createBranch', undefined],
+      ['graphx.openWorktree', { worktree: { path: '/wt', branch: '' } }],
+      ['graphx.removeWorktreeInGraphView', { worktree: { path: '/wt', branch: 'topic' } }],
+      ['graphx.addWorktreeInGraphView', undefined],
     ]);
   });
 
@@ -228,7 +303,7 @@ describe('BranchesWebview', () => {
     v.send({ type: 'compareBack' });
     v.send({ type: 'setCompareViewMode', payload: { mode: 'list' } });
     v.send({ type: 'setCompareViewMode', payload: { mode: 'tree' } });
-    expect(H.executed).toEqual([['gitGraphPlus.compareBack'], ['gitGraphPlus.changesViewAsList'], ['gitGraphPlus.changesViewAsTree']]);
+    expect(H.executed).toEqual([['graphx.compareBack'], ['graphx.changesViewAsList'], ['graphx.changesViewAsTree']]);
   });
 
   it('reports visibility', () => {
@@ -243,6 +318,18 @@ describe('BranchesWebview', () => {
     v.dispose();
     expect(p.visible).toBe(false);
     expect(() => p.dispose()).not.toThrow();
+  });
+
+  it('reports itself shown when VS Code creates it (Show Branches View), and again when re-created after a hide', () => {
+    const p = new BranchesWebview(extUri, fakeGit());
+    const seen: boolean[] = [];
+    p.onDidChangeVisibility(x => seen.push(x));
+    const v = fakeView();
+    p.resolveWebviewView(v.view as never);
+    expect(seen).toEqual([true]);
+    v.dispose(); // Hide Branches View (removeView)
+    p.resolveWebviewView(fakeView().view as never);
+    expect(seen).toEqual([true, false, true]);
   });
 
   it('switching repos forgets the selection and reloads', async () => {

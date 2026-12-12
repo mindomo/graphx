@@ -50,7 +50,7 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, b
   <meta http-equiv="Content-Security-Policy" content="${webviewCsp(webview.cspSource, nonce)}">
   <link rel="stylesheet" href="${codiconUri}">
   <link rel="stylesheet" href="${styleUri}">
-  <title>Git Graph Next</title>
+  <title>Graphx</title>
 </head>
 <body>
   <div id="app"></div>

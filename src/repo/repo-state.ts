@@ -383,7 +383,7 @@ export class RepoState {
 
   private emit(change: RepoChange): void {
     for (const l of [...this.listeners]) {
-      try { l(change); } catch (err) { console.warn('Git Graph Next: repo listener failed:', err); }
+      try { l(change); } catch (err) { console.warn('Graphx: repo listener failed:', err); }
     }
   }
 }

@@ -8,7 +8,6 @@ import { uiStore } from '../../../lib/stores/ui.svelte';
 import { signatureStore } from '../../../lib/stores/signatures.svelte';
 import { avatarStore } from '../../../lib/stores/avatars.svelte';
 import { modalStore } from '../../../lib/stores/modals.svelte';
-import { i18n } from '../../../lib/i18n/index.svelte';
 import type { Commit, CommitGraphData } from '../../../lib/types';
 import { answerRpc, rpcCalls } from '../../../__tests__/rpc';
 import { INCOMING_COLOR, OUTGOING_COLOR, type AvatarOp, type CircleOp, type SceneOp } from '../../../lib/graph/scene';
@@ -1073,6 +1072,32 @@ describe('Checkout Commit context menu (#75)', () => {
     expect(document.querySelector('.modal')).toBeNull();
   });
 
+  it('double-clicking the label of a branch checked out in another worktree opens that worktree', async () => {
+    const head = makeCommit('b'.repeat(40), 'latest', [HASH]);
+    head.refs = [{ type: 'head', name: 'feature' }];
+    const other = makeCommit(HASH, 'older');
+    other.refs = [{ type: 'branch', name: 'main' }];
+    commitStore.setData(makeGraphData([head, other]));
+    branchStore.branches = [
+      { name: 'feature', current: true, ahead: 0, behind: 0, hash: head.hash },
+      { name: 'main', current: false, ahead: 0, behind: 0, hash: HASH },
+    ];
+    // This window is the linked worktree; main is checked out in the main one.
+    branchStore.worktrees = [
+      { path: '/src/repo', branch: 'main', hash: HASH, detached: false, locked: false, prunable: false, isMain: true },
+      { path: '/src/repo-feature', branch: 'feature', hash: head.hash, detached: false, locked: false, prunable: false, isMain: false },
+    ];
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const badge = Array.from(container.querySelectorAll<HTMLElement>('.ref-badge'))
+      .find(el => (el.textContent ?? '').trim() === 'main')!;
+    globalThis.__postedMessages = [];
+    await fireEvent.dblClick(badge);
+    await tick();
+    expect(checkoutMessages()).toEqual([]);
+    expect(globalThis.__postedMessages.map(m => m.data)).toContainEqual({ type: 'openWorktreeInNewWindow', payload: { path: '/src/repo' } });
+  });
+
   it('double-clicking a tag label asks for confirmation when the tree is dirty', async () => {
     const head = makeCommit('b'.repeat(40), 'latest', [HASH]);
     head.refs = [{ type: 'head', name: 'main' }];
@@ -1339,7 +1364,7 @@ describe('CommitGraph simplify and collapsible merges (#95)', () => {
       .map(el => (el.textContent ?? '').trim());
   }
 
-  it('offers only "Collapse All Merges" while a merge is expanded, in a merge group above Save Patch', async () => {
+  it('offers only "Collapse All Merges" while a merge is expanded, in a merge group of its own', async () => {
     setupMerge('expanded');
     const { container } = render(CommitGraph, {});
     await tick();
@@ -1347,7 +1372,7 @@ describe('CommitGraph simplify and collapsible merges (#95)', () => {
     expect(labels).toContain('Collapse Merge');
     expect(labels).not.toContain('Expand All Merges');
     const one = labels.indexOf('Collapse Merge');
-    expect(labels.slice(one, one + 4)).toEqual(['Collapse Merge', 'Collapse All Merges', '', i18n.t('graph.savePatch')]);
+    expect(labels.slice(one, one + 3)).toEqual(['Collapse Merge', 'Collapse All Merges', '']);
     const item = Array.from(container.querySelectorAll<HTMLElement>('*'))
       .find(el => el.children.length === 0 && (el.textContent ?? '').trim() === 'Collapse All Merges')!;
     await fireEvent.click(item);
@@ -1772,7 +1797,7 @@ describe('CommitGraph compact layout (sidebar)', () => {
     const leaves = await openMenu(container, 1);
     const labels = leaves.map(el => (el.textContent ?? '').trim());
     expect(labels).not.toContain('Compare to Local Changes');
-    const open = leaves.find(el => el.textContent?.trim() === 'Open in Git Graph Next Editor')!;
+    const open = leaves.find(el => el.textContent?.trim() === 'Open in Graphx Editor')!;
     await fireEvent.click(open);
     expect(posted().at(-1)).toEqual({ type: 'openInEditorGraph', payload: { hash: 'h1' } });
   });
@@ -1969,6 +1994,72 @@ describe('CommitGraph in the sidebar: to push / to pull, labels, a commit\'s fil
     expect(ringCount()).toBe(0);
   });
 
+  it('resting on a line shows the card of the branch it belongs to and lights the line up', async () => {
+    // Two branches from one base: feature/x on lane 10, main (checked out) on lane 22.
+    const feature = makeCommit('f1', 'feature work', ['b0']);
+    feature.refs = [{ type: 'branch', name: 'feature/x' }];
+    const main = makeCommit('m1', 'main work', ['b0']);
+    main.refs = [{ type: 'head', name: 'main' }];
+    const base = makeCommit('b0', 'base');
+    commitStore.setData({
+      commits: [feature, main, base],
+      paths: [
+        { points: [{ x: 10, y: 0.5 }, { x: 10, y: 2.5 }], color: 0 },
+        { points: [{ x: 22, y: 1.5 }, { x: 22, y: 2 }, { x: 10, y: 2.5 }], color: 1 },
+      ],
+      links: [],
+      dots: [
+        { center: { x: 10, y: 0.5 }, color: 0, type: 'default', localOnly: false, remoteTip: false },
+        { center: { x: 22, y: 1.5 }, color: 1, type: 'head', localOnly: false, remoteTip: false },
+        { center: { x: 10, y: 2.5 }, color: 0, type: 'default', localOnly: false, remoteTip: false },
+      ],
+      commitLeftMargin: [36, 36, 36],
+      hasMore: false,
+      currentLimit: 1000,
+    });
+    branchStore.branches = [
+      { name: 'main', current: true, ahead: 0, behind: 0, hash: 'm1' },
+      { name: 'feature/x', current: false, ahead: 0, behind: 0, hash: 'f1' },
+    ];
+    const { container } = render(CommitGraph, { compact: true });
+    await tick();
+    // Each lane's pixel x, from where its line starts in the drawn scene.
+    const startX = (y: number) => {
+      const d = lastScene().find(op => op.kind === 'stroke' && new RegExp(`^M \\S+ ${y} `).test(op.d));
+      return Number((d as { d: string }).d.split(' ')[1]);
+    };
+    const featureX = startX(11), mainX = startX(33);
+    const surface = container.querySelector('.scroll-content')!;
+    const ringCount = () => lastScene().filter(op => op.kind === 'circle' && op.fill === null && op.r === 8).length;
+    const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+    // On main's line, below its node (row 1 is 22..44 px; the node is at 33).
+    await fireEvent.pointerMove(surface, { clientX: mainX, clientY: 42 });
+    await wait(450);
+    await tick();
+    let cardEl = document.querySelector('.hover-card');
+    expect(cardEl?.textContent).toContain('main');
+    expect(cardEl?.textContent).toContain('Current branch');
+    // Not what clicking a label does: the line isn't a label.
+    expect(cardEl?.querySelector('.card-hints')).toBeNull();
+    expect(ringCount()).toBe(1);
+
+    // Across to feature/x's line on the same row: the card follows at once.
+    await fireEvent.pointerMove(surface, { clientX: featureX, clientY: 40 });
+    await wait(10);
+    await tick();
+    cardEl = document.querySelector('.hover-card');
+    expect(cardEl?.textContent).toContain('feature/x');
+    expect(cardEl?.textContent).toContain('Local branch');
+
+    // Off the lines (over the message): it closes.
+    await fireEvent.pointerMove(surface, { clientX: 300, clientY: 40 });
+    await wait(200);
+    await tick();
+    expect(document.querySelector('.hover-card')).toBeNull();
+    expect(ringCount()).toBe(0);
+  });
+
   it('opens the files under the row on a click, moves the rows below down, and closes them with ← or Escape', async () => {
     const { up, local } = setupDiverged();
     const onCommitOpen = vi.fn();
@@ -1985,7 +2076,7 @@ describe('CommitGraph in the sidebar: to push / to pull, labels, a commit\'s fil
     expect(container.querySelector('.expanded-panel .probe')).not.toBeNull();
     const top = (hash: string) => parseFloat(container.querySelector<HTMLElement>(`.commit-row[data-hash="${hash}"]`)!.style.top);
     expect(top(up.hash)).toBe(0);
-    expect(top(local.hash)).toBe(22 + 100 + 8);
+    expect(top(local.hash)).toBe(22 + 100);
     expect(container.querySelector('.commit-row[data-hash="u1"]')!.getAttribute('aria-expanded')).toBe('true');
 
     await fireEvent.keyDown(window, { key: 'ArrowLeft' });
@@ -1997,5 +2088,114 @@ describe('CommitGraph in the sidebar: to push / to pull, labels, a commit\'s fil
     uiStore.selectCommit(local.hash);
     await fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(onCommitOpen).toHaveBeenLastCalledWith(local.hash);
+  });
+});
+
+describe('CommitGraph author filter', () => {
+  const jane = (hash: string, subject: string, parents: string[] = []) => {
+    const c = makeCommit(hash, subject, parents);
+    c.author = { name: 'Jane', email: 'jane@x.com', date: '2024-01-01T00:00:00+00:00' };
+    return c;
+  };
+  const getLogs = () => globalThis.__postedMessages
+    .map(m => m.data as { type: string; payload?: Record<string, unknown> })
+    .filter(d => d.type === 'getLog');
+
+  beforeEach(() => {
+    globalThis.__postedMessages = [];
+    commitStore.currentLimit = 500;
+  });
+  afterEach(() => {
+    commitStore.setData({ commits: [] });
+    vi.useRealTimers();
+  });
+
+  it('Alt+click on a node lists only its author, instead of selecting the row', async () => {
+    vi.useFakeTimers();
+    commitStore.setData(makeGraphData([jane('h2', 'second', ['h1']), makeCommit('h1', 'first')]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    await hoverRow(container, 0);
+    await fireEvent.click(container.querySelector<HTMLElement>('.node-hit')!, { altKey: true });
+    vi.advanceTimersByTime(500);
+    expect(uiStore.selectedCommitHash).toBeNull();
+    expect(getLogs()).toEqual([{ type: 'getLog', payload: { limit: 1000, author: { name: 'Jane', email: 'jane@x.com' }, keepFilters: true } }]);
+    expect(commitStore.loading).toBe(true);
+  });
+
+  it('lists the commits without the lane layer while the filter is on', async () => {
+    const commits = [jane('h3', 'third', ['x']), jane('h1', 'first', ['y'])];
+    commits[0].refs = [{ type: 'head', name: 'main' }];
+    commitStore.setData({ commits, paths: [], links: [], dots: [], commitLeftMargin: [], authorFilter: { name: 'Jane', email: 'jane@x.com' } });
+    const { container } = render(CommitGraph, {});
+    await tick();
+    expect(container.querySelector('canvas.graph-lines')).toBeNull();
+    const rows = container.querySelectorAll<HTMLElement>('.commit-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector<HTMLElement>('.col-message')!.style.paddingLeft).toBe('10px');
+    // Rows whose parents aren't listed are not dimmed as "another branch".
+    expect(container.querySelectorAll('.commit-row.other-branch')).toHaveLength(0);
+
+    // Back to the graph: the lane layer returns.
+    commitStore.setData(makeGraphData([makeCommit('h1', 'first')]));
+    await tick();
+    expect(container.querySelector('canvas.graph-lines')).not.toBeNull();
+  });
+
+  it('the menu offers the author\'s commits, and everyone\'s again while they are listed', async () => {
+    commitStore.setData(makeGraphData([jane('h1', 'first')]));
+    const { container } = render(CommitGraph, {});
+    await tick();
+    const openMenu = async () => {
+      await fireEvent.contextMenu(container.querySelector<HTMLElement>('.commit-row')!, { clientX: 10, clientY: 10 });
+      await tick();
+      return Array.from(container.querySelectorAll<HTMLElement>('*')).filter(el => el.children.length === 0);
+    };
+    let item = (await openMenu()).find(el => el.textContent?.trim() === 'Show Only Commits by Jane')!;
+    expect(item).toBeDefined();
+    await fireEvent.click(item);
+    expect(getLogs().at(-1)!.payload!.author).toEqual({ name: 'Jane', email: 'jane@x.com' });
+
+    commitStore.setData({ commits: [jane('h1', 'first')], authorFilter: { name: 'Jane', email: 'jane@x.com' } });
+    await tick();
+    item = (await openMenu()).find(el => el.textContent?.trim() === 'Show Commits by Everyone')!;
+    expect(item).toBeDefined();
+    await fireEvent.click(item);
+    expect(getLogs().at(-1)!.payload!.author).toBeNull();
+  });
+
+  it('in the sidebar, Alt+click on the picture filters, and the author card has the same button', async () => {
+    vi.useFakeTimers();
+    commitStore.setData(makeGraphData([jane('h1', 'first')]));
+    const { container } = render(CommitGraph, { compact: true });
+    await tick();
+    const pic = container.querySelector<HTMLElement>('.avatar-hit')!;
+    await fireEvent.click(pic, { altKey: true });
+    expect(getLogs()).toHaveLength(1);
+    expect(getLogs()[0].payload!.author).toEqual({ name: 'Jane', email: 'jane@x.com' });
+
+    // The filter answered with a payload: the same author is now listed.
+    commitStore.setData({ commits: [jane('h1', 'first')], authorFilter: { name: 'Jane', email: 'jane@x.com' } });
+    await tick();
+    await fireEvent.pointerEnter(container.querySelector<HTMLElement>('.avatar-hit')!);
+    vi.advanceTimersByTime(1000);
+    await tick();
+    // No "only their commits" for the author already listed.
+    expect(document.querySelector('.hover-card .card-action')).toBeNull();
+    await fireEvent.pointerLeave(container.querySelector<HTMLElement>('.avatar-hit')!);
+    vi.advanceTimersByTime(200);
+
+    commitStore.setData(makeGraphData([jane('h1', 'first')]));
+    await tick();
+    globalThis.__postedMessages = [];
+    await fireEvent.pointerEnter(container.querySelector<HTMLElement>('.avatar-hit')!);
+    vi.advanceTimersByTime(1000);
+    await tick();
+    const button = document.querySelector<HTMLElement>('.hover-card .card-action')!;
+    expect(button.textContent).toContain('Show only their commits');
+    await fireEvent.click(button);
+    await tick();
+    expect(getLogs()[0].payload!.author).toEqual({ name: 'Jane', email: 'jane@x.com' });
+    expect(document.querySelector('.hover-card')).toBeNull();
   });
 });

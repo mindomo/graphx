@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { branchStore } from '../branches.svelte';
-import type { BranchInfo, BranchData } from '../../types';
+import type { BranchInfo, BranchData, WorktreeInfo } from '../../types';
 
 function makeBranch(overrides: Partial<BranchInfo>): BranchInfo {
   return {
@@ -85,5 +85,34 @@ describe('branchStore derived getters', () => {
       branches: [makeBranch({ name: 'main', current: false })],
     });
     expect(branchStore.currentBranch).toBeUndefined();
+  });
+});
+
+describe('branchStore worktrees: this window and the others', () => {
+  const wt = (path: string, branch: string, more: Partial<WorktreeInfo> = {}): WorktreeInfo =>
+    ({ path, branch, hash: 'a'.repeat(40), detached: false, locked: false, prunable: false, isMain: false, ...more });
+  const main = wt('/repo', 'main', { isMain: true });
+  const linked = wt('/repo-feature', 'feature');
+  const review = wt('/repo-review', '', { detached: true, hash: 'b'.repeat(40) });
+
+  it('from the main worktree, the linked ones are the others', () => {
+    branchStore.setData({ ...emptyData, head: { detached: false, hash: 'c' }, branches: [makeBranch({ name: 'main', current: true })], worktrees: [main, linked, review] });
+    expect(branchStore.hereWorktree).toBe(main);
+    expect(branchStore.otherWorktrees).toEqual([linked, review]);
+    expect(branchStore.worktreeOf('feature')).toBe(linked);
+    expect(branchStore.worktreeOf('main')).toBeUndefined();
+  });
+
+  it('from a linked worktree, the main one is another worktree too', () => {
+    branchStore.setData({ ...emptyData, head: { detached: false, hash: 'c' }, branches: [makeBranch({ name: 'feature', current: true })], worktrees: [main, linked] });
+    expect(branchStore.hereWorktree).toBe(linked);
+    expect(branchStore.worktreeOf('main')).toBe(main);
+  });
+
+  it('a detached window is the worktree at HEAD’s commit; unknown, the main one', () => {
+    branchStore.setData({ ...emptyData, head: { detached: true, hash: 'b'.repeat(40) }, worktrees: [main, linked, review] });
+    expect(branchStore.hereWorktree).toBe(review);
+    branchStore.setData({ ...emptyData, worktrees: [main, linked] });
+    expect(branchStore.hereWorktree).toBe(main);
   });
 });

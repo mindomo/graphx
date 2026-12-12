@@ -1,12 +1,33 @@
-Git Graph Next
-https://github.com/zoltanlorincz/git-graph-next
+Graphx
+https://github.com/mindomo/graphx
 Copyright 2026 Zoltan Lorincz
 
-This product is a modified version of Git Graph+
-(https://github.com/the0807/git-graph-plus), Copyright 2026 the0807, bkk21,
-licensed under the Apache License, Version 2.0 (see LICENSE). It has been
-changed substantially since it was forked; the git history and CHANGELOG.md
-record the changes.
+Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-Third-party software included in this product, with its licence terms, is
-listed in THIRD_PARTY_NOTICES.md.
+Origin
+------
+Graphx is a modified version of Git Graph+
+(https://github.com/the0807/git-graph-plus), Copyright 2026 the0807, bkk21
+and the Git Graph+ contributors, licensed under the Apache License,
+Version 2.0. Graphx was forked from Git Graph+ 0.8.0 (commit 393c697,
+2026-12-06).
+
+Modifications
+-------------
+Since the fork, the files that came from Git Graph+ have been changed by
+Zoltan Lorincz, and many files have been added: the extension was renamed,
+its views were moved into VS Code's Source Control panel, and the graph's
+loading, layout and drawing were rewritten. CHANGELOG.md describes the
+changes from version 0.1.0 (the fork) onwards.
+
+Graphx is not affiliated with or endorsed by the authors of Git Graph+.
+Their names and the name "Git Graph+" appear here only to state where the
+code comes from.
+
+Third-party software
+--------------------
+Graphx includes software written by others under their own licences: the
+commit graph lane layout ported from SourceGit (MIT), the bundled npm
+packages (MIT, ISC), VS Code Codicons (CC BY 4.0) and the Material Icon
+Theme icons (MIT). THIRD_PARTY_NOTICES.md lists each of them with its
+licence text.

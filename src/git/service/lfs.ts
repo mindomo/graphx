@@ -36,7 +36,7 @@ export const lfsMethods = {
       if (err instanceof GitError && err.exitCode !== null && !this.isExpectedLfsFailure(err.stderr)) {
         this.warn(`LFS ls-files failed: ${err.stderr || err.message}`);
       }
-      console.warn('Git Graph Next: LFS ls-files failed:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: LFS ls-files failed:', err instanceof Error ? err.message : err);
       return [];
     }
   },
@@ -82,7 +82,7 @@ export const lfsMethods = {
       return parseLfsLocks(raw);
     } catch (err) {
       this.lfsLocksRetryAt = Date.now() + LFS_LOCKS_RETRY_MS;
-      console.warn('Git Graph Next: LFS locks unavailable, retrying later:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: LFS locks unavailable, retrying later:', err instanceof Error ? err.message : err);
       return [];
     }
   },

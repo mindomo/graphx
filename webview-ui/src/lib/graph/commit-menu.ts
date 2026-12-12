@@ -14,6 +14,7 @@ import { getVsCodeApi } from '../vscode-api';
 import { shortHash } from '../utils/hash-abbrev.svelte';
 import { getSquashChain } from '../utils/squash';
 import { chainBranches } from '../utils/branchChain';
+import { displayName } from '../utils/github-login';
 
 type Fold = 'collapsed' | 'expanded';
 type FoldKind = 'merge' | 'branch';
@@ -154,7 +155,7 @@ export function commitMenuItems(commit: Commit, ctx: CommitMenuContext): MenuIte
   for (const ref of refs) {
     if (ref.type === 'head' || ref.type === 'branch') {
       const branchName = ref.name;
-      const linkedWt = branchStore.worktrees.find(w => !w.isMain && w.branch === branchName);
+      const linkedWt = branchStore.worktreeOf(branchName);
 
       if (linkedWt) {
         // Worktree-linked branch: show worktree menu
@@ -163,24 +164,31 @@ export function commitMenuItems(commit: Commit, ctx: CommitMenuContext): MenuIte
           icon: 'worktree',
           action: () => {},
           children: [
+            // Checked out over there: open that window rather than checking it out here (git refuses).
             {
-              label: t('sidebar.checkout'),
-              action: () => actions.checkout(branchName),
+              label: t('worktree.openInNewWindow'),
+              icon: 'empty-window',
+              action: () => vscode.postMessage({ type: 'openWorktreeInNewWindow', payload: { path: linkedWt.path } }),
             },
+            {
+              label: t('worktree.reveal'),
+              action: () => vscode.postMessage({ type: 'revealWorktree', payload: { path: linkedWt.path } }),
+            },
+            { separator: true, label: '', action: () => {} },
             ...(branchName !== currentBranch ? [{
               label: t('graph.mergeInto', { branch: currentBranch }),
               action: () => { modalStore.openMerge(branchName, branchStore.currentBranch?.name ?? 'current branch'); },
-            }] : []),
-            { separator: true, label: '', action: () => {} },
+            }, { separator: true, label: '', action: () => {} }] : []),
             {
               label: t('graph.rename'),
               action: () => { modalStore.openRenameBranch(branchName); },
             },
-            {
+            // The main worktree can't be removed (git refuses).
+            ...(linkedWt.isMain ? [] : [{
               label: t('graph.removeWorktree'),
               action: () => { modalStore.openRemoveWorktree(linkedWt.path, branchName); },
               danger: true,
-            },
+            }]),
             {
               label: t('graph.deleteBranch'),
               action: () => { modalStore.openDeleteBranch(branchName); },
@@ -521,6 +529,18 @@ export function commitMenuItems(commit: Commit, ctx: CommitMenuContext): MenuIte
     if (foldGroup.length > 0) groups.push(foldGroup);
   }
 
+  // ── Author ── only this commit's author's commits, as a list without the
+  // graph (the editor graph also has it on Alt+click of the picture), or
+  // every author again while theirs are listed.
+  if (!isStashCommit) {
+    const filtered = commitStore.authorFilter?.email === commit.author.email;
+    groups.push([filtered
+      ? { label: t('graph.showAllAuthors'), action: () => commitStore.filterByAuthor(null) }
+      : {
+        label: t('graph.filterByAuthor', { name: displayName(commit.author.name, commit.author.email) }),
+        action: () => commitStore.filterByAuthor({ name: commit.author.name, email: commit.author.email }),
+      }]);
+  }
 
   // ── Export / Copy ──
   // Read-only ways to get this commit's content out: copy identifiers to the

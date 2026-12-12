@@ -17,6 +17,11 @@
    * With `groups`, each group is a row of its own (its label and file count;
    * it folds like a folder) with its files under it, as a tree or a list.
    *
+   * `level` shows the tree that many levels deep (1: the top level only;
+   * null: everything open); picking it again (`levelNonce`) undoes the folders
+   * opened or closed by hand since. Alt+click on a folder (or a group) opens or
+   * closes everything under it too.
+   *
    * Keyboard: Up/Down/Home/End/Page Up/Down move, Enter or Space opens a file
    * (or toggles a folder), Right/Left open/close a folder or go to its child /
    * parent, Shift+F10 / the Menu key opens a file's menu (onFileContextMenu).
@@ -44,6 +49,8 @@
     onOpenFile,
     onFileContextMenu,
     rowCount = $bindable(0),
+    level = null,
+    levelNonce = 0,
   }: {
     files: readonly ChangedFile[];
     /** Show these groups instead of `files` (then selectedPath and lineStats' keys are `groupedPath(group, path)`). */
@@ -63,6 +70,10 @@
     onFileContextMenu?: (file: ChangedFile, at: { x: number; y: number }) => void;
     /** Out: the rows shown (files, and folders in tree mode), for a parent that sizes the list to them. */
     rowCount?: number;
+    /** Tree mode: how many levels of rows show, folders below that closed (null: all open). Groups stay as they are. */
+    level?: number | null;
+    /** Bumped to apply `level` again (the same level picked once more). */
+    levelNonce?: number;
   } = $props();
 
   /** `ck`: a folder's (or group's) key in `collapsed`; `group`: the file's group, with `groups`. */
@@ -71,9 +82,14 @@
   const listId = `ftl-${Math.random().toString(36).slice(2, 8)}`;
   let list: { scrollToIndex(index: number): void; pageSize(): number } | undefined = $state();
 
-  // Folders start open, like VS Code's trees; only closed ones are tracked.
+  // Folders start open, like VS Code's trees (or as deep as `level` says); only closed ones are tracked.
   let collapsed = $state<Set<string>>(new Set());
-  $effect(() => { void resetKey; untrack(() => { collapsed = new Set(); focusIndex = -1; }); });
+  $effect(() => {
+    void resetKey;
+    void levelNonce;
+    const lv = level;
+    untrack(() => { collapsed = lv === null ? new Set() : foldersFrom(lv - 1); focusIndex = -1; });
+  });
 
   // The parts shown: the groups, or `files` as one unnamed part.
   interface Part { id?: string; label?: string; files: readonly ChangedFile[]; byPath: Map<string, ChangedFile>; tree: FileTreeNode[] | null; flat: ReturnType<typeof toFlatFileList> | null }
@@ -88,6 +104,49 @@
   /** A file's or folder's key, unique across groups (the plain path without groups). */
   const scoped = (group: string | undefined, path: string) => (group === undefined ? path : groupedPath(group, path));
   const groupKey = (group: string) => `\u0000group:${group}`;
+
+  /** The keys of the folders at tree depth `from` (0: top level) and deeper, in every part. */
+  function foldersFrom(from: number): Set<string> {
+    const out = new Set<string>();
+    const walk = (nodes: readonly FileTreeNode[], d: number, g: string | undefined) => {
+      for (const node of nodes) {
+        if (node.isFile) continue;
+        if (d >= from) out.add(scoped(g, node.path));
+        walk(node.children, d + 1, g);
+      }
+    };
+    for (const part of parts) walk(part.tree ?? [], 0, part.id);
+    return out;
+  }
+
+  /** Alt+click: a folder (or group) and everything under it close when it is open, else all open. */
+  function toggleAll(index: number) {
+    const row = rows[index];
+    if (!row || row.ck === undefined) return;
+    focusIndex = index;
+    const keys = [row.ck];
+    const walk = (nodes: readonly FileTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.isFile) continue;
+        keys.push(scoped(row.group, node.path));
+        walk(node.children);
+      }
+    };
+    if (row.count !== undefined) {
+      // A group: its whole tree.
+      const part = parts.find(p => p.id !== undefined && groupKey(p.id) === row.ck);
+      if (part?.tree) for (const node of part.tree) if (!node.isFile) { keys.push(scoped(part.id, node.path)); walk(node.children); }
+    } else {
+      walk(row.node.children);
+    }
+    const close = !collapsed.has(row.ck);
+    const next = new Set(collapsed);
+    for (const k of keys) { if (close) next.add(k); else next.delete(k); }
+    collapsed = next;
+  }
+
+  /** A click on a folder or group row: Alt opens or closes everything under it. */
+  const clickRow = (e: MouseEvent, index: number) => (e.altKey ? toggleAll(index) : open(index));
 
   const rows = $derived.by((): Row[] => {
     const out: Row[] = [];
@@ -313,7 +372,7 @@
         aria-level={1}
         style="padding-left: 8px;"
       >
-        <span class="row-main" role="presentation" onclick={() => open(index)}>
+        <span class="row-main" role="presentation" onclick={(e) => clickRow(e, index)}>
           <i class="codicon chevron" class:codicon-chevron-down={isOpen} class:codicon-chevron-right={!isOpen}></i>
           <span class="group-label">{node.name}</span>
           <span class="group-count">{r.count}</span>
@@ -331,7 +390,7 @@
         aria-level={r.depth + 1}
         style="padding-left: {8 + r.depth * uiStore.treeIndent}px;"
       >
-        <span class="row-main" role="presentation" onclick={() => open(index)}>
+        <span class="row-main" role="presentation" onclick={(e) => clickRow(e, index)}>
           <i class="codicon chevron" class:codicon-chevron-down={isOpen} class:codicon-chevron-right={!isOpen}></i>
           <FileIcon path={node.path} folder expanded={isOpen} />
           <span class="file-name">{node.name}</span>

@@ -10,7 +10,8 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { displayName } from '../../lib/utils/github-login';
   import { avatarStore } from '../../lib/stores/avatars.svelte';
-  import { buildPathD, buildScene, type GraphGeometry } from '../../lib/graph/scene';
+  import { buildLinkD, buildPathD, buildScene, type GraphGeometry } from '../../lib/graph/scene';
+  import { distanceToPolyline, flattenPathD, lineOwner, pathXAt } from '../../lib/graph/line-hit';
   import { GraphPainter } from '../../lib/graph/paint';
   import { commitMenuItems, uncommittedMenuItems, type CommitMenuContext } from '../../lib/graph/commit-menu';
   import { signatureStore } from '../../lib/stores/signatures.svelte';
@@ -31,7 +32,7 @@
   import CommitHoverPanel from '../sidebar/CommitHoverPanel.svelte';
   import HoverCard from './HoverCard.svelte';
   import Avatar from '../common/Avatar.svelte';
-  import { labelCard, dotCard } from '../../lib/graph/cards';
+  import { labelCard, dotCard, type LabelCard } from '../../lib/graph/cards';
   import { bringIn, incomingCommitItems, upstreamSync } from '../../lib/upstream-sync.svelte';
   import type { NodeState } from '../../lib/graph/scene';
   import { CURRENT_BRANCH_FOCUS } from '@shared/graph/focus';
@@ -74,7 +75,7 @@
   let contextMenuHash = $state<string | null>(null);
   let dragSourceBranch = $state<string | null>(null);
   let dragOverBranch = $state<string | null>(null);
-  const worktreeBranches = $derived(new Set(branchStore.worktrees.filter(w => !w.isMain).map(w => w.branch)));
+  const worktreeBranches = $derived(new Set(branchStore.otherWorktrees.filter(w => !w.detached).map(w => w.branch)));
 
   // Maps for O(1) local branch lookup (replaces repeated branches.find())
   const localBranchMap = $derived(new Map(branchStore.branches.filter(b => !b.remote).map(b => [b.name, b])));
@@ -96,7 +97,8 @@
     // Walk the graph as drawn: across commits hidden by Simplify/folds (#95).
     const commits = commitStore.graphCommits;
     const empty: BranchSets = { currentBranchCommits: new Set(), currentBranchLocalOnly: new Set(), currentBranchRemoteAhead: new Set() };
-    if (commits.length === 0) return empty;
+    // An author's list doesn't connect (parents left out): no walk to make.
+    if (commits.length === 0 || flat) return empty;
 
     const current = branchStore.currentBranch;
     // HEAD's hash is part of the key: with a dirty tree the first row is always
@@ -287,9 +289,19 @@
     if (!anyModalOpen) { contextMenuHash = null; }
   });
 
+  /**
+   * A double-click (or Enter) on a local branch's label: check it out, or, when another
+   * worktree has it checked out (git refuses it here), open that worktree's window.
+   */
+  function checkOutLabel(name: string) {
+    const wt = branchStore.worktreeOf(name);
+    if (wt) vscode.postMessage({ type: 'openWorktreeInNewWindow', payload: { path: wt.path } });
+    else doCheckout(name, false, {}, true);
+  }
+
   function doCheckout(ref: string, pullAfter = false, dirtyPayload: Record<string, boolean> = {}, skipBehindCheck = false) {
     // Check if branch is used by a worktree
-    const wt = branchStore.worktrees.find(w => !w.isMain && w.branch === ref);
+    const wt = branchStore.worktreeOf(ref);
     if (wt) {
       worktreeBlockedRef = ref;
       worktreeBlockedAbsPath = wt.path;
@@ -349,6 +361,10 @@
   let displayLinks = $derived(commitStore.links);
   let displayDots = $derived(commitStore.dots);
   let displayLeftMargin = $derived(commitStore.commitLeftMargin);
+  /** One author's commits (commitStore.authorFilter): a plain list, no lane layer. */
+  const flat = $derived(commitStore.authorFilter !== null);
+  /** The message's left padding in that list. */
+  const FLAT_PAD = 10;
 
 
   // The sidebar uses VS Code's own tree row height (22px) for a denser list.
@@ -560,9 +576,9 @@
   // ---- The open commit's panel (sidebar) ----
   // Space opens between its row and the next one; the rows below, their part
   // of the lanes and every position computed from a row index move down by it.
-  const GAP_PAD = 4;
+  // The panel fills the gap edge to edge (no margin around it).
   const expandedIndex = $derived(expandedHash && expandedPanel ? displayCommits.findIndex(c => c.hash === expandedHash) : -1);
-  const GAP = $derived(expandedIndex >= 0 ? expandedHeight + 2 * GAP_PAD : 0);
+  const GAP = $derived(expandedIndex >= 0 ? expandedHeight : 0);
   /** Pixel top of row i. */
   function rowTop(i: number): number {
     return i * ROW_HEIGHT + (expandedIndex >= 0 && i > expandedIndex ? GAP : 0);
@@ -586,6 +602,7 @@
   // Full lane span, ignoring the clip cap. Used to decide whether the graph has
   // grown wide enough to switch from clipping to horizontal scrolling.
   let naturalGraphWidth = $derived.by(() => {
+    if (flat) return 0;
     if (displayLeftMargin.length === 0) return laneX(0) + 30;
     let maxMargin = 0;
     for (const m of displayLeftMargin) if (m > maxMargin) maxMargin = m;
@@ -808,6 +825,8 @@
   // Hovering a label lights up its lane (by colour) and rings its commit.
   let hoveredLabelIndex = $state(-1);
   const laneHighlight = $derived.by(() => {
+    // A line's card is up: that line lights up, and the commit naming it gets the ring.
+    if (compact && card?.kind === 'line' && !contextMenu) return { color: card.color, dot: card.row - startIndex };
     const i = hoveredLabelIndex;
     if (!compact || i < startIndex || i >= endIndex) return null;
     const dot = displayDots[i];
@@ -815,7 +834,8 @@
     return { color: resolveGraphColor(graphColorsStore.palette, dot.color, dot.colorOverride), dot: i - startIndex };
   });
 
-  let visiblePaths = $derived.by(() => {
+  /** Indices (into displayPaths) of the paths on screen, in the builder's order. */
+  let visiblePathIndices = $derived.by(() => {
     const { chunks, firstChunk } = pathChunks;
     const c0 = Math.floor(startIndex / PATH_CHUNK_ROWS);
     const c1 = Math.floor(endIndex / PATH_CHUNK_ROWS);
@@ -828,7 +848,10 @@
     }
     // Keep the builder's order: later paths draw on top of earlier ones.
     indices.sort((a, b) => a - b);
-    return indices.map(i => {
+    return indices;
+  });
+  let visiblePaths = $derived.by(() => {
+    return visiblePathIndices.map(i => {
       const p = displayPaths[i];
       const out: { color: number; colorOverride?: string; unreachable?: boolean; d: string; dashUntil?: number; faded?: boolean } =
         { color: p.color, colorOverride: p.colorOverride, unreachable: p.unreachable, d: pathDs[i] };
@@ -1012,6 +1035,24 @@
   function authorLabel(commit: Commit): string {
     const name = displayName(commit.author.name, commit.author.email);
     return commit.author.email ? `${name} <${commit.author.email}>` : name;
+  }
+
+  /** List only this commit's author's commits (the graph is hidden), or show the graph again
+   *  when they are listed already. */
+  function toggleAuthorFilter(commit: Commit) {
+    hideCardNow();
+    hideHoverCard();
+    const same = commitStore.authorFilter?.email === commit.author.email;
+    commitStore.filterByAuthor(same ? null : { name: commit.author.name, email: commit.author.email });
+  }
+
+  /** Alt+click on an author's picture: toggleAuthorFilter. True when it was one (the click is used). */
+  function authorAltClick(commit: Commit, e: MouseEvent): boolean {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || commit.hash === 'UNCOMMITTED') return false;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleAuthorFilter(commit);
+    return true;
   }
 
   // Commits hidden beneath a row: folded under a collapsed merge plus any
@@ -1210,18 +1251,25 @@
     const idx = at < 0 ? -1 : Math.floor(at);
     hoveredIndex = idx >= 0 && idx < displayCommits.length ? idx : -1;
     hoveredHash = hoveredIndex >= 0 ? displayCommits[idx].hash : null;
-    if (compact) trackHoverCard(rect.top + (idx >= 0 ? rowTop(idx) : 0));
+    if (compact) {
+      trackHoverCard(rect.top + (idx >= 0 ? rowTop(idx) : 0));
+      trackLine(e, rect.top, hoveredIndex);
+    }
   }
 
   // ---- Small cards (sidebar): a label, a commit's dot, an author ----
   type GraphCard =
     | { kind: 'label'; rect: DOMRect; ref: Ref; cloudOnly: boolean; commit: Commit }
     | { kind: 'dot'; rect: DOMRect; commit: Commit; index: number }
-    | { kind: 'author'; rect: DOMRect; commit: Commit };
+    | { kind: 'author'; rect: DOMRect; commit: Commit }
+    /** A graph line: the branch it belongs to (`ref`, on the commit at `row`), else the merge that brought it in. */
+    | { kind: 'line'; rect: DOMRect; color: string; row: number; ref: Ref | null; commit: Commit | null; merged: { name: string; hash: string } | null };
   const CARD_DELAY_MS = 400;
   let card = $state<GraphCard | null>(null);
   let cardTimer: ReturnType<typeof setTimeout> | null = null;
-  function clearCardTimer() { if (cardTimer) { clearTimeout(cardTimer); cardTimer = null; } }
+  /** The pending cardTimer is a line's (so leaving the line may cancel it). */
+  let lineTimerPending = false;
+  function clearCardTimer() { lineTimerPending = false; if (cardTimer) { clearTimeout(cardTimer); cardTimer = null; } }
   function showCardSoon(e: Event, make: (rect: DOMRect) => GraphCard) {
     if (!compact) return;
     const el = e.currentTarget as HTMLElement;
@@ -1238,10 +1286,105 @@
     clearCardTimer();
     if (card) cardTimer = setTimeout(() => { cardTimer = null; card = null; }, 150);
   }
-  function hideCardNow() { clearCardTimer(); card = null; }
+  function hideCardNow() { clearCardTimer(); lineKey = null; card = null; }
   $effect(() => () => clearCardTimer());
 
-  const worktreePaths = $derived(new Map(branchStore.worktrees.filter(w => !w.isMain).map(w => [w.branch, w.path] as const)));
+  // ---- Resting on a graph line (sidebar): the card of the branch it belongs to ----
+  /** Pixels from a line that still count as on it. */
+  const LINE_HIT_PX = 4;
+  /** The line under the pointer: `p<index>` or `l<index>` (a merge link), null when none. */
+  let lineKey: string | null = null;
+  const polylines = new Map<string, ReturnType<typeof flattenPathD>>();
+  function polylineOf(d: string) {
+    let poly = polylines.get(d);
+    if (!poly) {
+      if (polylines.size > 2000) polylines.clear();
+      poly = flattenPathD(d);
+      polylines.set(d, poly);
+    }
+    return poly;
+  }
+
+  /** The path (index into displayPaths) of the line at graph pixel (x, y) on row `row`, or null. */
+  function lineAt(x: number, y: number, row: number): { key: string; path: number } | null {
+    const dot = displayDots[row];
+    if (!dot) return null;
+    // The node has its own card; the text starts at the row's margin.
+    const nodeR = (nodeAvatars ? AVATAR_R : 5) + 2;
+    if (Math.hypot(x - laneX(dot.center.x), y - dot.center.y * ROW_HEIGHT) <= nodeR) return null;
+    if (x > laneX(displayLeftMargin[row] ?? LANE0_UNITS) + 2) return null;
+    let best: { key: string; path: number } | null = null;
+    let bestD = LINE_HIT_PX;
+    for (const i of visiblePathIndices) {
+      const p = displayPaths[i];
+      if (p.unreachable || p.points.length < 2) continue;
+      const top = p.points[0].y * ROW_HEIGHT, bottom = p.points[p.points.length - 1].y * ROW_HEIGHT;
+      if (y < top - LINE_HIT_PX || y > bottom + LINE_HIT_PX) continue;
+      const d = distanceToPolyline(polylineOf(pathDs[i]), x, y);
+      if (d <= bestD) { bestD = d; best = { key: `p${i}`, path: i }; }
+    }
+    // Merge links are drawn over the paths: one belongs to the line it comes from.
+    for (const link of visibleLinks) {
+      if (link.unreachable) continue;
+      const d = distanceToPolyline(polylineOf(buildLinkD(link, geo)), x, y);
+      if (d > bestD) continue;
+      const from = visiblePathIndices.find(i => {
+        const p = displayPaths[i];
+        if (p.color !== link.color || p.unreachable) return false;
+        const px = pathXAt(p.points, link.end.y);
+        return px !== null && Math.abs(px - link.end.x) < 0.5;
+      });
+      if (from !== undefined) { bestD = d; best = { key: `l${link.start.y}:${link.end.x}`, path: from }; }
+    }
+    return best;
+  }
+
+  function lineCard(rect: DOMRect, pathIndex: number): GraphCard {
+    const path = displayPaths[pathIndex];
+    const owner = lineOwner(path, displayDots, displayCommits);
+    return {
+      kind: 'line',
+      rect,
+      color: resolveGraphColor(graphColorsStore.palette, path.color, path.colorOverride),
+      row: owner.row >= 0 ? owner.row : owner.merged?.row ?? -1,
+      ref: owner.ref,
+      commit: owner.row >= 0 ? displayCommits[owner.row] ?? null : null,
+      merged: owner.merged ? { name: owner.merged.name, hash: displayCommits[owner.merged.row]?.hash ?? '' } : null,
+    };
+  }
+
+  /** Pointer moved over the rows: show, keep or end the card of the line under it. */
+  function trackLine(e: PointerEvent, surfaceTop: number, row: number) {
+    if (!compact || flat || !canvasEl || row < 0 || contextMenu) { leaveLine(); return; }
+    const x = e.clientX - canvasEl.getBoundingClientRect().left;
+    let y = e.clientY - surfaceTop;
+    // Below the open commit's panel the rows (and their lines) are moved down by it.
+    if (expandedIndex >= 0 && y >= (expandedIndex + 1) * ROW_HEIGHT) y -= GAP;
+    const hit = lineAt(x, y, row);
+    if (!hit) { leaveLine(); return; }
+    if (hit.key === lineKey) return;
+    lineKey = hit.key;
+    const rect = new DOMRect(e.clientX - 6, e.clientY - 6, 12, 12);
+    const path = hit.path;
+    clearCardTimer();
+    lineTimerPending = true;
+    cardTimer = setTimeout(() => {
+      cardTimer = null;
+      lineTimerPending = false;
+      card = lineCard(rect, path);
+      hideHoverCard();
+    }, card ? 0 : CARD_DELAY_MS);
+  }
+
+  /** The pointer left the line: its pending card is dropped, a shown one closes after the grace period. */
+  function leaveLine() {
+    if (lineKey === null) return;
+    lineKey = null;
+    if (lineTimerPending) clearCardTimer();
+    else if (card?.kind === 'line' && !cardTimer) cardTimer = setTimeout(() => { cardTimer = null; card = null; }, 150);
+  }
+
+  const worktreePaths = $derived(new Map(branchStore.otherWorktrees.filter(w => !w.detached).map(w => [w.branch, w.path] as const)));
   const tagMessages = $derived(new Map(branchStore.tags.map(tg => [tg.name, tg.isAnnotated ? tg.message : undefined] as const)));
   /** Children shown in the graph, per commit (a split point has two or more). */
   const childCounts = $derived.by(() => {
@@ -1298,6 +1441,7 @@
   // The pointer can move from the row into the panel (to scroll or select its
   // text) and back without closing it; leaving both closes it.
   function handleRowsLeave(e: PointerEvent) {
+    leaveLine();
     if (compact && hoverCard && inHoverPanel(e.relatedTarget)) return;
     hoveredHash = null;
     hoveredIndex = -1;
@@ -1379,7 +1523,7 @@
   }
 
   // Route an interactive-rebase request to the GUI modal or the classic
-  // terminal flow, per the gitGraphPlus.interactiveRebase.mode setting.
+  // terminal flow, per the graphx.interactiveRebase.mode setting.
   function openInteractiveRebase(base: string) {
     dispatchInteractiveRebase(base, uiStore.interactiveRebaseMode, {
       // GUI mode keeps the multi-selection armed while the modal is open (the
@@ -1645,12 +1789,15 @@
       {#if avatarStore.enabled}
         <span class="col-avatar">
           {#if commit.hash !== 'UNCOMMITTED'}
+            <!-- Alt+click is a shortcut: the row's menu and the author card's button do the same. -->
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
             <span
               class="avatar-hit"
               role="img"
               aria-label={authorLabel(commit)}
               onpointerenter={(e) => showCardSoon(e, rect => ({ kind: 'author', rect, commit }))}
               onpointerleave={hideCardSoon}
+              onclick={(e) => authorAltClick(commit, e)}
             ><Avatar email={commit.author.email} name={commit.author.name} /></span>
           {/if}
         </span>
@@ -1680,12 +1827,14 @@
       onpointerdown={() => { if (compact) hideHoverCard(); }}
     >
       <!-- Lane layer: paths, merge links and commit nodes (lib/graph/scene.ts, paint.ts) -->
+      {#if !flat}
       <canvas
         class="graph-lines"
         bind:this={canvasEl}
         style="position: absolute; left: 0; top: {rowTop(startIndex)}px; width: {graphWidth}px; height: {rowTop(endIndex) - rowTop(startIndex)}px;"
         aria-hidden="true"
       ></canvas>
+      {/if}
 
       <!-- Node target: the canvas ignores pointer events (rows sit beneath it),
            so the hovered row's node gets a target on top that names its author
@@ -1697,10 +1846,10 @@
           <span
             class="node-hit"
             style="left: {nodeHit.left}px; top: {nodeHit.top}px; width: {nodeHit.size}px; height: {nodeHit.size}px;"
-            use:tooltip={compact ? '' : () => authorLabel(hitCommit)}
+            use:tooltip={compact ? '' : () => `${authorLabel(hitCommit)}\n${t('graph.authorAltClick')}`}
             onpointerenter={(e) => showCardSoon(e, rect => ({ kind: 'dot', rect, commit: hitCommit, index: nodeHit.index }))}
             onpointerleave={hideCardSoon}
-            onclick={(e) => handleRowClick(hitCommit, e)}
+            onclick={(e) => { if (!authorAltClick(hitCommit, e)) handleRowClick(hitCommit, e); }}
             ondblclick={() => handleRowDblClick(hitCommit)}
             oncontextmenu={(e) => onCommitContextMenu(e, hitCommit)}
           ></span>
@@ -1755,7 +1904,7 @@
             class:search-match={isSearchActive && searchMatchedHashes?.has(commit.hash)}
             class:search-dim={isSearchActive && !searchMatchedHashes?.has(commit.hash)}
             class:search-current={searchNavigateHash === commit.hash}
-            class:other-branch={!isSearchActive && !currentBranchCommits.has(commit.hash) && commit.hash !== 'UNCOMMITTED' && !(compact && currentBranchRemoteAhead.has(commit.hash))}
+            class:other-branch={!flat && !isSearchActive && !currentBranchCommits.has(commit.hash) && commit.hash !== 'UNCOMMITTED' && !(compact && currentBranchRemoteAhead.has(commit.hash))}
             class:incoming={compact && currentBranchRemoteAhead.has(commit.hash)}
             class:unreachable={commit.unreachable === true}
             class:compare-mode={uiStore.multiSelectArmed && !uiStore.selectedCommitHashes.includes(commit.hash)}
@@ -1791,7 +1940,7 @@
               }
             }}
           >
-            <div class="col-message" style="padding-left: {laneX(displayLeftMargin[index] ?? LANE0_UNITS) + 4}px;">
+            <div class="col-message" style="padding-left: {flat ? FLAT_PAD : laneX(displayLeftMargin[index] ?? LANE0_UNITS) + 4}px;">
               {#if compact}
                 <!-- The node itself shows to push / to pull. -->
               {:else if currentBranchLocalOnly.has(commit.hash)}
@@ -1845,13 +1994,13 @@
                       onclick={(e) => handleBranchBadgeClick(e, trackedUpstream ? `refs/remotes/${trackedUpstream}` : null)}
                       ondblclick={(e) => {
                         e.stopPropagation();
-                        doCheckout(ref.name, false, {}, true);
+                        checkOutLabel(ref.name);
                       }}
                       role="button"
                       tabindex={0}
                       onkeydown={(e) => {
                         if (e.key === 'Enter') {
-                          doCheckout(ref.name, false, {}, true);
+                          checkOutLabel(ref.name);
                         }
                       }}
                     >
@@ -1880,7 +2029,9 @@
                     ondragleave={() => { if (dragOverBranch === ref.name) dragOverBranch = null; }}
                     ondrop={(e) => { if (ref.type === 'branch' || ref.type === 'head') onBranchDrop(e, ref.name); }}
                     ondragend={() => { dragSourceBranch = null; dragOverBranch = null; }}
-                    use:tooltip={compact ? '' : focusRefOf(ref)
+                    use:tooltip={compact ? '' : isWtBranch && ref.type === 'branch'
+                      ? t('graph.worktreeBadgeTooltip', { ref: ref.name })
+                      : focusRefOf(ref)
                       ? t('graph.branchBadgeTooltip', { ref: ref.type === 'remote-branch' ? ref.remote + '/' + ref.name : ref.name })
                       : t('graph.dblClickCheckout', { ref: ref.name })}
                     onpointerenter={(e) => labelEnter(e, index, ref, commit)}
@@ -1909,7 +2060,7 @@
                       } else if (ref.type === 'tag' || ref.type === 'stash') {
                         checkoutCommitDetachedHead(ref.type === 'stash' ? commit.hash : ref.name);
                       } else {
-                        doCheckout(ref.name, false, {}, true);
+                        checkOutLabel(ref.name);
                       }
                     }}
                     role="button"
@@ -1928,7 +2079,7 @@
                         } else if (ref.type === 'tag' || ref.type === 'stash') {
                           checkoutCommitDetachedHead(ref.type === 'stash' ? commit.hash : ref.name);
                         } else {
-                          doCheckout(ref.name, false, {}, true);
+                          checkOutLabel(ref.name);
                         }
                       }
                     }}
@@ -1983,7 +2134,8 @@
                     </span>
                   {/if}
                 {:else}
-                  <span class="commit-subject truncate" use:tooltip={commit.subject}><LinkifiedText text={commit.subject} /></span>
+                  <!-- The sidebar's hover panel shows the whole subject: a tooltip would cover it. -->
+                  <span class="commit-subject truncate" use:tooltip={compact ? '' : commit.subject}><LinkifiedText text={commit.subject} /></span>
                   {#if hiddenTotal(commit.hash) > 0}
                     {@const foldLabel = hiddenLabel(commit.hash)}
                     <span class="fold-count" aria-label={foldLabel} use:tooltip={foldLabel}>+{hiddenTotal(commit.hash)}</span>
@@ -2003,16 +2155,14 @@
         {/each}
       </div>
 
-      <!-- The open commit's files (sidebar), in the space under its row; the
-           notch points at its node. -->
+      <!-- The open commit's files (sidebar), embedded in the space under its row. -->
       {#if expandedIndex >= 0 && expandedPanel}
         <div
           class="expanded-panel"
-          style="top: {(expandedIndex + 1) * ROW_HEIGHT + GAP_PAD}px; height: {expandedHeight}px;"
+          style="top: {(expandedIndex + 1) * ROW_HEIGHT}px; height: {expandedHeight}px;"
           role="presentation"
           onpointermove={(e) => e.stopPropagation()}
         >
-          <span class="expanded-notch" style="left: {laneX(displayDots[expandedIndex]?.center.x ?? LANE0_UNITS) - 9}px;"></span>
           {@render expandedPanel()}
         </div>
       {/if}
@@ -2037,7 +2187,7 @@
               class:highlighted={contextMenuHash === commit.hash}
               class:search-dim={isSearchActive && !searchMatchedHashes?.has(commit.hash)}
               class:search-current={searchNavigateHash === commit.hash}
-              class:other-branch={!isSearchActive && !currentBranchCommits.has(commit.hash) && commit.hash !== 'UNCOMMITTED'}
+              class:other-branch={!flat && !isSearchActive && !currentBranchCommits.has(commit.hash) && commit.hash !== 'UNCOMMITTED'}
               class:unreachable={commit.unreachable === true}
               class:compare-base={uiStore.multiSelectArmed && uiStore.selectedCommitHashes.includes(commit.hash)}
               class:compare-active={uiStore.comparing && (uiStore.compareRef1 === commit.hash || uiStore.compareRef2 === commit.hash)}
@@ -2094,21 +2244,37 @@
   </div>
 {/if}
 
+{#snippet branchCard(info: LabelCard, hints: boolean)}
+  <span class="card-kind">{info.kind}</span>
+  <span class="card-title">{info.title}</span>
+  {#if info.body}<span class="card-body">{info.body}</span>{/if}
+  {#each info.facts as fact, i (i)}
+    <span class="card-fact"><span class="card-mark tone-{fact.tone}">{fact.mark}</span>{fact.text}</span>
+  {/each}
+  {#if hints && info.hints.length}
+    <span class="card-hints">
+      {#each info.hints as hint, i (i)}<span><b>{hint.key}</b> {hint.text}</span>{/each}
+    </span>
+  {/if}
+{/snippet}
+
 {#if card && !contextMenu}
   {@const c = card}
   <HoverCard rect={c.rect} align={c.kind === 'author' ? 'right' : 'left'} onEnter={clearCardTimer} onLeave={hideCardSoon}>
     {#if c.kind === 'label'}
-      {@const info = labelCard(c.ref, { branches: branchStore.branches, current: branchStore.currentBranch, worktrees: worktreePaths, tagMessages, subject: c.commit.subject }, c.cloudOnly)}
-      <span class="card-kind">{info.kind}</span>
-      <span class="card-title">{info.title}</span>
-      {#if info.body}<span class="card-body">{info.body}</span>{/if}
-      {#each info.facts as fact, i (i)}
-        <span class="card-fact"><span class="card-mark tone-{fact.tone}">{fact.mark}</span>{fact.text}</span>
-      {/each}
-      {#if info.hints.length}
-        <span class="card-hints">
-          {#each info.hints as hint, i (i)}<span><b>{hint.key}</b> {hint.text}</span>{/each}
-        </span>
+      {@render branchCard(labelCard(c.ref, { branches: branchStore.branches, current: branchStore.currentBranch, worktrees: worktreePaths, tagMessages, subject: c.commit.subject }, c.cloudOnly), true)}
+    {:else if c.kind === 'line'}
+      {#if c.ref && c.commit}
+        <!-- The label's card, without what clicking the label does. -->
+        {@render branchCard(labelCard(c.ref, { branches: branchStore.branches, current: branchStore.currentBranch, worktrees: worktreePaths, tagMessages, subject: c.commit.subject }), false)}
+      {:else if c.merged}
+        <span class="card-kind">{t('card.kindMergedLine')}</span>
+        <span class="card-title">{c.merged.name}</span>
+        <span class="card-body">{t('card.mergedLineBody', { hash: shortHash(c.merged.hash) })}</span>
+      {:else}
+        <span class="card-kind">{t('card.kindLine')}</span>
+        <span class="card-title">{t('card.unnamedLine')}</span>
+        <span class="card-body">{t('card.unnamedLineBody')}</span>
       {/if}
     {:else if c.kind === 'dot'}
       {@const info = dotCard({
@@ -2133,6 +2299,11 @@
       <span class="card-body">{t('card.authored', { age: dateFormatStore.age(commit.author.date), date: dateFormatStore.long(commit.author.date) })}</span>
       {#if commit.committer.email !== commit.author.email || commit.committer.name !== commit.author.name}
         <span class="card-body muted">{t('card.committedBy', { name: displayName(commit.committer.name, commit.committer.email), age: dateFormatStore.age(commit.committer.date) })}</span>
+      {/if}
+      {#if commitStore.authorFilter?.email !== commit.author.email}
+        <button class="card-action" onclick={() => toggleAuthorFilter(commit)}>
+          <i class="codicon codicon-filter"></i>{t('card.onlyTheirCommits')}
+        </button>
       {/if}
     {/if}
   </HoverCard>
@@ -2437,21 +2608,11 @@
   /* Sidebar: the open commit's files, between its row and the next. */
   .expanded-panel {
     position: absolute;
-    left: 4px;
-    right: 4px;
+    left: 0;
+    right: 0;
     z-index: 3;
   }
   .expanded-panel :global(.inline-files) { height: 100%; }
-  .expanded-notch {
-    position: absolute;
-    top: -5px;
-    width: 8px;
-    height: 8px;
-    transform: rotate(45deg);
-    background: var(--vscode-sideBar-background, var(--bg-primary, #1e1e1e));
-    border-left: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.3));
-    border-top: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.3));
-  }
 
   /* Sidebar hover cards (HoverCard.svelte holds the box). */
   .card-kind { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--vscode-descriptionForeground); }
@@ -2974,7 +3135,7 @@
   }
 
   /* Signature status icon, in a fixed slot before the SHA when
-     gitGraphPlus.showSignatureStatus is on (an empty slot otherwise, so the
+     graphx.showSignatureStatus is on (an empty slot otherwise, so the
      columns line up). Statuses load lazily per visible row via signatureStore (#73). */
   .sig-icon,
   .sig-slot {
@@ -3004,7 +3165,7 @@
      levels of emphasis share this one visual language: regular branch (no fill)
      < tag/stash/worktree (light tint) < current branch (strong tint + bold).
      The bar width is user-configurable via --badge-bar-width (see
-     gitGraphPlus.branchBadgeBarThickness). */
+     graphx.branchBadgeBarThickness). */
   /* Drag-over target uses the same subtle fill as hover. */
   .ref-badge.drag-over {
     box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.12);

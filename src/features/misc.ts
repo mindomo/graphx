@@ -43,7 +43,7 @@ export function miscFeature(ctx: FeatureContext) {
 
     openExtensionSettings: async () => {
       // Opens VS Code Settings pre-filtered to this extension's settings.
-      await vscode.commands.executeCommand('gitGraphPlus.openSettings');
+      await vscode.commands.executeCommand('graphx.openSettings');
     },
 
     getActivityLog: async () => {

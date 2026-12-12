@@ -1,21 +1,24 @@
 import * as vscode from 'vscode';
 import type { RepoReads } from '../repo/repo-state';
-import type { BranchInfo, LineStat, RemoteInfo } from '../git/types';
-import type { BranchesHostMessage, BranchesViewMessage, CompareViewState } from '@shared/protocol/messages';
+import type { LineStat, RemoteInfo, WorktreeInfo } from '../git/types';
+import type { BranchesHostMessage, BranchesViewData, BranchesViewMessage, CompareViewState } from '@shared/protocol/messages';
 import type { FileIconTheme } from '../utils/icon-theme';
 import { baseResourceRoots, colorThemeKind, loadWebviewIconTheme, readTreeSettings, webviewHtml } from '../panels/webview-support';
 import { runBranchViewCommand } from '../features/branch-commands';
+import { samePath } from '../utils/path';
 
-/** What Compare Branches does with a file of the comparison. */
-export interface CompareFileHandlers {
+/** What Compare Branches does with a file of the comparison, and with a pair picked in the view. */
+export interface CompareHandlers {
   openDiff(path: string, oldPath?: string): void;
   openFile(path: string): void;
+  start(base: string, compare: string): void;
 }
 
 /**
  * The Branches view in the Source Control panel, as a webview (bundle
- * `branches.js`, BranchesApp.svelte): Local and each remote's branches in a
- * virtualized tree, and Compare Branches' file list. The extension side keeps
+ * `branches.js`, BranchesApp.svelte): the worktrees (when there are linked
+ * ones), Local and each remote's branches in a virtualized tree, and Compare
+ * Branches' file list. The extension side keeps
  * the data (branches, remotes, the comparison) and re-sends it whenever the
  * webview is (re)created. Right-click menus are the page's own (the graph's
  * ContextMenu); a chosen item comes back as `runCommand` and runs the same
@@ -27,14 +30,15 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
   private ready = false;
   private description = '';
 
-  private branchData: { branches: BranchInfo[]; remotes: RemoteInfo[]; error?: string } | null = null;
+  private branchData: BranchesViewData | null = null;
+  private laneColors: Record<string, string> = {};
   private fetchId = 0;
   private pending: Promise<void> | null = null;
 
   private compare: CompareViewState | null = null;
   private compareStats: { id: number; stats: Record<string, LineStat | null> } | null = null;
   private compareActive: { id: number; path: string } | null = null;
-  private compareHandlers: CompareFileHandlers | null = null;
+  private compareHandlers: CompareHandlers | null = null;
   private iconTheme: FileIconTheme | null = null;
 
   /** The branch last selected in the view (Compare Branches starts from it). */
@@ -77,6 +81,9 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
         this.post({ type: 'setFileIconTheme', payload: { theme: this.iconTheme, kind: colorThemeKind() } });
       }),
     );
+    // VS Code sends no visibility change for a view it has just created (shown): say so here,
+    // or the Graph view's Show/Hide Branches View button stays on Show.
+    this.visibility.fire(view.visible);
   }
 
   private onMessage(msg: BranchesViewMessage): void {
@@ -87,6 +94,7 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
         void this.postIconTheme();
         if (this.branchData) this.post({ type: 'branches', payload: this.branchData });
         else void this.refresh();
+        this.post({ type: 'laneColors', payload: { colors: this.laneColors } });
         this.post({ type: 'compare', payload: this.compare });
         if (this.compareStats) this.post({ type: 'compareLineStats', payload: this.compareStats });
         if (this.compareActive) this.post({ type: 'compareActiveDiff', payload: this.compareActive });
@@ -95,10 +103,10 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
         this.selectedBranch = msg.payload?.name ?? null;
         break;
       case 'showRefInGraph':
-        void vscode.commands.executeCommand('gitGraphPlus.showRefInGraph', { hash: msg.payload.hash });
+        void vscode.commands.executeCommand('graphx.showRefInGraph', { hash: msg.payload.hash });
         break;
       case 'openRemoteInBrowser':
-        void vscode.commands.executeCommand('gitGraphPlus.openRemoteInBrowser', { remote: { name: msg.payload.name } });
+        void vscode.commands.executeCommand('graphx.openRemoteInBrowser', { remote: { name: msg.payload.name } });
         break;
       case 'runCommand': {
         // Only the commands the page's menus offer, with the argument shape
@@ -110,16 +118,21 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
         void vscode.env.clipboard.writeText(msg.payload.text);
         break;
       case 'compareBack':
-        void vscode.commands.executeCommand('gitGraphPlus.compareBack');
+        void vscode.commands.executeCommand('graphx.compareBack');
         break;
       case 'setCompareViewMode':
-        void vscode.commands.executeCommand(msg.payload.mode === 'list' ? 'gitGraphPlus.changesViewAsList' : 'gitGraphPlus.changesViewAsTree');
+        void vscode.commands.executeCommand(msg.payload.mode === 'list' ? 'graphx.changesViewAsList' : 'graphx.changesViewAsTree');
         break;
       case 'openCompareDiff':
         this.compareHandlers?.openDiff(msg.payload.path, msg.payload.oldPath);
         break;
       case 'openCompareFile':
         this.compareHandlers?.openFile(msg.payload.path);
+        break;
+      case 'compareRefs':
+        if (typeof msg.payload?.base === 'string' && typeof msg.payload.compare === 'string') {
+          this.compareHandlers?.start(msg.payload.base, msg.payload.compare);
+        }
         break;
     }
   }
@@ -151,25 +164,34 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
     const id = ++this.fetchId;
     const git = this.gitService;
     try {
-      const [branches, remotes] = await Promise.all([
+      const [branches, remotes, worktreeList, tagList] = await Promise.all([
         git.branches(),
-        // Remotes failing to load only loses the remote URLs.
+        // Remotes failing to load only loses the remote URLs; worktrees, their marks; tags, the compare picker's.
         git.remotes().catch(() => [] as RemoteInfo[]),
+        git.worktreeList().catch(() => [] as WorktreeInfo[]),
+        git.tags().catch(() => []),
       ]);
+      const tags = tagList.map(tg => tg.name);
       if (id !== this.fetchId) return; // superseded
+      // The worktree this repository is (its folder); unknown: the main one.
+      const here = worktreeList.find(w => samePath(w.path, git.rootPath)) ?? worktreeList.find(w => w.isMain);
+      // Branches checked out in another worktree (they can't be checked out here).
+      const worktrees: Record<string, string> = {};
+      for (const w of worktreeList) if (w !== here && !w.detached && w.branch) worktrees[w.branch] = w.path;
+      const data: BranchesViewData = { branches, remotes, worktrees, worktreeList, ...(here ? { hereWorktree: here.path } : {}), tags };
       const unchanged = !!this.branchData && !this.branchData.error
-        && JSON.stringify(this.branchData) === JSON.stringify({ branches, remotes });
+        && JSON.stringify(this.branchData) === JSON.stringify(data);
       if (unchanged) {
         // Refreshes come with every write in the working tree (a background
         // build): don't re-send (and re-draw) the same branches.
         this.pending = null;
         return;
       }
-      this.branchData = { branches, remotes };
+      this.branchData = data;
       const current = branches.find(b => b.current && !b.remote);
       // A "gone" upstream (remote branch deleted) counts as no upstream so the
       // toolbar shows Publish instead of Push.
-      void vscode.commands.executeCommand('setContext', 'gitGraphPlus.currentBranchHasUpstream', current ? (!!current.upstream && !current.upstreamGone) : true);
+      void vscode.commands.executeCommand('setContext', 'graphx.currentBranchHasUpstream', current ? (!!current.upstream && !current.upstreamGone) : true);
     } catch (err) {
       if (id !== this.fetchId) return;
       // Keep what was shown; only a first load shows the error.
@@ -185,7 +207,15 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
     this.gitService = gitService;
     this.selectedBranch = null;
     this.branchData = null;
+    this.setLaneColors({});
     void this.refresh();
+  }
+
+  /** The sidebar graph's lane colour of each branch it shows (by graph label). */
+  setLaneColors(colors: Record<string, string>): void {
+    if (JSON.stringify(colors) === JSON.stringify(this.laneColors)) return;
+    this.laneColors = colors;
+    this.post({ type: 'laneColors', payload: { colors } });
   }
 
   setDescription(description: string): void {
@@ -195,7 +225,17 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
 
   // --- Compare Branches ---
 
-  setCompareHandlers(handlers: CompareFileHandlers | null): void {
+  /**
+   * Open the view's branch picker to pick what to compare `base` with; false
+   * when the view can't show it (not shown, or its page not loaded yet).
+   */
+  openComparePicker(base: string): boolean {
+    if (!this.view?.visible || !this.ready) return false;
+    this.post({ type: 'pickCompare', payload: { base } });
+    return true;
+  }
+
+  setCompareHandlers(handlers: CompareHandlers | null): void {
     this.compareHandlers = handlers;
   }
 

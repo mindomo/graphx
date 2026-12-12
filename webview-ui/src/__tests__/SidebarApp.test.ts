@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, cleanup, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import SidebarApp from '../SidebarApp.svelte';
 import { commitStore } from '../lib/stores/commits.svelte';
 import { branchStore } from '../lib/stores/branches.svelte';
 import { uiStore } from '../lib/stores/ui.svelte';
 import { modalStore } from '../lib/stores/modals.svelte';
+import { uiPrefs } from '../lib/stores/uiPrefs.svelte';
 import type { Commit } from '../lib/types';
 import { answerRpc, lastRpc } from './rpc';
 
@@ -30,6 +32,8 @@ beforeEach(() => {
   commitStore.loading = false;
   commitStore.notGitRepo = false;
   branchStore.branches = [];
+  branchStore.worktrees = [];
+  uiPrefs.reset();
   uiStore.selectedCommitHash = null;
   uiStore.pinnedHash = null;
   uiStore.showBottomPanel = true;
@@ -56,6 +60,18 @@ describe('SidebarApp', () => {
     await waitFor(() => expect(container.textContent).toContain('hello sidebar'));
     expect(container.querySelector('.graph-header')).toBeNull();
     expect(container.querySelector('.col-author')).toBeNull();
+  });
+
+  it('posts the lane colour of each branch it shows (for the Branches view), only when they change', async () => {
+    render(SidebarApp);
+    const a = { ...makeCommit('a'.repeat(40), 'tip'), refs: [{ type: 'branch', name: 'main' }] } as Commit;
+    const laneColors = () => posted().filter(m => m.type === 'laneColors').map(m => m.payload);
+    postMsg('logData', logData([a, makeCommit('b'.repeat(40), 'older')]));
+    await waitFor(() => expect(laneColors()).toHaveLength(1));
+    expect(laneColors()[0]).toEqual({ colors: { main: expect.stringMatching(/^#/) } });
+    postMsg('logData', logData([a, makeCommit('b'.repeat(40), 'older')], { version: 2 }));
+    await tick();
+    expect(laneColors()).toHaveLength(1);
   });
 
   it('logAppend adds the new rows below the shown ones', async () => {
@@ -108,7 +124,7 @@ describe('SidebarApp', () => {
     expect(posted().at(-1)).toEqual({ type: 'openDiff', payload: { file: 'src/new.ts', commitHash: c.hash, oldPath: 'src/old.ts' } });
     await fireEvent.click(rows[1].querySelector('.row-action')!);
     expect(posted().at(-1)).toEqual({ type: 'openFile', payload: { file: 'src/new.ts', ref: c.hash } });
-    await fireEvent.click(getByLabelText('Open in Git Graph Next Editor'));
+    await fireEvent.click(getByLabelText('Open in Graphx Editor'));
     expect(posted().at(-1)).toEqual({ type: 'openInEditorGraph', payload: { hash: c.hash } });
 
     // Collapsing a folder hides its files.
@@ -124,6 +140,27 @@ describe('SidebarApp', () => {
     await fireEvent.click(getByLabelText('Close (Esc)'));
     expect(panel()).toBeNull();
     expect(uiStore.selectedCommitHash).toBe(c.hash);
+  });
+
+  it('a commit’s panel shows who, when and the hash under its header; a parent opens its own files', async () => {
+    const { container } = render(SidebarApp);
+    const older = makeCommit('a'.repeat(40), 'older');
+    const c = makeCommit('b'.repeat(40), 'pick me', [older.hash]);
+    postMsg('logData', logData([c, older]));
+    await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
+    await fireEvent.click(container.querySelector<HTMLElement>(`.commit-row[data-hash="${c.hash}"]`)!);
+    postMsg('commitDiffData', { hash: c.hash, files: [{ path: 'README.md', status: 'M' }] });
+    const summary = () => container.querySelector('.inline-files .commit-summary');
+    await waitFor(() => expect(summary()).not.toBeNull());
+    expect(summary()!.querySelector('.hash')!.textContent).toContain('bbbbbbb');
+    // The subject is on the row above: not repeated while closed.
+    expect(summary()!.textContent).not.toContain('pick me');
+
+    await fireEvent.click(summary()!.querySelector('.toggle')!);
+    await fireEvent.click(summary()!.querySelector('.parents .link')!);
+    expect(posted()).toContainEqual({ type: 'getCommitDiff', payload: { hash: older.hash } });
+    await waitFor(() => expect(container.querySelector(`.commit-row[data-hash="${older.hash}"]`)!.getAttribute('aria-expanded')).toBe('true'));
+    uiPrefs.setCommitDetailsOpen(false);
   });
 
   it('Working Changes opens in place, staged and unstaged apart, and follows the working tree', async () => {
@@ -225,7 +262,7 @@ describe('SidebarApp', () => {
 
     // Between the editor-graph link and ×, each a 16 px codicon.
     const buttons = () => [...container.querySelectorAll('.inline-header button')].map(b => b.getAttribute('aria-label'));
-    expect(buttons().slice(-3)).toEqual(['Open in Git Graph Next Editor', 'Maximize', 'Close (Esc)']);
+    expect(buttons().slice(-3)).toEqual(['Open in Graphx Editor', 'Maximize', 'Close (Esc)']);
     expect(container.querySelector('.max-toggle [data-icon="maximize"]')).not.toBeNull();
 
     await fireEvent.click(getByLabelText('Maximize'));
@@ -314,8 +351,27 @@ describe('SidebarApp', () => {
 
     await fireEvent.click(container.querySelector('.scope-button')!);
     const labels = () => [...container.querySelectorAll('.picker-row .row-label')].map(e => e.textContent);
-    expect(labels()).toEqual(['This branch', 'All branches', 'main', 'feature/x', 'origin/main', 'v1.0']);
-    expect([...container.querySelectorAll('.picker-group')].map(e => e.textContent)).toEqual(['Local', 'origin', 'Tags']);
+    // Remotes and tags start folded, with their counts.
+    const groups = () => [...container.querySelectorAll('.picker-group')].map(e => e.textContent!.replace(/\s+/g, ' ').trim());
+    expect(labels()).toEqual(['This branch: main', 'All branches', 'main', 'feature/x']);
+    expect(groups()).toEqual(['Local', 'origin 1', 'Tags 1']);
+    // A click unfolds one, and it is remembered.
+    await fireEvent.click(getByText('origin'));
+    expect(labels()).toEqual(['This branch: main', 'All branches', 'main', 'feature/x', 'origin/main']);
+    expect(uiPrefs.pickerGroups).toEqual({ 'remote:origin': false });
+    // The keyboard: ← on a row (main) goes to its header, ← again folds it, → unfolds it.
+    const input0 = getByLabelText('Filter branches and tags') as HTMLInputElement;
+    for (let i = 0; i < 3; i++) await fireEvent.keyDown(input0, { key: 'ArrowDown' });
+    expect(container.querySelector('.picker-row.active .row-label')!.textContent).toBe('main');
+    await fireEvent.keyDown(input0, { key: 'ArrowLeft' });
+    await fireEvent.keyDown(input0, { key: 'ArrowLeft' });
+    expect(groups()).toEqual(['Local 2', 'origin', 'Tags 1']);
+    await fireEvent.keyDown(input0, { key: 'ArrowRight' });
+    expect(groups()).toEqual(['Local', 'origin', 'Tags 1']);
+    // A filter shows every match, folded or not.
+    await fireEvent.input(input0, { target: { value: 'v1' } });
+    expect(labels()).toEqual(['v1.0']);
+    await fireEvent.input(input0, { target: { value: '' } });
 
     // A press inside the picker keeps it; one anywhere else closes it, on its own row too.
     await fireEvent.pointerDown(container.querySelector('.picker-filter')!);
@@ -355,6 +411,127 @@ describe('SidebarApp', () => {
     expect(posted().at(-1)).toEqual({ type: 'openDiff', payload: { file: 'a.ts', ref1: 'main', ref2: 'refs/heads/feature/x' } });
     await fireEvent.click(container.querySelector<HTMLElement>('.compare-area [aria-label="Close (Esc)"]')!);
     expect(container.querySelector('.compare-area')).toBeNull();
+  });
+
+  it('a branch menu’s Compare with… turns the picker into the compare pick; the pair goes to Compare Branches', async () => {
+    const { container, getByText } = render(SidebarApp);
+    const c = makeCommit('c'.repeat(40), 'tip');
+    postMsg('logData', logData([c], { focusBranch: '@current' }));
+    postMsg('branchData', {
+      branches: [
+        { name: 'main', current: true, ahead: 0, behind: 0, hash: 'c' },
+        { name: 'feature/x', current: false, ahead: 0, behind: 0, hash: 'd' },
+      ],
+      tags: [{ name: 'v1.0', hash: 'c', isAnnotated: false }],
+      head: { detached: false, hash: c.hash, branch: 'main' },
+    });
+    await waitFor(() => expect(container.querySelector('.scope-button')!.textContent).toContain('main'));
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    const featureRow = getByText('feature/x').closest('.picker-row')!;
+    await fireEvent.contextMenu(featureRow);
+    await fireEvent.click([...document.querySelectorAll<HTMLElement>('.context-menu .menu-item')].find(b => b.textContent?.trim() === 'Compare with…')!);
+    expect(posted().some(m => m.type === 'runCommand')).toBe(false); // not the quick pick
+    expect(container.querySelector('.picker-title')!.textContent).toBe('Compare feature/x with…');
+    const labels = () => [...container.querySelectorAll('.picker-row .row-label')].map(e => e.textContent);
+    expect(labels()).toEqual(['main']); // no modes, no worktrees, not feature/x itself
+    globalThis.__postedMessages = [];
+    await fireEvent.click(container.querySelector('.picker-row')!, { detail: 1 });
+    expect(posted()).toEqual([{ type: 'compareRefs', payload: { base: 'feature/x', compare: 'main' } }]);
+    expect(container.querySelector('.picker')).toBeNull();
+    // The button opens the scope pick again.
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    expect(container.querySelector('.picker-title')).toBeNull();
+    expect(labels()[0]).toBe('This branch: main');
+  });
+
+  it('the scope picker lists the worktrees first: show one, open it, its menu, add and prune', async () => {
+    const { container, getByText, getByLabelText, queryByText } = render(SidebarApp);
+    const c = makeCommit('c'.repeat(40), 'tip');
+    postMsg('logData', logData([c], { focusBranch: '@current' }));
+    const wt = (path: string, branch: string, more: Record<string, unknown> = {}) =>
+      ({ path, branch, hash: 'a'.repeat(40), detached: false, locked: false, prunable: false, isMain: false, ...more });
+    const data = (worktrees: unknown[]) => postMsg('branchData', {
+      branches: [
+        { name: 'main', current: true, ahead: 0, behind: 0, hash: 'c' },
+        { name: 'hotfix', current: false, ahead: 0, behind: 0, hash: 'd' },
+        { name: 'old', current: false, ahead: 0, behind: 0, hash: 'e' },
+      ],
+      tags: [],
+      worktrees,
+      head: { detached: false, hash: c.hash, branch: 'main' },
+    });
+    data([
+      wt('/src/repo', 'main', { isMain: true }),
+      wt('/src/app-hotfix', 'hotfix'),
+      wt('/src/review', '', { detached: true, hash: 'b'.repeat(40) }),
+      wt('/src/gone', 'old', { prunable: true }),
+    ]);
+    await waitFor(() => expect(branchStore.worktrees).toHaveLength(4));
+    await fireEvent.click(container.querySelector('.scope-button')!);
+
+    const rows = () => [...container.querySelectorAll('.picker-row')].map(r =>
+      [r.querySelector('.row-label')!.textContent, r.querySelector('.row-sub')?.textContent ?? ''].join(' | ').replace(/\s+/g, ' ').trim());
+    expect([...container.querySelectorAll('.picker-group .group-label')].map(e => e.textContent)).toEqual(['Worktrees', 'Local']);
+    expect(rows().slice(2, 8)).toEqual([
+      'repo | main · this window',
+      'app-hotfix | hotfix',
+      'review | detached at bbbbbbb',
+      'gone | old · folder missing',
+      'Add Worktree... |',
+      'Prune Missing Worktrees |',
+    ]);
+    // In Local, a branch checked out in another worktree says where.
+    expect(rows()).toContain('hotfix | /src/app-hotfix');
+
+    // A click shows its history; a detached one starts at its commit.
+    await fireEvent.click(getByText('app-hotfix'));
+    await waitFor(() => expect(posted()).toContainEqual(expect.objectContaining({ type: 'getLog', payload: expect.objectContaining({ focusBranch: 'refs/heads/hotfix' }) })));
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.click(getByText('review'));
+    await waitFor(() => expect(posted()).toContainEqual(expect.objectContaining({ type: 'getLog', payload: expect.objectContaining({ focusBranch: 'b'.repeat(40) }) })));
+
+    // A double-click, or the window button, opens it in a new window.
+    globalThis.__postedMessages = [];
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.click(getByText('app-hotfix'), { detail: 2 });
+    expect(posted()).toContainEqual({ type: 'openWorktreeInNewWindow', payload: { path: '/src/app-hotfix' } });
+    expect(posted().some(m => m.type === 'getLog')).toBe(false);
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    expect(container.querySelectorAll('.picker-row [aria-label="Open in New Window"]')).toHaveLength(2); // not this window's, not a missing one
+    await fireEvent.click(getByText('review').closest('.picker-row')!.querySelector('[aria-label="Open in New Window"]')!);
+    expect(posted().at(-1)).toEqual({ type: 'openWorktreeInNewWindow', payload: { path: '/src/review' } });
+
+    // Its menu: open, reveal, copy the path, remove (not the main one, not this window's).
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.contextMenu(getByText('app-hotfix'));
+    expect(getByText('Open in File Explorer')).toBeTruthy();
+    await fireEvent.click(getByText('Open in File Explorer'));
+    expect(posted().at(-1)).toEqual({ type: 'revealWorktree', payload: { path: '/src/app-hotfix' } });
+    await fireEvent.contextMenu(getByText('app-hotfix'));
+    await fireEvent.click(getByText('Remove Worktree...'));
+    expect(modalStore.removeWorktree).toEqual({ show: true, path: '/src/app-hotfix', branch: 'hotfix' });
+    modalStore.closeAll();
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.contextMenu(getByText('repo'));
+    expect(queryByText('Remove Worktree...')).toBeNull();
+    // Escape closes the menu, then the picker.
+    await fireEvent.keyDown(getByLabelText('Filter branches and tags'), { key: 'Escape' });
+    await fireEvent.keyDown(getByLabelText('Filter branches and tags'), { key: 'Escape' });
+    expect(container.querySelector('.picker')).toBeNull();
+
+    // Add and prune.
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.click(getByText('Add Worktree...'));
+    expect(posted().at(-1)).toEqual({ type: 'worktreeAddModalRequest', payload: {} });
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    await fireEvent.click(getByText('Prune Missing Worktrees'));
+    expect(posted().at(-1)).toEqual({ type: 'runCommand', payload: { command: 'pruneWorktrees' } });
+
+    // Only the main worktree: no group.
+    data([wt('/src/repo', 'main', { isMain: true })]);
+    await waitFor(() => expect(branchStore.worktrees).toHaveLength(1));
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    expect([...container.querySelectorAll('.picker-group .group-label')].map(e => e.textContent)).toEqual(['Local']);
   });
 
   it('brings the upstream in: ↓ fast-forwards when only behind, offers merge or rebase once diverged, and the bar says so', async () => {

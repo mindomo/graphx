@@ -14,9 +14,11 @@
    * files under its row, or a branch comparison at the top): a header (the
    * caller's part, then the file count and +/− lines, the tree/list toggle,
    * the caller's buttons, Maximize/Restore when the caller offers it, and ×),
-   * then the files, as tall as they are up to INLINE_MAX_ROWS rows and
+   * the caller's `details` (a commit's author, date, message), then the files, as tall as they are up to INLINE_MAX_ROWS rows and
    * scrolling past that. Maximized, it fills its container instead. Escape
-   * inside it restores it when maximized, else closes it.
+   * inside it restores it when maximized, else closes it. In tree view the
+   * levels button opens the tree to a depth, for this file set only: every
+   * new one (`resetKey`) starts with all levels open.
    */
   import type { Snippet } from 'svelte';
   import { uiPrefs } from '../../lib/stores/uiPrefs.svelte';
@@ -24,6 +26,7 @@
   import { tooltip } from '../../lib/actions/tooltip';
   import type { FileLineStats } from '../../lib/stores/commit-stats.svelte';
   import FileTreeList, { type ChangedFile, type FileGroup } from './FileTreeList.svelte';
+  import ContextMenu, { type MenuItem } from '../common/ContextMenu.svelte';
 
   let {
     files,
@@ -37,6 +40,7 @@
     height = $bindable(INLINE_HEADER_H + INLINE_MESSAGE_H),
     title,
     actions,
+    details,
     maximized = false,
     onToggleMaximize,
     onOpen,
@@ -59,6 +63,8 @@
     title?: Snippet;
     /** Buttons before ×. */
     actions?: Snippet;
+    /** Between the header and the files (a commit's details); counted in `height`. */
+    details?: Snippet;
     /** Filling the container (the whole graph) rather than sized to its rows. */
     maximized?: boolean;
     /** Shows the Maximize/Restore button, between the actions and ×. */
@@ -69,10 +75,37 @@
   } = $props();
 
   let rowCount = $state(0);
+  let detailsHeight = $state(0);
   const isList = $derived(uiPrefs.fileViewMode === 'list');
   const showList = $derived(!error && files !== null && files.length > 0);
   const bodyHeight = $derived(showList ? Math.max(1, Math.min(rowCount, INLINE_MAX_ROWS)) * INLINE_ROW_H : INLINE_MESSAGE_H);
-  $effect(() => { height = INLINE_HEADER_H + bodyHeight + 2; });
+  // + the 1 px line under the panel.
+  $effect(() => { height = INLINE_HEADER_H + (details ? detailsHeight : 0) + bodyHeight + 1; });
+
+  // ---- Tree depth (the levels button) ----
+  /** Levels offered besides All levels. */
+  const LEVELS = [1, 2, 3];
+  let levelMenu = $state<{ x: number; y: number } | null>(null);
+  // Bumped on every pick, so picking the current level again undoes the folders opened or closed by hand.
+  let levelNonce = $state(0);
+  // The pick holds for the file set it was made on (`resetKey`); a new one starts with all levels open.
+  let levelPick = $state<{ key: unknown; level: number | null }>({ key: undefined, level: null });
+  const treeLevel = $derived(levelPick.key === resetKey ? levelPick.level : null);
+  function pickLevel(level: number | null) {
+    levelPick = { key: resetKey, level };
+    levelNonce++;
+  }
+  function openLevelMenu(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    levelMenu = { x: rect.left, y: rect.bottom + 2 };
+  }
+  const levelItems = $derived<MenuItem[]>([
+    ...LEVELS.map(n => ({ label: t('inlineFiles.level', { n }), icon: treeLevel === n ? 'check' : 'blank', action: () => pickLevel(n) })),
+    { label: t('inlineFiles.allLevels'), icon: treeLevel === null ? 'check' : 'blank', action: () => pickLevel(null) },
+    { label: '', separator: true, action: () => {} },
+    { label: t('inlineFiles.altClickHint'), icon: 'blank', disabled: true, action: () => {} },
+  ]);
+  const levelLabel = $derived(treeLevel === null ? t('inlineFiles.allLevels') : t('inlineFiles.level', { n: treeLevel }));
 
   const totals = $derived.by(() => {
     if (!files || !lineStats) return null;
@@ -115,6 +148,18 @@
     >
       <PanelIcon name={isList ? 'tree' : 'list'} />
     </button>
+    {#if !isList && showList}
+      <button
+        class="icon-btn levels-btn"
+        onclick={openLevelMenu}
+        use:tooltip={t('inlineFiles.levelsTip', { level: levelLabel })}
+        aria-label={t('inlineFiles.levels', { level: levelLabel })}
+        aria-haspopup="menu"
+        aria-expanded={levelMenu !== null}
+      >
+        <PanelIcon name="levels" /><PanelIcon name="chevronDown" />
+      </button>
+    {/if}
     {@render actions?.()}
     {#if onToggleMaximize}
       <button
@@ -131,6 +176,9 @@
       <PanelIcon name="close" />
     </button>
   </div>
+  {#if details}
+    <div class="inline-details" bind:offsetHeight={detailsHeight}>{@render details()}</div>
+  {/if}
   <div class="inline-body" style={maximized ? '' : `height: ${bodyHeight}px;`}>
     {#if error}
       <div class="message error">{error}</div>
@@ -145,6 +193,8 @@
         mode={isList ? 'list' : 'tree'}
         sortKey={uiPrefs.fileSortKey}
         {lineStats}
+        level={isList ? null : treeLevel}
+        {levelNonce}
         {label}
         bind:selectedPath
         bind:rowCount
@@ -156,14 +206,18 @@
   </div>
 </div>
 
+{#if levelMenu}
+  <ContextMenu x={levelMenu.x} y={levelMenu.y} items={levelItems} compact onClose={() => { levelMenu = null; }} />
+{/if}
+
 <style>
   .inline-files {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     background: var(--vscode-sideBar-background, var(--bg-primary, #1e1e1e));
-    border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.3));
-    border-radius: 4px;
+    /* Embedded in the graph: edge to edge, only a line under it. */
+    border-bottom: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.3));
     overflow: hidden;
   }
 
@@ -199,6 +253,11 @@
   }
 
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1)); }
+  /* The levels button: its icon and a small chevron (it opens a menu). */
+  .levels-btn { width: 28px; gap: 0; }
+  .levels-btn :global(.panel-icon[data-icon='chevronDown']) { width: 8px; height: 8px; }
+  .levels-btn[aria-expanded='true'] { background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1)); }
+  .inline-details { flex-shrink: 0; }
   .inline-body { flex-shrink: 0; min-height: 0; }
   .maximized .inline-body { flex: 1; }
 

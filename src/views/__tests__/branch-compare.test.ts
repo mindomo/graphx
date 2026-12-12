@@ -70,7 +70,7 @@ vi.mock('../../services/diff-opener', () => ({
 }));
 
 import { registerBranchCompare, compareTitle } from '../branch-compare';
-import type { BranchesWebview, CompareFileHandlers } from '../branches-webview';
+import type { BranchesWebview, CompareHandlers } from '../branches-webview';
 import type { CompareViewState } from '@shared/protocol/messages';
 import { MainPanel } from '../../panels/MainPanel';
 import { changeNavigator } from '../../services/change-navigator';
@@ -101,11 +101,15 @@ function fakeBranches() {
     selectedBranch: null as string | null,
     compare: null as CompareViewState | null,
     lineStats: null as { id: number; stats: Record<string, unknown> } | null,
-    handlers: null as CompareFileHandlers | null,
+    handlers: null as CompareHandlers | null,
+    /** What the view's own picker was opened for; `pickerShows`: whether it can show one. */
+    pickerBase: null as string | null,
+    pickerShows: true,
+    openComparePicker(base: string) { if (!b.pickerShows) return false; b.pickerBase = base; return true; },
     setCompare(state: CompareViewState | null) { b.compare = state; },
     setCompareLineStats(id: number, stats: Record<string, unknown>) { if (b.compare?.id === id) b.lineStats = { id, stats }; },
     showCompareActiveDiff: vi.fn((_id: number, _path: string) => {}),
-    setCompareHandlers(h: CompareFileHandlers | null) { b.handlers = h; },
+    setCompareHandlers(h: CompareHandlers | null) { b.handlers = h; },
     onDidChangeVisibility(cb: (v: boolean) => void) { visibility.push(cb); return { dispose() {} }; },
     fireVisible(v: boolean) { b.visible = v; visibility.forEach(cb => cb(v)); },
   };
@@ -145,12 +149,12 @@ describe('Compare Branches in the Branches view', () => {
   it('compares the branch a context menu was opened on with the one picked next', async () => {
     const { git, branches, compare, paths } = setup();
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ webviewSection: 'branch', branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ webviewSection: 'branch', branch: { name: 'feature' } });
     expect(H.pickTitles).toEqual(['comparePickCompareTitle(feature)']);
     expect(git.diffFiles).toHaveBeenCalledWith('feature', 'main');
     expect(branches.compare).toMatchObject({ title: 'feature <> main', error: null, viewMode: 'tree' });
     expect(compare.active).toBe(true);
-    expect(H.executed).toContainEqual(['setContext', 'gitGraphPlus.branchCompareActive', true]);
+    expect(H.executed).toContainEqual(['setContext', 'graphx.branchCompareActive', true]);
     expect(paths()).toEqual(['src/a.ts', 'b.ts']);
   });
 
@@ -159,7 +163,7 @@ describe('Compare Branches in the Branches view', () => {
     const git = fakeGit({ diffFiles: vi.fn(() => new Promise(r => { release = r; })) });
     const { branches } = setup(git);
     H.pick = 'main';
-    const started = H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } }) as Promise<void>;
+    const started = H.commands['graphx.compareRefs']({ branch: { name: 'feature' } }) as Promise<void>;
     await vi.waitFor(() => expect(branches.compare).not.toBeNull());
     expect(branches.compare!.files).toBeNull();
     release([{ path: 'x.ts', status: 'M' }]);
@@ -170,7 +174,7 @@ describe('Compare Branches in the Branches view', () => {
   it('sends the lines added/removed per file once counted, for the same comparison', async () => {
     const { git, branches } = setup();
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     expect(git.diffNumstat).toHaveBeenCalledWith('feature', 'main');
     await vi.waitFor(() => expect(branches.lineStats).toEqual({
       id: branches.compare!.id,
@@ -182,13 +186,36 @@ describe('Compare Branches in the Branches view', () => {
     const { git, branches } = setup();
     H.pick = 'feature';
     branches.selectedBranch = 'main';
-    await H.commands['gitGraphPlus.compareRefs']();
+    await H.commands['graphx.compareRefs']();
     expect(git.diffFiles).toHaveBeenLastCalledWith('main', 'feature');
 
-    H.commands['gitGraphPlus.compareBack']();
+    H.commands['graphx.compareBack']();
     branches.selectedBranch = null;
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']();
+    await H.commands['graphx.compareRefs']();
+    expect(git.diffFiles).toHaveBeenLastCalledWith('feature', 'main');
+  });
+
+  it('the view’s toolbar opens the view’s own picker from the selected branch; the pair it sends back is compared', async () => {
+    const { git, branches } = setup();
+    branches.selectedBranch = 'main';
+    await H.commands['graphx.compareRefsInView']();
+    expect(branches.pickerBase).toBe('main');
+    expect(H.pickTitles).toEqual([]); // no quick pick
+    branches.handlers!.start('main', 'v1.0');
+    await vi.waitFor(() => expect(git.diffFiles).toHaveBeenLastCalledWith('main', 'v1.0'));
+    expect(branches.compare).toMatchObject({ title: 'main <> v1.0' });
+  });
+
+  it('the view’s toolbar falls back to the quick pick when the view can’t show its picker', async () => {
+    const { git, branches } = setup();
+    branches.pickerShows = false;
+    H.pick = 'main';
+    // The fallback goes through the command, as the palette's does.
+    H.executed = [];
+    await H.commands['graphx.compareRefsInView']();
+    expect(H.executed).toContainEqual(['graphx.compareRefs', undefined]);
+    await H.commands['graphx.compareRefs']();
     expect(git.diffFiles).toHaveBeenLastCalledWith('feature', 'main');
   });
 
@@ -206,7 +233,7 @@ describe('Compare Branches in the Branches view', () => {
     });
     setup(git);
     H.pick = undefined;
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     expect(H.pickItems.map(i => (i.kind === -1 ? `-- ${i.label}` : i.label))).toEqual([
       '-- compareRefLocalBranches', 'main',
       '-- origin', 'origin/main', 'origin/dev',
@@ -218,7 +245,7 @@ describe('Compare Branches in the Branches view', () => {
   it('does nothing when the pick is dismissed', async () => {
     const { git, compare, branches } = setup();
     H.pick = undefined;
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     expect(git.diffFiles).not.toHaveBeenCalled();
     expect(compare.active).toBe(false);
     expect(branches.compare).toBeNull();
@@ -227,30 +254,30 @@ describe('Compare Branches in the Branches view', () => {
   it('Back returns to the branches', async () => {
     const { branches, compare } = setup();
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
-    H.commands['gitGraphPlus.compareBack']();
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
+    H.commands['graphx.compareBack']();
     expect(branches.compare).toBeNull();
     expect(compare.active).toBe(false);
-    expect(H.executed).toContainEqual(['setContext', 'gitGraphPlus.branchCompareActive', false]);
+    expect(H.executed).toContainEqual(['setContext', 'graphx.branchCompareActive', false]);
   });
 
   it('switches between tree and list, remembering the choice', async () => {
     const { branches } = setup();
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
-    H.commands['gitGraphPlus.changesViewAsList']();
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
+    H.commands['graphx.changesViewAsList']();
     expect(branches.compare!.viewMode).toBe('list');
-    expect(H.globalState.get('gitGraphPlus.changesViewMode')).toBe('list');
-    expect(H.executed).toContainEqual(['setContext', 'gitGraphPlus.changesViewMode', 'list']);
-    H.commands['gitGraphPlus.changesViewAsTree']();
+    expect(H.globalState.get('graphx.changesViewMode')).toBe('list');
+    expect(H.executed).toContainEqual(['setContext', 'graphx.changesViewMode', 'list']);
+    H.commands['graphx.changesViewAsTree']();
     expect(branches.compare!.viewMode).toBe('tree');
   });
 
   it('starts in the remembered view mode', async () => {
-    H.globalState.set('gitGraphPlus.changesViewMode', 'list');
+    H.globalState.set('graphx.changesViewMode', 'list');
     const { branches } = setup();
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     expect(branches.compare!.viewMode).toBe('list');
   });
 
@@ -259,7 +286,7 @@ describe('Compare Branches in the Branches view', () => {
     const remember = vi.spyOn(changeNavigator, 'remember');
     try {
       H.pick = 'main';
-      await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+      await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
       branches.handlers!.openDiff('b.ts');
       await vi.waitFor(() => expect(H.openRefDiff).toHaveBeenCalledWith(git, expect.objectContaining({ file: 'b.ts', leftRef: 'feature', rightRef: 'main', title: 'b.ts (feature ↔ main)' })));
       expect(remember).toHaveBeenCalled();
@@ -278,17 +305,17 @@ describe('Compare Branches in the Branches view', () => {
   it('shows git\'s error in the view', async () => {
     const { branches } = setup(fakeGit({ diffFiles: vi.fn(async () => { throw new Error('bad revision'); }) }));
     H.pick = 'nope';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     expect(branches.compare).toMatchObject({ files: null, error: 'bad revision' });
   });
 
   it('compares a remote branch or tag with the current branch, and takes requests from the graph', async () => {
     const { git } = setup();
-    await H.commands['gitGraphPlus.compareWithCurrent']({ tag: { name: 'v1' } });
+    await H.commands['graphx.compareWithCurrent']({ tag: { name: 'v1' } });
     expect(git.diffFiles).toHaveBeenLastCalledWith('feature', 'v1');
     await (MainPanel.onCompareRequested as (r: unknown) => Promise<void>)({ repoPath: '/repo', git, compare: 'origin/main' });
     expect(git.diffFiles).toHaveBeenLastCalledWith('feature', 'origin/main');
-    expect(H.executed).toContainEqual(['gitGraphPlus.branches.focus']);
+    expect(H.executed).toContainEqual(['graphx.branches.focus']);
   });
 
   it('selects the file whose diff comes to the front (Next/Previous Change, tab switches)', async () => {
@@ -298,7 +325,7 @@ describe('Compare Branches in the Branches view', () => {
       new (vscode as unknown as { TabInputTextDiff: new (a: unknown, b: unknown) => unknown }).TabInputTextDiff(gitUri(left, lref), gitUri(right, rref));
     const { branches } = setup();
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     const id = branches.compare!.id;
 
     H.activeInput = diff('/repo/SRC/a.ts', 'feature', '/repo/SRC/a.ts', 'main');
@@ -330,7 +357,7 @@ describe('Compare Branches in the Branches view', () => {
   it('a refresh with neither tip moved (a background build writing files) changes nothing', async () => {
     const { git, compare, branches } = setup();
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     await flush();
     const shown: Array<CompareViewState | null> = [];
     const setCompare = branches.setCompare;
@@ -348,7 +375,7 @@ describe('Compare Branches in the Branches view', () => {
     const git = fakeGit({ resolveCommits: vi.fn(async () => ['f', tip]) });
     const { compare, branches } = setup(git);
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     await flush();
     const id = branches.compare!.id;
     const shown: Array<CompareViewState | null> = [];
@@ -380,7 +407,7 @@ describe('Compare Branches in the Branches view', () => {
       .mockResolvedValueOnce({ 'src/a.ts': { additions: 1, deletions: 1 } });
     const { compare, branches } = setup(git);
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     tip = 'm2';
     await compare.refresh();
     await flush();
@@ -392,7 +419,7 @@ describe('Compare Branches in the Branches view', () => {
   it('a refresh keeps the list meanwhile; a repo switch ends the comparison', async () => {
     const { git, compare, branches } = setup(fakeGit({ resolveCommits: vi.fn(async () => { throw new Error('no rev-parse'); }) }));
     H.pick = 'main';
-    await H.commands['gitGraphPlus.compareRefs']({ branch: { name: 'feature' } });
+    await H.commands['graphx.compareRefs']({ branch: { name: 'feature' } });
     const shown: Array<CompareViewState | null> = [];
     const setCompare = branches.setCompare;
     branches.setCompare = s => { shown.push(s); setCompare(s); };

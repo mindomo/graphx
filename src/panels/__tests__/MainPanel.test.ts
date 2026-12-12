@@ -72,7 +72,7 @@ const H = vi.hoisted(() => {
     messageHandler: null as null | ((m: unknown) => unknown),
     panel: null as null | { webview: { postMessage: ReturnType<typeof vi.fn> } },
     repos: [] as Array<{ path: string; name: string; type: string }>,
-    // Values the mocked getConfiguration returns (default otherwise): gitGraphPlus.*
+    // Values the mocked getConfiguration returns (default otherwise): graphx.*
     // keys are unprefixed, other sections are keyed as `section.key` (e.g. git.mergeEditor).
     config: {} as Record<string, unknown>,
     // Scopes reported by inspect(): which levels define a key.
@@ -125,7 +125,7 @@ vi.mock('vscode', () => {
     workspace: {
       getConfiguration: (section?: string) => ({
         get: (k: string, d?: unknown) => {
-          const key = section && section !== 'gitGraphPlus' ? `${section}.${k}` : k;
+          const key = section && section !== 'graphx' ? `${section}.${k}` : k;
           return key in H.config ? H.config[key] : d;
         },
         inspect: (k: string) => H.configScopes[k] ?? {},
@@ -391,6 +391,52 @@ it('getLog fetches log + branches and posts logData', async () => {
     expect(data.branches).toEqual(['main', 'dev']);
   });
 
+  it('an author filter logs only their commits as a flat list, combines with the branch focus, survives Load more and refreshes, and null ends it', async () => {
+    H.git.log.mockResolvedValue([commit('aaaaaaa1'), commit('bbbbbbb2')]);
+    const lastLogArgs = () => H.git.log.mock.calls.at(-1)![0] as { authors?: string[]; branches?: string[] };
+    await dispatch({ type: 'getLog', payload: {} });
+    expect(lastLogArgs().authors).toBeUndefined();
+    expect((postedOfType('logData').at(-1)!.payload!.dots as unknown[]).length).toBe(2);
+
+    const jane = { name: 'Jane', email: 'jane@example.com' };
+    await dispatch({ type: 'getLog', payload: { author: jane, keepFilters: true } });
+    expect(lastLogArgs().authors).toEqual(['jane@example.com']);
+    let data = postedOfType('logData').at(-1)!.payload!;
+    expect(data.authorFilter).toEqual(jane);
+    expect((data.commits as unknown[]).length).toBe(2);
+    // No graph: nothing laid out.
+    expect(data.paths).toEqual([]);
+    expect(data.links).toEqual([]);
+    expect(data.dots).toEqual([]);
+    expect(data.commitLeftMargin).toEqual([]);
+
+    // A branch focus narrows the list further; the author stays.
+    await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/heads/feature', keepFilters: true } });
+    expect(lastLogArgs()).toMatchObject({ authors: ['jane@example.com'], branches: ['refs/heads/feature'] });
+    expect(postedOfType('logData').at(-1)!.payload!.authorFilter).toEqual(jane);
+
+    // Load more names no author: it stays.
+    await dispatch({ type: 'getLog', payload: { limit: 500, keepFilters: true } });
+    expect(lastLogArgs().authors).toEqual(['jane@example.com']);
+
+    await (MainPanel.currentPanel as unknown as { refreshAll(): Promise<void> }).refreshAll();
+    expect(lastLogArgs().authors).toEqual(['jane@example.com']);
+    expect(postedOfType('logData').at(-1)!.payload!.authorFilter).toEqual(jane);
+
+    await dispatch({ type: 'getLog', payload: { author: null, keepFilters: true } });
+    expect(lastLogArgs().authors).toBeUndefined();
+    data = postedOfType('logData').at(-1)!.payload!;
+    expect(data.authorFilter).toBeUndefined();
+    expect((data.dots as unknown[]).length).toBe(2);
+    expect(data.focusBranch).toBe('refs/heads/feature');
+  });
+
+  it('a malformed author filter is ignored', async () => {
+    H.git.log.mockResolvedValue([commit('aaaaaaa1')]);
+    await dispatch({ type: 'getLog', payload: { author: { name: 'x' } as unknown as { name: string; email: string }, keepFilters: true } });
+    expect((H.git.log.mock.calls.at(-1)![0] as { authors?: string[] }).authors).toBeUndefined();
+    expect(postedOfType('logData').at(-1)!.payload!.authorFilter).toBeUndefined();
+  });
 
   it('picking branches in the filter ends a branch focus and applies the new filter', async () => {
     H.git.log.mockResolvedValue([commit('aaaaaaa1')]);
@@ -552,6 +598,18 @@ it('getLog fetches log + branches and posts logData', async () => {
       .find(c => c[0] === 'revealFileInOS')!;
     expect(call).toBeDefined();
     expect((call[1] as { fsPath: string }).fsPath).toBe(resolve('/repo', 'src/app.ts'));
+  });
+
+  it('revealWorktree shows the worktree folder in the file manager', async () => {
+    const vscode = await import('vscode');
+    const folder = resolve('/src', 'repo-hotfix');
+
+    await dispatch({ type: 'revealWorktree', payload: { path: folder } });
+
+    const call = (vscode.commands.executeCommand as ReturnType<typeof vi.fn>).mock.calls
+      .find(c => c[0] === 'revealFileInOS')!;
+    expect(call).toBeDefined();
+    expect((call[1] as { fsPath: string }).fsPath).toBe(folder);
   });
 
   it('copyFilePath copies the absolute path to the clipboard', async () => {
@@ -1600,7 +1658,7 @@ describe('MainPanel commit-graph upkeep', () => {
     expect(H.git.ensureCommitGraph).toHaveBeenCalledTimes(1);
   });
 
-  it('does nothing when gitGraphPlus.autoWriteCommitGraph is off', () => {
+  it('does nothing when graphx.autoWriteCommitGraph is off', () => {
     H.config = { autoWriteCommitGraph: false };
     H.git.ensureCommitGraph.mockClear();
     reopen();
@@ -1618,6 +1676,17 @@ describe('MainPanel graph hooks (Compare)', () => {
     MainPanel.onCompareRequested = hook;
     await dispatch({ type: 'compareRefs', payload: { compare: 'origin/main' } });
     expect(hook).toHaveBeenCalledWith({ repoPath: '/repo', git: H.git, base: undefined, compare: 'origin/main' });
+  });
+
+  it("the editor graph's lane colours are not the Branches view's (only the sidebar graph's are)", async () => {
+    const hook = vi.fn();
+    MainPanel.onLaneColors = hook;
+    try {
+      await dispatch({ type: 'laneColors', payload: { colors: { main: '#63b0f4' } } });
+      expect(hook).not.toHaveBeenCalled();
+    } finally {
+      MainPanel.onLaneColors = null;
+    }
   });
 
   it('getCommitStats answers with the commit shortstat, or null when git fails', async () => {
@@ -1732,6 +1801,18 @@ describe('MainPanel in the sidebar (webview view)', () => {
     }
   });
 
+  it("passes the sidebar graph's lane colours on to the Branches view", async () => {
+    const hook = vi.fn();
+    MainPanel.onLaneColors = hook;
+    try {
+      MainPanel.resolveSidebarView(makeView() as never, extUri, '/repo');
+      await dispatch({ type: 'laneColors', payload: { colors: { main: '#63b0f4' } } });
+      expect(hook).toHaveBeenCalledWith({ main: '#63b0f4' });
+    } finally {
+      MainPanel.onLaneColors = null;
+    }
+  });
+
   it('loads the slim sidebar bundle and registers as the sidebar graph', () => {
     const view = makeView();
     MainPanel.resolveSidebarView(view as never, extUri, '/repo');
@@ -1809,19 +1890,19 @@ describe('MainPanel in the sidebar (webview view)', () => {
       // One branch: just that one (not remembered).
       await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/heads/dev', keepFilters: true } });
       expect(H.git.logPage.mock.calls.at(-1)![0].branches).toEqual(['refs/heads/dev']);
-      expect(store.get('gitGraphPlus.sidebarScope')).toBeUndefined();
+      expect(store.get('graphx.sidebarScope')).toBeUndefined();
 
       // All branches: no start points, and the next sidebar starts there.
       await dispatch({ type: 'getLog', payload: { focusBranch: null, keepFilters: true } });
       expect(H.git.logPage.mock.calls.at(-1)![0].branches).toBeUndefined();
-      expect(store.get('gitGraphPlus.sidebarScope')).toBe('all');
+      expect(store.get('graphx.sidebarScope')).toBe('all');
       MainPanel.resolveSidebarView(makeView() as never, extUri, '/repo');
       await dispatch({ type: 'getLog', payload: {} });
       expect(H.git.logPage.mock.calls.at(-1)![0].branches).toBeUndefined();
 
       // Without an upstream, This branch is HEAD alone.
       await dispatch({ type: 'getLog', payload: { focusBranch: '@current', keepFilters: true } });
-      expect(store.get('gitGraphPlus.sidebarScope')).toBe('current');
+      expect(store.get('graphx.sidebarScope')).toBe('current');
       H.git.branches.mockResolvedValue([{ name: 'main', current: true, ahead: 0, behind: 0, hash: 'a1' }]);
       await (MainPanel.sidebarView as unknown as { repo: { state: { refresh(d: string[]): Promise<void> } } }).repo.state.refresh(['refs']);
       await dispatch({ type: 'getLog', payload: { keepFilters: true } });
@@ -1836,7 +1917,7 @@ describe('MainPanel in the sidebar (webview view)', () => {
     const vscode = await import('vscode');
     MainPanel.resolveSidebarView(makeView() as never, extUri, '/repo');
     await dispatch({ type: 'runCommand', payload: { command: 'checkoutBranch', branch: { name: 'dev' } } });
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.checkoutBranch', { branch: { name: 'dev' } });
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('graphx.checkoutBranch', { branch: { name: 'dev' } });
     vi.mocked(vscode.commands.executeCommand).mockClear();
     await dispatch({ type: 'runCommand', payload: { command: 'workbench.action.quit' } });
     expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
@@ -1857,13 +1938,13 @@ describe('MainPanel in the sidebar (webview view)', () => {
     MainPanel.revealInSidebar('/repo', 'abc');
     expect(view.show).toHaveBeenCalledWith(true);
     expect(sidebarPosts(view).at(-1)).toEqual({ type: 'revealCommit', payload: { hash: 'abc' } });
-    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith('graphx.graphView.focus');
   });
 
   it('revealInSidebar shows a graph view not created yet and reveals once it has loaded', async () => {
     const vscode = await import('vscode');
     MainPanel.revealInSidebar('/repo', 'abc');
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('graphx.graphView.focus');
     const view = makeView();
     MainPanel.resolveSidebarView(view as never, extUri, '/repo');
     await dispatch({ type: 'getBranches' });

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildBranchGroups,
+  buildWorktreeGroup,
   currentBranchAncestors,
   flattenBranches,
   openByDefault,
@@ -12,7 +13,7 @@ import {
 const b = (name: string, over: Partial<BranchEntry> = {}): BranchEntry => ({ name, hash: 'h', current: false, ahead: 0, behind: 0, ...over });
 
 const labels = (nodes: readonly BranchNode[]) => nodes.map(n => n.label);
-const children = (n: BranchNode) => (n.kind === 'branch' ? [] : n.children);
+const children = (n: BranchNode) => (n.kind === 'group' || n.kind === 'folder' ? n.children : []);
 
 describe('branchTree', () => {
   it('groups Local, then each remote by name, including remotes seen only in refs', () => {
@@ -68,5 +69,34 @@ describe('branchTree', () => {
     const groups = buildBranchGroups([b('main'), b('team/me/work', { current: true })], [], 'Local');
     expect(currentBranchAncestors(groups)).toEqual(['local', 'local/f:team', 'local/f:team/me']);
     expect(currentBranchAncestors(buildBranchGroups([b('main')], [], 'Local'))).toEqual([]);
+  });
+  describe('the Worktrees group', () => {
+    const wt = (path: string, over: Record<string, unknown> = {}) =>
+      ({ path, hash: 'abcdef1234', branch: '', detached: false, locked: false, prunable: false, isMain: false, ...over });
+    const L = { group: 'Worktrees', add: 'Add Worktree...', prune: 'Prune' };
+
+    it('is there only with linked worktrees', () => {
+      expect(buildWorktreeGroup([], undefined, L)).toBeNull();
+      expect(buildWorktreeGroup([wt('/repo', { isMain: true, branch: 'main' })], undefined, L)).toBeNull();
+    });
+
+    it('lists each folder by name in git\'s order, marks this repository\'s, then the actions', () => {
+      const g = buildWorktreeGroup([
+        wt('/src/repo', { isMain: true, branch: 'main' }),
+        wt('C:\\wt\\topic', { branch: 'topic' }),
+        wt('/gone', { prunable: true }),
+      ], 'C:\\wt\\topic', L)!;
+      expect(g.id).toBe('worktrees');
+      expect(openByDefault(g)).toBe(true);
+      expect(labels(children(g))).toEqual(['repo', 'topic', 'gone', 'Add Worktree...', 'Prune']);
+      expect(children(g).map(n => (n.kind === 'worktree' ? n.here : null))).toEqual([false, true, false, null, null]);
+      expect(children(g).map(n => n.kind)).toEqual(['worktree', 'worktree', 'worktree', 'action', 'action']);
+    });
+
+    it('takes the main one for this repository when it is not known, and offers Prune only for a missing folder', () => {
+      const g = buildWorktreeGroup([wt('/repo', { isMain: true, branch: 'main' }), wt('/wt', { branch: 'topic' })], undefined, L)!;
+      expect(children(g).map(n => (n.kind === 'worktree' ? n.here : n.label))).toEqual([true, false, 'Add Worktree...']);
+      expect(flattenBranches([g], () => true).map(r => r.depth)).toEqual([0, 1, 1, 1]);
+    });
   });
 });

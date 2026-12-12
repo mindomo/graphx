@@ -289,7 +289,7 @@
       } else if (hash) {
         // A pending tab request for this commit wins; a stash opens on its
         // changes (as from the sidebar); otherwise
-        // gitGraphPlus.commitDetails.defaultTab (#72). Untracked so changing
+        // graphx.commitDetails.defaultTab (#72). Untracked so changing
         // the setting doesn't yank the tab of the commit already on screen.
         const req = untrack(() => uiStore.detailsTabRequest);
         if (req && sameCommit(req.hash, hash)) {
@@ -857,7 +857,7 @@
                   const bName = b.type === 'remote-branch' ? `${b.remote}/${b.name}` : b.name;
                   return aName.localeCompare(bName);
                 }) as ref}
-                  {@const isWtBranch = (ref.type === 'branch' || ref.type === 'head') && branchStore.worktrees.some(w => !w.isMain && w.branch === ref.name)}
+                  {@const isWtBranch = (ref.type === 'branch' || ref.type === 'head') && !!branchStore.worktreeOf(ref.name)}
                   {@const badgeColor = ref.type === 'tag' ? '#f0c040' : isWtBranch ? '#4caf50' : '#63b0f4'}
                   <span
                     class="ref-badge"

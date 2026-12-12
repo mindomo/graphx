@@ -221,7 +221,7 @@ export const historyMethods = {
       } catch (err) {
         // Console only, not warn(): that surfaces an error toast, and a missing
         // status just means no icon. The webview retries on the next refresh.
-        console.warn('Git Graph Next: failed to get signature statuses:', err instanceof Error ? err.message : err);
+        console.warn('Graphx: failed to get signature statuses:', err instanceof Error ? err.message : err);
       }
     }
     return result;
@@ -275,7 +275,7 @@ export const historyMethods = {
    * the whole list). `skip` is not supported.
    */
   async logPage(this: GitService, options: LogOptions & { limit: number }): Promise<{ commits: Commit[]; hasMore: boolean; cursor: LogCursor | null }> {
-    if (options.includeReflog || options.skip) {
+    if ((options.includeReflog && !options.authors?.length) || options.skip) {
       const fetched = await this.runLog({ ...options, limit: options.limit + 1 }, false);
       const commits = fetched.commits;
       const extra = commits[0]?.hash === 'UNCOMMITTED' ? 1 : 0;
@@ -327,6 +327,16 @@ export const historyMethods = {
 
     args.push(sortOrderFlag(options?.sortOrder));
 
+    // Only these authors' commits. `<email>` as a fixed string matches the
+    // ident's email and nothing else (case ignored, as mail servers do);
+    // --use-mailmap matches the .mailmap'd identity, which the rows show
+    // (%aN/%aE), so every address mapped to that person counts.
+    const authors = options?.authors ?? [];
+    if (authors.length > 0) {
+      args.push('--use-mailmap', '--fixed-strings', '--regexp-ignore-case');
+      for (const email of authors) args.push(`--author=<${email}>`);
+    }
+
     // A paged walk reads as far as it needs (the cursor pauses git).
     if (options?.limit && !paged) {
       args.push(`--max-count=${options.limit}`);
@@ -350,12 +360,14 @@ export const historyMethods = {
     // page: with branch/remote filters or pagination the extra ancestry would
     // leak commits outside the requested scope.
     const unfiltered =
+      authors.length === 0 &&
       !options?.skip &&
       !options?.branch &&
       (!options?.branches || options.branches.length === 0) &&
       (!options?.remoteFilter || options.remoteFilter.length === 0);
+    // An author's commits don't connect, so stashes can't attach to them.
     const startPoints = Promise.all([
-      options?.stashes ?? this.stashList(),
+      authors.length > 0 ? Promise.resolve([] as StashEntry[]) : options?.stashes ?? this.stashList(),
       // "Show reflog commits" (#64): every commit the HEAD/local-branch
       // reflogs remember, so pre-rebase/amend/reset copies show up.
       unfiltered && options?.includeReflog ? this.reflogTips() : Promise.resolve([] as string[]),
@@ -363,7 +375,7 @@ export const historyMethods = {
     // The Working Changes row is independent of the walk; pages past the
     // first don't show it. It never rejects (failures become a warning).
     const given = options?.workingChanges;
-    const uncommittedRow = options?.skip ? Promise.resolve(null)
+    const uncommittedRow = options?.skip || authors.length > 0 ? Promise.resolve(null)
       : given ? Promise.resolve(given).then(c => c ? uncommittedRowFromCounts(c) : this.uncommittedRow(), () => this.uncommittedRow())
       : this.uncommittedRow();
     const [stashes, reflogTips] = await startPoints;
@@ -482,7 +494,7 @@ export const historyMethods = {
       });
       return 'written';
     } catch (err) {
-      console.warn('Git Graph Next: commit-graph write skipped:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: commit-graph write skipped:', err instanceof Error ? err.message : err);
       return 'failed';
     }
   },
@@ -704,7 +716,7 @@ export const historyMethods = {
       const commits = parseLog(raw, remoteNames);
       return commits[0] ?? null;
     } catch (err) {
-      console.warn('Git Graph Next: failed to get commit by hash:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: failed to get commit by hash:', err instanceof Error ? err.message : err);
       return null;
     }
   },

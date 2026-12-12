@@ -58,6 +58,59 @@ describe('BranchesApp', () => {
     expect(current.textContent).toContain('↓1');
   });
 
+  describe('rows like the sidebar graph picker', () => {
+    const iconOf = (el: HTMLElement) => el.querySelector<HTMLElement>('.row-icon')!;
+
+    it('colours each branch icon with its lane colour from the sidebar graph, worktree branches green', async () => {
+      const { container } = render(BranchesApp);
+      postMsg('branches', {
+        branches: [br('main'), br('topic'), br('feature/login', { current: true }), br('origin/main', { remote: 'origin' })],
+        remotes: [{ name: 'origin', fetchUrl: '', pushUrl: '' }],
+        worktrees: { topic: '/wt' },
+      });
+      postMsg('laneColors', { colors: { main: '#63b0f4', 'origin/main': '#73d13d', topic: '#ff7a45' } });
+      await tick();
+      await fireEvent.click(row(container, 'remote:origin'));
+
+      expect(iconOf(row(container, 'local/b:main')).style.color).toBe('#63b0f4');
+      expect(iconOf(row(container, 'local/b:main')).classList.contains('codicon-git-branch')).toBe(true);
+      const topic = row(container, 'local/b:topic');
+      expect(iconOf(topic).classList.contains('codicon-worktree')).toBe(true);
+      expect(iconOf(topic).style.color).toBe('#4caf50');
+      expect(topic.querySelector('.description')?.textContent).toBe('/wt');
+      const remote = row(container, 'remote:origin/b:origin/main');
+      expect(iconOf(remote).classList.contains('codicon-cloud')).toBe(true);
+      expect(iconOf(remote).style.color).toBe('#73d13d');
+      // Not in the sidebar graph: the text colour.
+      const current = row(container, 'local/b:feature/login');
+      expect(iconOf(current).classList.contains('codicon-check')).toBe(true);
+      expect(iconOf(current).style.color).toBe('');
+    });
+
+    it('shows current / upstream as sub text and ↑/↓ as coloured counts', async () => {
+      const { container } = await load();
+      const current = row(container, 'local/b:feature/login');
+      expect(current.querySelector('.description')?.textContent).toBe('current');
+      expect(current.querySelector('.count.ahead')?.textContent).toBe('↑2');
+      expect(current.querySelector('.count.behind')?.textContent).toBe('↓1');
+      postMsg('branches', {
+        branches: [br('main', { current: true, upstream: 'origin/main' }), br('origin/main', { remote: 'origin' })],
+        remotes: [{ name: 'origin', fetchUrl: '', pushUrl: '' }],
+      });
+      await tick();
+      await fireEvent.click(row(container, 'remote:origin'));
+      expect(row(container, 'remote:origin/b:origin/main').querySelector('.description')?.textContent).toBe('upstream');
+    });
+
+    it('a ⇄ button compares a branch with the current one (none on the current branch)', async () => {
+      const { container } = await load();
+      expect(row(container, 'local/b:feature/login').querySelector('.row-action')).toBeNull();
+      await fireEvent.click(row(container, 'local/b:main').querySelector('.row-action')!);
+      expect(commands()).toEqual([{ command: 'compareWithCurrent', branch: { name: 'main' } }]);
+      expect(posted().some(m => m.type === 'showRefInGraph')).toBe(false);
+    });
+  });
+
   describe('right-click menu', () => {
     it('a local branch: checkout, merge, rename, compare, copy, delete, each running its command', async () => {
       const { container } = await load();
@@ -87,12 +140,13 @@ describe('BranchesApp', () => {
       expect(posted()).toContainEqual({ type: 'copyToClipboard', payload: { text: 'main' } });
     });
 
-    it('the current branch: no checkout, merge or delete', async () => {
+    it('the current branch: no checkout, merge or delete; diverged, so no fast-forward', async () => {
       const { container } = await load();
       await rightClick(row(container, 'local/b:feature/login'));
-      expect(menuLabels()).toEqual(['Rename Branch', 'Compare with…', 'Copy Branch Name']);
+      expect(menuLabels()).toEqual(["Can't Fast-Forward: Diverged from 'origin/feature/login'", 'Rename Branch', 'Compare with…', 'Copy Branch Name']);
       await fireEvent.click(menuItem('Compare with…'));
-      expect(commands()).toEqual([{ command: 'compareRefs', branch: { name: 'feature/login' } }]);
+      expect(commands()).toEqual([]);
+      expect(document.querySelector('.picker-title')?.textContent).toBe('Compare feature/login with…');
     });
 
     it('a remote branch and a remote', async () => {
@@ -285,6 +339,197 @@ describe('BranchesApp', () => {
       expect(container.querySelector('[data-path="b.ts"]')!.getAttribute('aria-selected')).toBe('false');
       postMsg('compareActiveDiff', { id: 5, path: 'b.ts' });
       await waitFor(() => expect(container.querySelector('[data-path="b.ts"]')!.getAttribute('aria-selected')).toBe('true'));
+    });
+  });
+
+  describe('Compare with…: the branch picker over the view', () => {
+    const pickerRows = () => [...document.querySelectorAll('.picker-row .row-label')].map(e => e.textContent);
+    const groups = () => [...document.querySelectorAll('.picker-group .group-label')].map(e => e.textContent);
+    const compares = () => posted().filter(m => m.type === 'compareRefs').map(m => m.payload);
+    async function loadWithTags() {
+      const view = await load();
+      postMsg('branches', {
+        branches: [br('main'), br('feature/login', { current: true, upstream: 'origin/feature/login' }), br('origin/main', { remote: 'origin' }), br('origin/feature/login', { remote: 'origin' })],
+        remotes: [{ name: 'origin', fetchUrl: '', pushUrl: '' }],
+        tags: ['v2.0', 'v1.0'],
+      });
+      postMsg('laneColors', { colors: { main: '#63b0f4' } });
+      await tick();
+      return view;
+    }
+
+    it('a branch’s Compare with… opens it without the branch itself; a pick is compared with it', async () => {
+      const { container } = await loadWithTags();
+      await rightClick(row(container, 'local/b:main'));
+      await fireEvent.click(menuItem('Compare with…'));
+      expect(commands()).toEqual([]); // not the quick pick
+      expect(document.querySelector('.picker-title')?.textContent).toBe('Compare main with…');
+      expect(document.activeElement).toBe(document.querySelector('.picker-filter input'));
+      expect(groups()).toEqual(['Local', 'origin', 'Tags']);
+      expect(pickerRows()).toEqual(['feature/login']); // remotes and tags start folded
+      expect(document.querySelector<HTMLElement>('.picker-row .row-icon')!.classList.contains('codicon-check')).toBe(true);
+
+      await fireEvent.input(document.querySelector('.picker-filter input')!, { target: { value: 'v1' } });
+      expect(pickerRows()).toEqual(['v1.0']);
+      await fireEvent.keyDown(document.querySelector('.picker-filter input')!, { key: 'Enter' });
+      expect(compares()).toEqual([{ base: 'main', compare: 'v1.0' }]);
+      expect(document.querySelector('.picker')).toBeNull();
+    });
+
+    it('opens from the toolbar (pickCompare), shows remote branches as named, and closes on Escape or a press outside', async () => {
+      const { container } = await loadWithTags();
+      postMsg('pickCompare', { base: 'feature/login' });
+      await tick();
+      expect(pickerRows()).toEqual(['main']);
+      await fireEvent.click([...document.querySelectorAll('.picker-group')].find(g => g.textContent?.includes('origin'))!);
+      expect(pickerRows()).toEqual(['main', 'origin/main', 'origin/feature/login']);
+      expect([...document.querySelectorAll('.picker-row')].find(r => r.textContent?.includes('origin/feature/login'))!.querySelector('.row-sub')!.textContent).toBe('upstream');
+      await fireEvent.click([...document.querySelectorAll('.picker-row')].find(r => r.textContent?.includes('origin/main'))!, { detail: 1 });
+      expect(compares()).toEqual([{ base: 'feature/login', compare: 'origin/main' }]);
+
+      postMsg('pickCompare', { base: 'main' });
+      await tick();
+      await fireEvent.keyDown(document.querySelector('.picker-filter input')!, { key: 'Escape' });
+      expect(document.querySelector('.picker')).toBeNull();
+      postMsg('pickCompare', { base: 'main' });
+      await tick();
+      await fireEvent.pointerDown(container.querySelector('.branch-row')!);
+      expect(document.querySelector('.picker')).toBeNull();
+      expect(compares()).toHaveLength(1);
+    });
+
+    it('a typed commit that matches nothing is compared on Enter', async () => {
+      await loadWithTags();
+      postMsg('pickCompare', { base: 'main' });
+      await tick();
+      const input = document.querySelector<HTMLInputElement>('.picker-filter input')!;
+      await fireEvent.input(input, { target: { value: 'abc1234' } });
+      expect(document.querySelector('.picker-empty')?.textContent).toBe('Press Enter to compare with "abc1234".');
+      await fireEvent.keyDown(input, { key: 'Enter' });
+      expect(compares()).toEqual([{ base: 'main', compare: 'abc1234' }]);
+    });
+
+    it('closes when a comparison shows', async () => {
+      await loadWithTags();
+      postMsg('pickCompare', { base: 'main' });
+      await tick();
+      postMsg('compare', { id: 1, title: 'main <> x', files: null, error: null, viewMode: 'tree' });
+      await tick();
+      expect(document.querySelector('.picker')).toBeNull();
+      postMsg('pickCompare', { base: 'main' }); // not over a comparison
+      await tick();
+      expect(document.querySelector('.picker')).toBeNull();
+    });
+  });
+
+  describe('worktrees, like the sidebar graph picker', () => {
+    const wt = (path: string, over: Record<string, unknown> = {}) =>
+      ({ path, hash: `${path.length}abcdef0123456789`, branch: '', detached: false, locked: false, prunable: false, isMain: false, ...over });
+    const list = [
+      wt('/src/repo', { isMain: true, branch: 'main' }),
+      wt('/src/repo-topic', { branch: 'topic' }),
+      wt('/src/repo-fix', { detached: true, hash: '1234567890abcdef' }),
+      wt('/gone/old', { branch: 'old', prunable: true }),
+    ];
+    async function loadWorktrees(worktreeList = list, hereWorktree: string | undefined = '/src/repo') {
+      const view = render(BranchesApp);
+      postMsg('branches', { branches: [br('main', { current: true }), br('topic')], remotes: [], worktrees: { topic: '/src/repo-topic' }, worktreeList, hereWorktree });
+      await tick();
+      return view;
+    }
+    const W = (path: string) => `worktrees/w:${path}`;
+
+    it('lists them first, by folder name, with what each has checked out, then Add and Prune', async () => {
+      const { container } = await loadWorktrees();
+      expect(rowLabels(container).slice(0, 7)).toEqual(['Worktrees', 'repo', 'repo-topic', 'repo-fix', 'old', 'Add Worktree...', 'Prune Missing Worktrees']);
+      expect(rowLabels(container)[7]).toBe('Local');
+      const here = row(container, W('/src/repo'));
+      expect(here.classList.contains('current')).toBe(true);
+      expect(here.querySelector('.description')?.textContent).toBe('main · this window');
+      expect(here.querySelector('.codicon-home')).not.toBeNull();
+      expect(here.querySelector('.row-action')).toBeNull(); // nothing to open
+      const topic = row(container, W('/src/repo-topic'));
+      expect(topic.querySelector('.description')?.textContent).toBe('topic');
+      expect(topic.querySelector<HTMLElement>('.row-icon')!.style.color).toBe('#4caf50');
+      expect(row(container, W('/src/repo-fix')).querySelector('.description')?.textContent).toBe('detached at 1234567');
+      const gone = row(container, W('/gone/old'));
+      expect(gone.querySelector('.description')?.textContent).toBe('old · folder missing');
+      expect(gone.querySelector('.codicon-warning')).not.toBeNull();
+      expect(gone.querySelector('.row-action')).toBeNull();
+    });
+
+    it('none without linked worktrees', async () => {
+      const { container } = await loadWorktrees([list[0]]);
+      expect(row(container, 'worktrees')).toBeNull();
+      expect(rowLabels(container)[0]).toBe('Local');
+    });
+
+    it('a click shows its commit in the graph, a double-click or the window button opens it', async () => {
+      const { container } = await loadWorktrees();
+      const topic = row(container, W('/src/repo-topic'));
+      await fireEvent.click(topic, { detail: 1 });
+      expect(posted()).toContainEqual({ type: 'showRefInGraph', payload: { hash: list[1].hash } });
+      expect(posted()).toContainEqual({ type: 'selectBranch', payload: null });
+      await fireEvent.click(topic, { detail: 2 });
+      await fireEvent.click(topic.querySelector('.row-action')!);
+      const open = { command: 'openWorktree', worktree: { path: '/src/repo-topic', branch: '' } };
+      expect(commands()).toEqual([open, open]);
+      // This window's own: nothing to open.
+      await fireEvent.click(row(container, W('/src/repo')), { detail: 2 });
+      expect(commands()).toHaveLength(2);
+    });
+
+    it('Add Worktree and Prune rows run their commands', async () => {
+      const { container } = await loadWorktrees();
+      await fireEvent.click(row(container, 'worktrees/a:add'));
+      await fireEvent.click(row(container, 'worktrees/a:prune'));
+      expect(commands()).toEqual([{ command: 'addWorktreeInGraphView' }, { command: 'pruneWorktrees' }]);
+    });
+
+    it('right-click: open, reveal, copy, remove (never this window’s nor the main one), prune a missing one', async () => {
+      const { container } = await loadWorktrees(list, '/src/repo-topic');
+      await rightClick(row(container, W('/src/repo-fix')));
+      expect(menuLabels()).toEqual(['Open in New Window', 'Open in File Explorer', 'Copy Path', 'Remove Worktree...']);
+      await fireEvent.click(menuItem('Open in File Explorer'));
+      await rightClick(row(container, W('/src/repo-fix')));
+      await fireEvent.click(menuItem('Remove Worktree...'));
+      await rightClick(row(container, W('/src/repo-fix')));
+      await fireEvent.click(menuItem('Copy Path'));
+      expect(posted()).toContainEqual({ type: 'copyToClipboard', payload: { text: '/src/repo-fix' } });
+
+      await rightClick(row(container, W('/src/repo')));
+      expect(menuLabels()).toEqual(['Open in New Window', 'Open in File Explorer', 'Copy Path']);
+      await fireEvent.click(menuItem('Open in New Window'));
+      await rightClick(row(container, W('/src/repo-topic')));
+      expect(menuItem('Open in New Window').disabled).toBe(true);
+      expect(menuLabels()).not.toContain('Remove Worktree...');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await rightClick(row(container, W('/gone/old')));
+      expect(menuLabels()).toEqual(['Open in New Window', 'Open in File Explorer', 'Copy Path', 'Prune Missing Worktrees']);
+      await fireEvent.click(menuItem('Prune Missing Worktrees'));
+
+      await rightClick(row(container, 'worktrees'));
+      expect(menuLabels()).toEqual(['Add Worktree...', 'Prune Missing Worktrees']);
+      await fireEvent.click(menuItem('Add Worktree...'));
+      expect(commands()).toEqual([
+        { command: 'openWorktreeInFileExplorer', worktree: { path: '/src/repo-fix', branch: '' } },
+        { command: 'removeWorktreeInGraphView', worktree: { path: '/src/repo-fix', branch: '' } },
+        { command: 'openWorktree', worktree: { path: '/src/repo', branch: '' } },
+        { command: 'pruneWorktrees' },
+        { command: 'addWorktreeInGraphView' },
+      ]);
+    });
+
+    it('Ctrl+Enter opens the focused worktree; the group folds like the others', async () => {
+      const { container } = await loadWorktrees();
+      const rowsEl = container.querySelector<HTMLElement>('.virtual-rows')!;
+      await fireEvent.keyDown(rowsEl, { key: 'ArrowDown' }); // Worktrees
+      await fireEvent.keyDown(rowsEl, { key: 'ArrowDown' }); // repo
+      await fireEvent.keyDown(rowsEl, { key: 'ArrowDown' }); // repo-topic
+      await fireEvent.keyDown(rowsEl, { key: 'Enter', ctrlKey: true });
+      expect(commands()).toEqual([{ command: 'openWorktree', worktree: { path: '/src/repo-topic', branch: '' } }]);
+      await fireEvent.click(row(container, 'worktrees'));
+      expect(row(container, W('/src/repo'))).toBeNull();
     });
   });
 

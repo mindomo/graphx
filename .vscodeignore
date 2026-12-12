@@ -5,6 +5,7 @@
 docs/**
 src/**
 webview-ui/src/**
+shared/**
 webview-ui/node_modules/**
 webview-ui/package-lock.json
 webview-ui/tsconfig.json

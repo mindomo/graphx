@@ -1,7 +1,7 @@
 // Every message between the extension host and the webviews, defined once for
 // both sides (request/response calls are in rpc.ts). Types only.
-import type { BranchData, DiffData, Commit, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
-import type { CommitGraphData } from '../model/graph';
+import type { BranchData, DiffData, Commit, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, WorktreeInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
+import type { AuthorFilter, CommitGraphData } from '../model/graph';
 import type { GraphAppendData } from '../graph/append';
 import type { FileIconTheme, LanguageMaps, SyntaxTheme, ThemeKind } from '../model/theme';
 
@@ -40,6 +40,9 @@ export type WebviewMessage =
     /** A branch label click: a full ref (`refs/heads/x`, `refs/remotes/o/x`) shows only that
      *  branch, null goes back to all. Absent keeps the focus. */
     focusBranch?: string | null;
+    /** Only this author's commits (a flat list, no graph), null ends the
+     *  filter. Absent keeps it. Combines with the branch focus and filters. */
+    author?: AuthorFilter | null;
     /** The toolbar's Refresh: re-read the repository's state (refs, stash,
      *  worktrees, remotes, counts) instead of trusting what the watcher kept. */
     refresh?: boolean;
@@ -55,6 +58,8 @@ export type WebviewMessage =
   | { type: 'getCommitDiff'; payload: { hash: string } }
   // Compare two refs in the Branches view; base omitted = the current branch.
   | { type: 'compareRefs'; payload: { base?: string; compare: string } }
+  // From the sidebar graph: each branch's lane colour (by its graph label), for the Branches view.
+  | { type: 'laneColors'; payload: { colors: Record<string, string> } }
   // From the sidebar graph: show this commit in the editor graph (full details).
   | { type: 'openInEditorGraph'; payload: { hash: string } }
   // prefetch: warm the diff ahead of a likely click (file-row hover). It
@@ -132,8 +137,8 @@ export type WebviewMessage =
   | { type: 'pushTag'; payload: { name: string; remote?: string } }
   | { type: 'pushAllTags'; payload: { remote?: string } }
   | { type: 'deleteRemoteTag'; payload: { name: string; remote?: string } }
-  /** The branch picker's menu (sidebar graph): runs `gitGraphPlus.<command>`, as the Branches view's menus do. */
-  | { type: 'runCommand'; payload: { command: BranchViewCommand; branch?: { name: string; remote?: string }; remote?: { name: string } } }
+  /** The branch picker's menu (sidebar graph): runs `graphx.<command>`, as the Branches view's menus do. */
+  | { type: 'runCommand'; payload: BranchViewCommandRequest }
   | { type: 'copyToClipboard'; payload: { text: string } }
   | { type: 'saveCommitPatch'; payload: { hash: string; paths?: string[] } }
   | { type: 'restoreStashFiles'; payload: { index: number; paths: string[] } }
@@ -149,6 +154,8 @@ export type WebviewMessage =
   | { type: 'openConflictFile'; payload: { file: string } }
   | { type: 'setUpstream'; payload: { branch: string; remote: string; remoteBranch: string; createRemote?: boolean } }
   | { type: 'openWorktreeInNewWindow'; payload: { path: string } }
+  /** Show a worktree's folder in the system file manager. */
+  | { type: 'revealWorktree'; payload: { path: string } }
   | { type: 'showNotification'; payload: { message: string } }
   | { type: 'showTagDetails'; payload: { name: string } }
   | { type: 'getUncommittedDiff' }
@@ -284,24 +291,54 @@ export type BranchesViewMessage =
   | { type: 'openRemoteInBrowser'; payload: { name: string } }
   | { type: 'openCompareDiff'; payload: { path: string; oldPath?: string } }
   | { type: 'openCompareFile'; payload: { path: string } }
-  /** A right-click menu item: runs `gitGraphPlus.<command>` with `{ branch }` or `{ remote }`. */
-  | { type: 'runCommand'; payload: { command: BranchViewCommand; branch?: { name: string; remote?: string }; remote?: { name: string } } }
+  /** A right-click menu item: runs `graphx.<command>` with `{ branch }` or `{ remote }`. */
+  | { type: 'runCommand'; payload: BranchViewCommandRequest }
   | { type: 'copyToClipboard'; payload: { text: string } }
   /** The comparison's ← row: back to the branches. */
   | { type: 'compareBack' }
-  | { type: 'setCompareViewMode'; payload: { mode: 'tree' | 'list' } };
+  | { type: 'setCompareViewMode'; payload: { mode: 'tree' | 'list' } }
+  /** Compare Branches with the ref picked in the view's own picker. */
+  | { type: 'compareRefs'; payload: { base: string; compare: string } };
 
-/** Commands the Branches view's right-click menus run (without the `gitGraphPlus.` prefix). */
+/** Commands the Branches view's right-click menus run (without the `graphx.` prefix). */
 export type BranchViewCommand =
-  | 'checkoutBranch' | 'mergeBranch' | 'renameBranch' | 'deleteBranch'
+  | 'checkoutBranch' | 'mergeBranch' | 'fastForwardBranch' | 'renameBranch' | 'deleteBranch'
   | 'checkoutRemoteBranch' | 'deleteRemoteBranch'
   | 'compareRefs' | 'compareWithCurrent' | 'createBranch'
-  | 'openRemoteInBrowser' | 'manageRemotes' | 'removeRemote';
+  | 'openRemoteInBrowser' | 'manageRemotes' | 'removeRemote'
+  | 'addWorktreeInGraphView' | 'openWorktree' | 'openWorktreeInFileExplorer' | 'removeWorktreeInGraphView' | 'pruneWorktrees';
+
+/** A menu item's command and its target: a branch, a remote or a worktree (as the native tree items had them). */
+export interface BranchViewCommandRequest {
+  command: BranchViewCommand;
+  branch?: { name: string; remote?: string };
+  remote?: { name: string };
+  worktree?: { path: string; branch: string };
+}
+
+export interface BranchesViewData {
+  branches: BranchInfo[];
+  remotes: RemoteInfo[];
+  worktrees?: Record<string, string>;
+  worktreeList?: WorktreeInfo[];
+  hereWorktree?: string;
+  /** Tag names, newest first (Compare Branches' picker lists them). */
+  tags?: string[];
+  error?: string;
+}
 
 /** Extension → Branches view. */
 export type BranchesHostMessage =
-  | { type: 'branches'; payload: { branches: BranchInfo[]; remotes: RemoteInfo[]; error?: string } }
+  /**
+   * `worktrees`: the path of each branch checked out in another worktree;
+   * `worktreeList`: every worktree, `hereWorktree` the path of the one this repository is.
+   */
+  | { type: 'branches'; payload: BranchesViewData }
+  /** The sidebar graph's lane colour of each branch it shows, by `branchLabel`. */
+  | { type: 'laneColors'; payload: { colors: Record<string, string> } }
   | { type: 'compare'; payload: CompareViewState | null }
+  /** Open the view's branch picker to pick what to compare `base` with. */
+  | { type: 'pickCompare'; payload: { base: string } }
   | { type: 'compareLineStats'; payload: { id: number; stats: Record<string, LineStat | null> } }
   /** The compared file whose diff is in front (exact path from the list). */
   | { type: 'compareActiveDiff'; payload: { id: number; path: string } }

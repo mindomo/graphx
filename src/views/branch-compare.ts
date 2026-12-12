@@ -14,7 +14,9 @@ import type { BranchesWebview } from './branches-webview';
 /**
  * Compare two branches inside the Branches view: Compare Branches... (its
  * toolbar, a branch's context menu, the Source Control menu) takes the selected
- * branch and asks for the one to compare it with; the view then lists the files
+ * branch and asks for the one to compare it with (the webviews' own branch
+ * picker from the view's toolbar and the branch menus, which send the pair back;
+ * VS Code's quick pick from the Command Palette and the Source Control menu); the view then lists the files
  * that differ between the two tips (`git diff base compare`) under a
  * `← base <> compare` row that leads back. The list is the webview's (BranchesWebview),
  * with each file's lines added/removed filled in after it.
@@ -54,8 +56,8 @@ function sameFiles(a: readonly ChangedFile[] | null, b: readonly ChangedFile[]):
   return !!a && a.length === b.length && a.every((f, i) => f.path === b[i].path && f.status === b[i].status && f.oldPath === b[i].oldPath);
 }
 
-const VIEW_MODE_KEY = 'gitGraphPlus.changesViewMode';
-const ACTIVE_KEY = 'gitGraphPlus.branchCompareActive';
+const VIEW_MODE_KEY = 'graphx.changesViewMode';
+const ACTIVE_KEY = 'graphx.branchCompareActive';
 
 function errorText(err: unknown): string {
   if (err instanceof GitError) return formatGitError(err.stderr) || err.message;
@@ -201,7 +203,7 @@ export function registerBranchCompare(deps: BranchCompareDeps): BranchCompare {
   async function start(base: string, compare: string): Promise<void> {
     state = { repoPath: deps.getRepoPath(), git: deps.getGitService(), base, compare, files: null, listing: 0 };
     void vscode.commands.executeCommand('setContext', ACTIVE_KEY, true);
-    void vscode.commands.executeCommand('gitGraphPlus.branches.focus');
+    void vscode.commands.executeCommand('graphx.branches.focus');
     await run(true);
   }
 
@@ -276,7 +278,7 @@ export function registerBranchCompare(deps: BranchCompareDeps): BranchCompare {
     }
   }
 
-  branches.setCompareHandlers({ openDiff: (p, o) => void openDiff(p, o), openFile: p => void openFile(p) });
+  branches.setCompareHandlers({ openDiff: (p, o) => void openDiff(p, o), openFile: p => void openFile(p), start: (b, c) => void start(b, c) });
 
   MainPanel.onCompareRequested = async ({ git, base, compare }) => {
     await start(base ?? await currentBranchOrHead(git), compare);
@@ -294,21 +296,27 @@ export function registerBranchCompare(deps: BranchCompareDeps): BranchCompare {
     vscode.window.tabGroups?.onDidChangeTabs?.(() => followActiveDiff()) ?? { dispose() {} },
     vscode.window.onDidChangeActiveTextEditor?.(() => followActiveDiff()) ?? { dispose() {} },
     branches.onDidChangeVisibility(visible => { if (visible) followActiveDiff(); }),
-    vscode.commands.registerCommand('gitGraphPlus.compareRefs', async (item?: unknown) => {
+    // The Command Palette, the Source Control "…" menu: VS Code's quick pick.
+    vscode.commands.registerCommand('graphx.compareRefs', async (item?: unknown) => {
       const git = deps.getGitService();
       const base = await baseFor(item, git);
       const target = await pickRef(git, t('comparePickCompareTitle', base), t('comparePickComparePlaceholder'), base);
       if (!target) return;
       await start(base, target);
     }),
-    vscode.commands.registerCommand('gitGraphPlus.compareWithCurrent', async (item?: unknown) => {
+    // The Branches view's title bar: the view's own branch picker (the quick pick when it can't show one).
+    vscode.commands.registerCommand('graphx.compareRefsInView', async (item?: unknown) => {
+      const base = await baseFor(item, deps.getGitService());
+      if (!branches.openComparePicker(base)) await vscode.commands.executeCommand('graphx.compareRefs', item);
+    }),
+    vscode.commands.registerCommand('graphx.compareWithCurrent', async (item?: unknown) => {
       const target = itemRef(item);
       if (!target) return;
       await start(await currentBranchOrHead(deps.getGitService()), target);
     }),
-    vscode.commands.registerCommand('gitGraphPlus.compareBack', () => stop()),
-    vscode.commands.registerCommand('gitGraphPlus.changesViewAsList', () => setViewMode('list')),
-    vscode.commands.registerCommand('gitGraphPlus.changesViewAsTree', () => setViewMode('tree')),
+    vscode.commands.registerCommand('graphx.compareBack', () => stop()),
+    vscode.commands.registerCommand('graphx.changesViewAsList', () => setViewMode('list')),
+    vscode.commands.registerCommand('graphx.changesViewAsTree', () => setViewMode('tree')),
   );
 
   return {

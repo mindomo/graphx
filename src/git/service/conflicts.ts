@@ -216,7 +216,7 @@ export const conflictsMethods = {
       const raw = await this.exec(['diff', '--name-only', '-z', '--diff-filter=U']);
       return [...new Set(raw.split('\0').filter(Boolean))];
     } catch (err) {
-      console.warn('Git Graph Next: failed to get conflict files:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: failed to get conflict files:', err instanceof Error ? err.message : err);
       return [];
     }
   },

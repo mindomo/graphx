@@ -192,7 +192,7 @@ export const flowMethods = {
       };
     } catch (err) {
       if (err instanceof GitError && err.exitCode === 1) return null;
-      console.warn('Git Graph Next: failed to get flow config:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: failed to get flow config:', err instanceof Error ? err.message : err);
       return null;
     }
   },
@@ -215,7 +215,7 @@ export const flowMethods = {
     try {
       await this.exec(['flow', 'version']);
       return true;
-    } catch (err) { console.warn('Git Graph Next: flow version check failed:', err instanceof Error ? err.message : err); return false; }
+    } catch (err) { console.warn('Graphx: flow version check failed:', err instanceof Error ? err.message : err); return false; }
   },
 
   async isFlowInitialized(this: GitService): Promise<boolean> {
@@ -229,7 +229,7 @@ export const flowMethods = {
       return productionExists && developExists;
     } catch (err) {
       if (err instanceof GitError && err.exitCode === 1) return false;
-      console.warn('Git Graph Next: flow init check failed:', err instanceof Error ? err.message : err);
+      console.warn('Graphx: flow init check failed:', err instanceof Error ? err.message : err);
       return false;
     }
   },

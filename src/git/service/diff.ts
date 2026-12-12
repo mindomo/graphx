@@ -242,8 +242,10 @@ export const diffMethods = {
     return this.attachDiffContent(parsed, { kind: 'index' }, { kind: 'working' });
   },
 
-  async isDirty(this: GitService): Promise<boolean> {
-    const raw = await this.exec(['status', '--porcelain', '-uno']);
+  /** Tracked files changed (untracked ones don't count); in `worktreePath`
+   *  (another worktree of this repository) when given. */
+  async isDirty(this: GitService, worktreePath?: string): Promise<boolean> {
+    const raw = await this.exec([...(worktreePath ? ['-C', worktreePath] : []), 'status', '--porcelain', '-uno']);
     return raw.trim().length > 0;
   },
 

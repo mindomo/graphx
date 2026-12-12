@@ -93,7 +93,7 @@ export const refsMethods = {
         ]);
         return parseStashList(raw);
       } catch (err) {
-        console.warn('Git Graph Next: failed to list stashes:', err instanceof Error ? err.message : err);
+        console.warn('Graphx: failed to list stashes:', err instanceof Error ? err.message : err);
         return [];
       }
     });

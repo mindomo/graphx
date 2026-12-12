@@ -38,7 +38,7 @@ export interface GraphAppendData {
 
 /** The fields outside the rows: a delta only when they are all unchanged. */
 const VIEW_FIELDS = [
-  'remoteFilter', 'branches', 'pinnedHash', 'focusBranch', 'simplifyGraph',
+  'remoteFilter', 'branches', 'pinnedHash', 'focusBranch', 'authorFilter', 'simplifyGraph',
   'collapsedCount', 'simplifiedCount', 'hiddenHashes', 'graphParents', 'viewOnly',
 ] as const satisfies ReadonlyArray<keyof CommitGraphData>;
 

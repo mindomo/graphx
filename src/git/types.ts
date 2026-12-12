@@ -26,6 +26,12 @@ export interface LogOptions {
    * branch reaches (RepoState, from unreachableTagRefs) pass just those.
    */
   tagRefs?: string[];
+  /**
+   * Only commits by these authors (emails, any of them; `.mailmap` applied,
+   * case ignored). The rows then don't connect (their parents are mostly
+   * left out): no stash rows, no reflog commits, no Working Changes row.
+   */
+  authors?: string[];
   /** The stash list, when the caller already has a fresh one (RepoState):
    *  saves the `git stash list` the walk would otherwise wait for. */
   stashes?: StashEntry[];

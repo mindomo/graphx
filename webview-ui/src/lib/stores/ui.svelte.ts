@@ -41,12 +41,12 @@ class UiStore {
   // Issue #61: when true, scrolling near the bottom of the graph fetches the
   // next chunk automatically. On by default; the extension posts the setting.
   autoLoadHistory = $state(true);
-  // gitGraphPlus.commitDetails.defaultTab (#72): tab a newly selected commit opens on.
+  // graphx.commitDetails.defaultTab (#72): tab a newly selected commit opens on.
   commitDetailsDefaultTab = $state<'commit' | 'changes'>('commit');
   // Issue #64: graph also shows commits only the reflog remembers (dimmed).
-  // Mirrors gitGraphPlus.showReflogCommits, which the extension posts.
+  // Mirrors graphx.showReflogCommits, which the extension posts.
   showReflogCommits = $state(false);
-  // Issue #73: mirrors gitGraphPlus.showSignatureStatus (default on); the graph
+  // Issue #73: mirrors graphx.showSignatureStatus (default on); the graph
   // fetches icons lazily through signatureStore only while this is true.
   showSignatureStatus = $state(true);
   interactiveRebaseMode = $state<InteractiveRebaseMode>('ui');

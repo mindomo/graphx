@@ -6,22 +6,33 @@
    * and push (↑). The picker lists the branches by group, filterable, with
    * their lane colour and ahead/behind counts: click shows one, double-click
    * checks it out, ⇄ compares it with the current branch, right-click opens
-   * the branch menu (the Branches view's).
+   * the branch menu (the Branches view's). Above them, when there are linked
+   * worktrees, the Worktrees group: one row per folder (click shows its
+   * history, double-click or the window button opens it, right-click the
+   * worktree menu), then Add Worktree and, when a folder is gone, Prune. Each
+   * group folds (remotes and tags start folded; remembered in uiPrefs), and a
+   * filter shows every match whatever is folded. A branch menu's Compare
+   * with... opens the same picker (RefPicker) to pick what to compare it with
+   * (Local, remotes, Tags; a typed commit too); the files show in the
+   * Branches view.
    */
-  import { tick } from 'svelte';
   import { CURRENT_BRANCH_FOCUS } from '@shared/graph/focus';
   import type { BranchViewCommand } from '@shared/protocol/messages';
   import { commitStore, branchRefLabel } from '../../lib/stores/commits.svelte';
   import { branchStore } from '../../lib/stores/branches.svelte';
   import { graphColorsStore } from '../../lib/stores/graph-colors.svelte';
-  import { resolveGraphColor } from '../../lib/utils/graph-color';
+  import { refLaneColors, WORKTREE_COLOR } from '../../lib/graph/lane-colors';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { t } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
   import { branchMenuItems, type BranchCommandTarget } from '../../lib/branch-menu';
+  import { worktreeMenuItems, worktreeName } from '../../lib/worktree-menu';
   import ContextMenu, { type MenuItem } from '../common/ContextMenu.svelte';
+  import RefPicker, { type RowButton } from './RefPicker.svelte';
+  import { pickerItems, refSections, showable, type PickerItem, type RefSource, type ShowableItem } from '../../lib/ref-picker';
   import { bringIn, bringInItems, bringInTooltip, integrator, upstreamSync, upstreamTipHash } from '../../lib/upstream-sync.svelte';
-  import type { BranchInfo } from '../../lib/types';
+  import { uiPrefs } from '../../lib/stores/uiPrefs.svelte';
+  import { modalStore } from '../../lib/stores/modals.svelte';
 
   let { onJump, onCompare }: {
     /** Select and scroll to a commit (a count chip: the newest commit it counts). */
@@ -31,8 +42,6 @@
   } = $props();
 
   const vscode = getVsCodeApi();
-  const TAG_COLOR = '#f0c040';
-  const WORKTREE_COLOR = '#4caf50';
 
   const current = $derived(branchStore.currentBranch && !branchStore.currentBranch.remote ? branchStore.currentBranch : undefined);
   const focus = $derived(commitStore.focusBranch);
@@ -43,12 +52,9 @@
   function scopeLabel(ref: string | null): string {
     if (ref === CURRENT_BRANCH_FOCUS) return t('scope.thisBranch');
     if (ref === null) return t('scope.allBranches');
+    // A detached worktree's history starts at its commit.
+    if (/^[0-9a-f]{40}$/.test(ref)) return ref.slice(0, 7);
     return branchRefLabel(ref).replace(/^refs\/tags\//, '');
-  }
-
-  function pick(ref: string | null) {
-    open = false;
-    commitStore.focusOnBranch(ref);
   }
 
   // ---- Count chips ----
@@ -78,214 +84,158 @@
   }
 
   // ---- Picker ----
+  /** Under the bar, across the view. */
+  const PLACEMENT = 'top: 27px; left: 4px; right: 4px; max-height: min(420px, 70vh);';
   let open = $state(false);
-  let filter = $state('');
-  let active = $state(0);
-  let inputEl = $state<HTMLInputElement>();
-  let rootEl = $state<HTMLDivElement>();
-  let pickerEl = $state<HTMLDivElement>();
+  /** Compare Branches' "compare with" pick: the branch to compare (else the scope pick). */
+  let compareBase = $state<string | null>(null);
+  let buttonEl = $state<HTMLButtonElement>();
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
-  type Item =
-    | { kind: 'group'; label: string }
-    | { kind: 'mode'; value: string | null; label: string; sub: string; icon: string }
-    | {
-      kind: 'ref'; value: string; label: string; icon: string; color: string; sub: string;
-      ahead: number; behind: number; isCurrent: boolean; branch?: BranchInfo;
-    };
+  const collapsedOf = (key: string) => uiPrefs.pickerGroups[key];
 
-  /** Lane colour of each ref shown in the loaded graph (by its label). */
-  function laneColors(): Map<string, string> {
-    const out = new Map<string, string>();
-    const { commits, dots } = commitStore;
-    for (let i = 0; i < commits.length; i++) {
-      const refs = commits[i].refs;
-      if (refs.length === 0) continue;
-      const dot = dots[i];
-      if (!dot) continue;
-      const color = resolveGraphColor(graphColorsStore.palette, dot.color, dot.colorOverride);
-      for (const r of refs) {
-        const key = r.type === 'remote-branch' ? `${r.remote}/${r.name}` : r.name;
-        if (!out.has(key)) out.set(key, color);
-      }
-    }
-    return out;
+  function refSource(exclude?: string): RefSource {
+    return {
+      branches: branchStore.branches,
+      tags: branchStore.tags.map(tg => tg.name),
+      colors: refLaneColors(commitStore.commits, commitStore.dots, graphColorsStore.palette),
+      worktreeOf: name => branchStore.worktreeOf(name)?.path,
+      upstream: current?.upstream,
+      exclude,
+    };
   }
 
-  const items = $derived.by<Item[]>(() => {
-    if (!open) return [];
-    const q = filter.trim().toLowerCase();
-    const colors = laneColors();
-    const fg = 'var(--vscode-foreground)';
-    const out: Item[] = [];
-    if (!q) {
-      out.push({ kind: 'mode', value: CURRENT_BRANCH_FOCUS, label: t('scope.thisBranch'), sub: current ? t('scope.thisBranchSub', { branch: current.name }) : '', icon: 'target' });
-      out.push({ kind: 'mode', value: null, label: t('scope.allBranches'), sub: '', icon: 'list-flat' });
-    }
-    const worktrees = new Map(branchStore.worktrees.filter(w => !w.isMain).map(w => [w.branch, w.path]));
-    const locals = branchStore.branches.filter(b => !b.remote && b.name.toLowerCase().includes(q));
-    if (locals.length) {
-      out.push({ kind: 'group', label: t('sidebar.local') });
-      for (const b of locals) {
-        const wt = worktrees.get(b.name);
-        out.push({
-          kind: 'ref', value: `refs/heads/${b.name}`, label: b.name, branch: b, isCurrent: b.current,
-          icon: b.current ? 'check' : wt ? 'worktree' : 'git-branch',
-          color: wt ? WORKTREE_COLOR : colors.get(b.name) ?? fg,
-          sub: b.current ? t('branches.current') : wt ? wt : '',
-          ahead: b.ahead, behind: b.behind,
-        });
+  function scopeItems(filter: string): PickerItem[] {
+    return pickerItems(filter, collapsedOf, (b) => {
+      const { q } = b;
+      const fg = 'var(--vscode-foreground)';
+      if (!q) {
+        b.push({ kind: 'mode', value: CURRENT_BRANCH_FOCUS, label: t('scope.thisBranch'), name: headName, sub: '', icon: 'target' });
+        b.push({ kind: 'mode', value: null, label: t('scope.allBranches'), sub: '', icon: 'list-flat' });
       }
-    }
-    const byRemote = new Map<string, BranchInfo[]>();
-    for (const b of branchStore.branches) {
-      if (!b.remote || b.name.endsWith('/HEAD')) continue;
-      if (!b.name.toLowerCase().includes(q)) continue;
-      const list = byRemote.get(b.remote) ?? [];
-      list.push(b);
-      byRemote.set(b.remote, list);
-    }
-    for (const [remote, list] of byRemote) {
-      out.push({ kind: 'group', label: remote });
-      for (const b of list) {
-        const name = b.name.startsWith(`${remote}/`) ? b.name : `${remote}/${b.name}`;
-        out.push({
-          kind: 'ref', value: `refs/remotes/${name}`, label: name, branch: b, isCurrent: false,
-          icon: 'cloud', color: colors.get(name) ?? fg,
-          sub: current?.upstream === name ? t('scope.upstream') : '',
-          ahead: 0, behind: 0,
-        });
+      // Worktrees first: there are few of them, and each is a place to go to. Only with linked ones.
+      if (branchStore.worktrees.length > 1) {
+        const here = branchStore.hereWorktree;
+        const rows: PickerItem[] = [];
+        for (const w of branchStore.worktrees) {
+          const isHere = w === here;
+          const name = worktreeName(w.path);
+          const at = w.detached ? t('worktree.detachedAt', { hash: w.hash.slice(0, 7) }) : w.branch;
+          if (q && ![name, w.path, at].some(s => s.toLowerCase().includes(q))) continue;
+          const state = isHere ? t('worktree.here') : w.prunable ? t('worktree.missing') : w.locked ? t('worktree.locked') : '';
+          rows.push({
+            kind: 'worktree', wt: w, here: isHere, label: name,
+            value: isHere ? CURRENT_BRANCH_FOCUS : w.detached ? w.hash : `refs/heads/${w.branch}`,
+            icon: w.prunable ? 'warning' : w.locked ? 'lock' : w.isMain ? 'home' : 'worktree',
+            color: isHere ? fg : WORKTREE_COLOR,
+            sub: state ? `${at} · ${state}` : at,
+          });
+        }
+        const count = rows.length;
+        if (!q) {
+          rows.push({ kind: 'action', value: 'addWorktree', label: t('worktree.addAction'), icon: 'add' });
+          if (branchStore.worktrees.some(w => w.prunable)) rows.push({ kind: 'action', value: 'pruneWorktrees', label: t('worktree.prune'), icon: 'clear-all' });
+        }
+        b.section('worktrees', t('sidebar.worktrees'), rows, count);
       }
-    }
-    const tags = branchStore.tags.filter(tg => tg.name.toLowerCase().includes(q));
-    if (tags.length) {
-      out.push({ kind: 'group', label: t('sidebar.tags') });
-      for (const tg of tags) {
-        out.push({ kind: 'ref', value: `refs/tags/${tg.name}`, label: tg.name, isCurrent: false, icon: 'tag', color: TAG_COLOR, sub: '', ahead: 0, behind: 0 });
-      }
-    }
-    return out;
-  });
+      refSections(refSource(), b);
+    });
+  }
 
-  /** Indices of the rows that can be picked (not group headers). */
-  const pickable = $derived(items.flatMap((it, i) => (it.kind === 'group' ? [] : [i])));
+  const compareItems = (filter: string) => pickerItems(filter, collapsedOf, b => refSections(refSource(compareBase ?? undefined), b));
 
-  async function openPicker() {
-    open = true;
-    filter = '';
+  /** This window's worktree stands for This branch, which has its own row (and its own check mark). */
+  const isSelected = (it: PickerItem) => showable(it) && it.value === focus && !(it.kind === 'worktree' && it.here);
+
+  function openPicker(base: string | null = null) {
+    compareBase = base;
     menu = null;
-    await tick();
-    active = Math.max(0, items.findIndex(it => it.kind !== 'group' && it.value === focus));
-    inputEl?.focus();
+    open = true;
   }
 
   function close(refocus = true) {
     open = false;
-    menu = null;
-    if (refocus) (rootEl?.querySelector('.scope-button') as HTMLElement | null)?.focus();
-  }
-
-  // Keep the active row on something pickable as the filter changes.
-  $effect(() => {
-    void filter;
-    if (!pickable.includes(active)) active = pickable[0] ?? 0;
-  });
-
-  function move(delta: number) {
-    if (!pickable.length) return;
-    const at = pickable.indexOf(active);
-    const next = pickable[Math.max(0, Math.min(pickable.length - 1, (at < 0 ? 0 : at) + delta))];
-    active = next;
-    void tick().then(() => document.getElementById(`scope-item-${next}`)?.scrollIntoView({ block: 'nearest' }));
+    compareBase = null;
+    if (refocus) buttonEl?.focus();
   }
 
   const run = (command: BranchViewCommand, target: BranchCommandTarget = {}) => vscode.postMessage({ type: 'runCommand', payload: { command, ...target } });
   const copy = (text: string) => vscode.postMessage({ type: 'copyToClipboard', payload: { text } });
 
-  function checkout(item: Item) {
+  function openWorktree(item: ShowableItem) {
+    if (item.kind !== 'worktree' || item.here || item.wt.prunable) return;
+    close(false);
+    vscode.postMessage({ type: 'openWorktreeInNewWindow', payload: { path: item.wt.path } });
+  }
+
+  function runAction(item: Extract<PickerItem, { kind: 'action' }>) {
+    close(false);
+    if (item.value === 'addWorktree') vscode.postMessage({ type: 'worktreeAddModalRequest', payload: {} });
+    else run('pruneWorktrees');
+  }
+
+  const worktreeActions = {
+    open: (path: string) => { close(false); vscode.postMessage({ type: 'openWorktreeInNewWindow', payload: { path } }); },
+    reveal: (path: string) => vscode.postMessage({ type: 'revealWorktree', payload: { path } }),
+    copy,
+    remove: (path: string, branch: string) => { close(false); modalStore.openRemoveWorktree(path, branch); },
+    prune: () => { close(false); run('pruneWorktrees'); },
+  };
+
+  function checkout(item: ShowableItem) {
     if (item.kind !== 'ref' || !item.branch || item.isCurrent) return;
     const b = item.branch;
     close();
     run(b.remote ? 'checkoutRemoteBranch' : 'checkoutBranch', { branch: { name: b.name, ...(b.remote ? { remote: b.remote } : {}) } });
   }
 
-  function compare(item: Item) {
+  function compare(item: ShowableItem) {
     if (item.kind !== 'ref' || item.isCurrent) return;
     close(false);
     onCompare(item.value, item.label);
   }
 
-  function showMenu(item: Item, at: { x: number; y: number }) {
-    if (item.kind !== 'ref' || !item.branch) return;
-    const items = branchMenuItems(item.branch, current?.name ?? null, run, copy);
-    menu = items.length ? { ...at, items } : null;
+  function pickScope(item: ShowableItem) {
+    open = false;
+    commitStore.focusOnBranch(item.value);
   }
 
-  // One click shows the branch; a double-click checks it out, so the click
-  // waits until a second one can't come any more.
-  const CLICK_DELAY_MS = 250;
-  let clickTimer: ReturnType<typeof setTimeout> | null = null;
-  function onItemClick(e: MouseEvent, item: Item) {
-    if (item.kind === 'group') return;
-    if (clickTimer) clearTimeout(clickTimer);
-    clickTimer = null;
-    if (e.detail > 1) {
-      checkout(item);
-      return;
-    }
-    const value = item.value;
-    // Without a branch to check out, a double-click means nothing: no wait.
-    if (item.kind === 'mode' || !item.branch || item.isCurrent) { pick(value); return; }
-    clickTimer = setTimeout(() => { clickTimer = null; pick(value); }, CLICK_DELAY_MS);
-  }
-  $effect(() => () => { if (clickTimer) clearTimeout(clickTimer); });
-
-  function onKeydown(e: KeyboardEvent) {
-    const item = items[active];
-    switch (e.key) {
-      case 'ArrowDown': e.preventDefault(); move(1); break;
-      case 'ArrowUp': e.preventDefault(); move(-1); break;
-      case 'PageDown': e.preventDefault(); move(8); break;
-      case 'PageUp': e.preventDefault(); move(-8); break;
-      case 'Enter':
-        e.preventDefault();
-        if (!item || item.kind === 'group') break;
-        if (e.ctrlKey || e.metaKey) checkout(item);
-        else if (e.altKey) compare(item);
-        else pick(item.value);
-        break;
-      case 'Escape':
-        e.preventDefault();
-        e.stopPropagation();
-        if (menu) menu = null;
-        else close();
-        break;
-      case 'F10':
-        if (!e.shiftKey) break;
-      // falls through
-      case 'ContextMenu': {
-        e.preventDefault();
-        const rect = document.getElementById(`scope-item-${active}`)?.getBoundingClientRect();
-        if (item) showMenu(item, { x: (rect?.left ?? 0) + 16, y: rect?.bottom ?? 0 });
-        break;
-      }
-    }
-  }
-
-  // Any press outside the picker closes it, the rest of its own row included (the blank space,
-  // the ↓/↑ counts). The button toggles it itself.
-  function onWindowPointerDown(e: PointerEvent) {
-    if (!open || menu) return;
-    const target = e.target instanceof Node ? e.target : null;
-    if (target && (pickerEl?.contains(target) || rootEl?.querySelector('.scope-button')?.contains(target))) return;
+  /** Compare Branches with the picked ref (or a typed revision); the files show in the Branches view. */
+  function compareWith(name: string) {
+    const base = compareBase;
     close(false);
+    if (base) vscode.postMessage({ type: 'compareRefs', payload: { base, compare: name } });
+  }
+
+  function scopeMenu(item: ShowableItem): MenuItem[] {
+    if (item.kind === 'ref' && item.branch) {
+      return branchMenuItems(item.branch, current?.name ?? null, run, copy, { compareWith: b => openPicker(b.name) });
+    }
+    if (item.kind === 'worktree') return worktreeMenuItems(item.wt, item.here, worktreeActions);
+    return [];
+  }
+
+  function scopeButtons(item: ShowableItem): RowButton[] {
+    if (item.kind === 'ref' && !item.isCurrent) {
+      const label = t('scope.compare', { ref: item.label, current: current?.name ?? 'HEAD' });
+      return [{ icon: 'git-compare', label, action: () => compare(item) }];
+    }
+    if (item.kind === 'worktree' && !item.here && !item.wt.prunable) {
+      return [{ icon: 'empty-window', label: t('worktree.openInNewWindow'), action: () => openWorktree(item) }];
+    }
+    return [];
+  }
+
+  function scopeHint(item: PickerItem | undefined, filtering: boolean): string {
+    if (item?.kind === 'worktree') return t('scope.hintWorktree');
+    if (item?.kind === 'group' && !filtering) return t('scope.hintGroup');
+    return t('scope.hint');
   }
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} />
-
-<div class="scope-bar" bind:this={rootEl}>
+<div class="scope-bar">
   <button
+    bind:this={buttonEl}
     class="scope-button"
     aria-haspopup="dialog"
     aria-expanded={open}
@@ -326,68 +276,49 @@
   {/if}
 
   {#if open}
-    <div class="picker" bind:this={pickerEl} role="dialog" aria-label={t('scope.pickerTooltip')}>
-      <div class="picker-filter">
-        <input
-          bind:this={inputEl}
-          bind:value={filter}
-          type="text"
-          placeholder={t('scope.filter')}
-          aria-label={t('scope.filter')}
-          aria-controls="scope-list"
-          aria-activedescendant={pickable.length ? `scope-item-${active}` : undefined}
-          onkeydown={onKeydown}
+    <!-- A new pick (scope, or compare with another base) starts afresh. -->
+    {#key compareBase}
+      {#if compareBase}
+        <RefPicker
+          build={compareItems}
+          placement={PLACEMENT}
+          label={t('compare.pickerTitle', { base: compareBase })}
+          title={t('compare.pickerTitle', { base: compareBase })}
+          placeholder={t('compare.pickerFilter')}
+          hint={() => t('compare.pickerHint')}
+          emptyText={(text) => (text ? t('compare.pickerTyped', { text }) : t('scope.noMatch'))}
+          onPick={(item) => compareWith(item.label)}
+          onSubmitText={compareWith}
+          onToggleGroup={(key, collapsed) => uiPrefs.setPickerGroupCollapsed(key, collapsed)}
+          onClose={close}
+          ignore={buttonEl}
         />
-      </div>
-      <div class="picker-list" id="scope-list" role="listbox" aria-label={t('scope.pickerTooltip')}>
-        {#each items as item, i (i + ':' + (item.kind === 'group' ? item.label : item.value))}
-          {#if item.kind === 'group'}
-            <div class="picker-group" role="presentation">{item.label}</div>
-          {:else}
-            {@const selected = item.value === focus}
-            <!-- svelte-ignore a11y_click_events_have_key_events (the filter input drives the keyboard) -->
-            <div
-              id="scope-item-{i}"
-              class="picker-row"
-              class:active={i === active}
-              class:selected
-              role="option"
-              tabindex="-1"
-              aria-selected={selected}
-              onpointerenter={() => { active = i; }}
-              onclick={(e) => onItemClick(e, item)}
-              oncontextmenu={(e) => { e.preventDefault(); e.stopPropagation(); active = i; showMenu(item, { x: e.clientX, y: e.clientY }); }}
-            >
-              <i class="codicon codicon-{item.icon} row-icon" style={item.kind === 'ref' ? `color: ${item.color};` : ''}></i>
-              <span class="row-label" class:current={item.kind === 'ref' && item.isCurrent}>{item.label}</span>
-              <span class="row-sub">{item.sub}</span>
-              {#if item.kind === 'ref' && item.ahead > 0}<span class="row-count ahead">↑{item.ahead}</span>{/if}
-              {#if item.kind === 'ref' && item.behind > 0}<span class="row-count behind">↓{item.behind}</span>{/if}
-              {#if selected}<i class="codicon codicon-check row-check"></i>{/if}
-              {#if item.kind === 'ref' && !item.isCurrent}
-                <button
-                  class="row-compare"
-                  tabindex="-1"
-                  aria-label={t('scope.compare', { ref: item.label, current: current?.name ?? 'HEAD' })}
-                  use:tooltip={t('scope.compare', { ref: item.label, current: current?.name ?? 'HEAD' })}
-                  onclick={(e) => { e.stopPropagation(); compare(item); }}
-                  ondblclick={(e) => e.stopPropagation()}
-                ><i class="codicon codicon-git-compare"></i></button>
-              {/if}
-            </div>
-          {/if}
-        {/each}
-        {#if pickable.length === 0}
-          <div class="picker-empty">{t('scope.noMatch')}</div>
-        {/if}
-      </div>
-      <div class="picker-hint">{t('scope.hint')}</div>
-    </div>
+      {:else}
+        <RefPicker
+          build={scopeItems}
+          placement={PLACEMENT}
+          label={t('scope.pickerTooltip')}
+          placeholder={t('scope.filter')}
+          hint={scopeHint}
+          {isSelected}
+          onPick={pickScope}
+          onDouble={(item) => (item.kind === 'worktree' ? openWorktree(item) : checkout(item))}
+          canDouble={(item) => (item.kind === 'worktree' ? !item.here && !item.wt.prunable : item.kind === 'ref' && !!item.branch && !item.isCurrent)}
+          onAlt={compare}
+          onAction={runAction}
+          rowButtons={scopeButtons}
+          menuFor={scopeMenu}
+          onToggleGroup={(key, collapsed) => uiPrefs.setPickerGroupCollapsed(key, collapsed)}
+          onClose={close}
+          ignore={buttonEl}
+        />
+      {/if}
+    {/key}
   {/if}
 </div>
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menu.items} compact onClose={() => { menu = null; if (open) inputEl?.focus(); }} />
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} compact onClose={() => { menu = null; }} />
 {/if}
 
 <style>
@@ -441,92 +372,4 @@
   .count-chip:disabled { cursor: default; opacity: 0.7; }
   .count-chip.behind { color: var(--graph-incoming, #75beff); background: color-mix(in srgb, var(--graph-incoming, #75beff) 16%, transparent); }
   .count-chip.ahead { color: var(--graph-outgoing, #e8a33d); background: color-mix(in srgb, var(--graph-outgoing, #e8a33d) 16%, transparent); }
-
-  .picker {
-    position: absolute;
-    top: 27px;
-    left: 4px;
-    right: 4px;
-    z-index: 50;
-    display: flex;
-    flex-direction: column;
-    max-height: min(420px, 70vh);
-    background: var(--vscode-quickInput-background, var(--vscode-editorWidget-background, #252526));
-    color: var(--vscode-quickInput-foreground, inherit);
-    border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
-    border-radius: 6px;
-    box-shadow: 0 8px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.5));
-  }
-
-  .picker-filter { padding: 6px 6px 4px; }
-
-  .picker-filter input {
-    width: 100%;
-    box-sizing: border-box;
-    height: 24px;
-    padding: 0 6px;
-    background: var(--vscode-input-background);
-    color: var(--vscode-input-foreground);
-    border: 1px solid var(--vscode-focusBorder, #007fd4);
-    border-radius: 3px;
-    font: inherit;
-    outline: none;
-  }
-
-  .picker-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 4px; }
-
-  .picker-group {
-    padding: 6px 10px 3px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--vscode-descriptionForeground);
-  }
-
-  .picker-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    padding: 0 4px 0 10px;
-    cursor: pointer;
-  }
-
-  .picker-row.active { background: var(--vscode-quickInputList-focusBackground, var(--vscode-list-activeSelectionBackground)); color: var(--vscode-quickInputList-focusForeground, inherit); }
-  .row-icon { flex-shrink: 0; width: 16px; text-align: center; }
-  .row-label { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row-label.current { font-weight: 600; }
-  .row-sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--vscode-descriptionForeground); }
-  .row-count { font-size: 11px; font-weight: 600; }
-  .row-count.ahead { color: var(--graph-outgoing, #e8a33d); }
-  .row-count.behind { color: var(--graph-incoming, #75beff); }
-  .row-check { flex-shrink: 0; }
-
-  .row-compare {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    background: none;
-    border: none;
-    border-radius: 3px;
-    color: inherit;
-    cursor: pointer;
-    opacity: 0;
-  }
-
-  .picker-row:hover .row-compare, .picker-row.active .row-compare { opacity: 1; }
-  .row-compare:hover { background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1)); }
-  .picker-empty { padding: 8px 10px; color: var(--vscode-descriptionForeground); }
-
-  .picker-hint {
-    padding: 4px 10px 5px;
-    font-size: 11px;
-    color: var(--vscode-descriptionForeground);
-    border-top: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.25));
-  }
 </style>

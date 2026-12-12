@@ -9,14 +9,14 @@ export class StatusBarManager implements vscode.Disposable {
     // An id and name let users hide or show this item by name from the status
     // bar's context menu, separately from other extensions' items.
     this.statusItem = vscode.window.createStatusBarItem(
-      'gitGraphPlus.open',
+      'graphx.open',
       vscode.StatusBarAlignment.Right,
       0
     );
-    this.statusItem.name = 'Git Graph Next';
+    this.statusItem.name = 'Graphx';
     this.statusItem.text = '$(git-merge)';
-    this.statusItem.command = 'gitGraphPlus.open';
-    this.statusItem.tooltip = 'Git Graph Next - ' + t('clickToOpen');
+    this.statusItem.command = 'graphx.open';
+    this.statusItem.tooltip = 'Graphx - ' + t('clickToOpen');
     this.disposables.push(this.statusItem);
 
     this.statusItem.show();

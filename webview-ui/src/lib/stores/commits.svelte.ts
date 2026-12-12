@@ -1,4 +1,4 @@
-import type { Commit, CommitGraphData, GraphPathData, GraphLinkData, GraphDotData } from '../types';
+import type { AuthorFilter, Commit, CommitGraphData, GraphPathData, GraphLinkData, GraphDotData } from '../types';
 import { getVsCodeApi } from '../vscode-api';
 import { setAbbrevLength } from '../utils/hash-abbrev.svelte';
 import { applyGraphAppend, type GraphAppendData } from '@shared/graph/append';
@@ -48,6 +48,8 @@ class CommitStore {
   graphParents = $state.raw<Record<string, string[]>>({});
   /** The full ref the graph shows alone (a branch label was clicked); null shows all branches. */
   focusBranch = $state<string | null>(null);
+  /** Whose commits the graph lists alone, flat (no lanes); null shows the graph. */
+  authorFilter = $state.raw<AuthorFilter | null>(null);
   /** The version of the log payload shown (CommitGraphData.version); Load more sends it as `have`. */
   version: number | undefined = undefined;
   /** That payload, for the fields outside the rows (logAppend keeps them). */
@@ -116,6 +118,7 @@ class CommitStore {
     this.hiddenHashes = new Set(data.hiddenHashes ?? []);
     this.graphParents = data.graphParents ?? {};
     this.focusBranch = data.focusBranch ?? null;
+    this.authorFilter = data.authorFilter ?? null;
     if (!data.viewOnly) {
       this.loading = false;
       this.loadingMore = false;
@@ -148,6 +151,17 @@ class CommitStore {
     if (ref === this.focusBranch) return;
     this.loading = true;
     getVsCodeApi().postMessage({ type: 'getLog', payload: { limit: this.currentLimit || undefined, focusBranch: ref, keepFilters: true } });
+  }
+
+  /** List only this author's commits (by email), flat, or show the graph again with null.
+   *  The extension keeps it across refreshes and Load more, with the branch focus and filters. */
+  filterByAuthor(author: { name: string; email: string } | null) {
+    if ((author?.email ?? null) === (this.authorFilter?.email ?? null)) return;
+    this.loading = true;
+    getVsCodeApi().postMessage({
+      type: 'getLog',
+      payload: { limit: this.currentLimit || undefined, author: author ? { name: author.name, email: author.email } : null, keepFilters: true },
+    });
   }
 
   /** New counts for the Working Changes row (the top row); nothing else changes. */

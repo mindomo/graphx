@@ -47,6 +47,13 @@ export interface GraphDotData {
   unreachable?: boolean;
 }
 
+/** Whose commits the graph lists while an author filter is on (an avatar's
+ *  Alt+click, a menu item): matched by email, `.mailmap` applied. */
+export interface AuthorFilter {
+  name: string;
+  email: string;
+}
+
 export interface CommitGraphData {
   commits: Commit[];
   paths?: GraphPathData[];
@@ -63,6 +70,10 @@ export interface CommitGraphData {
   pinnedHash?: string;
   /** The graph shows only this branch (a full ref) until Back; see getLog's `focusBranch`. */
   focusBranch?: string;
+  /** Only this author's commits, as a flat list: no lanes (`paths`, `links`,
+   *  `dots` and `commitLeftMargin` are empty), no stash rows, no Working
+   *  Changes row. Set until the filter is cleared; see getLog's `author`. */
+  authorFilter?: AuthorFilter;
   /** Simplify (#95) is on for this payload. */
   simplifyGraph?: boolean;
   /** Collapsed merge hash -> number of commits hidden under it. */

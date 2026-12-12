@@ -14,6 +14,9 @@ const H = vi.hoisted(() => ({
   gitAvailable: true,
   serializer: null as null | { deserializeWebviewPanel(panel: unknown, state: unknown): Promise<void> },
   webviewViewProviders: [] as string[],
+  viewProviders: {} as Record<string, { resolveWebviewView(view: unknown): Promise<void> }>,
+  branchesProvider: null as null | { visible: boolean },
+  branchesVisibility: [] as Array<() => void>,
   branchCompare: { active: false, onRepoChanged: vi.fn(), refresh: vi.fn(async () => {}), start: vi.fn(async () => {}) },
 }));
 
@@ -40,7 +43,7 @@ vi.mock('vscode', () => ({
     onDidChangeActiveTextEditor: () => ({ dispose() {} }),
     activeTextEditor: undefined,
     registerWebviewPanelSerializer: (_type: string, s: NonNullable<typeof H.serializer>) => { H.serializer = s; return { dispose() {} }; },
-    registerWebviewViewProvider: (id: string) => { H.webviewViewProviders.push(id); return { dispose() {} }; },
+    registerWebviewViewProvider: (id: string, provider: { resolveWebviewView(view: unknown): Promise<void> }) => { H.webviewViewProviders.push(id); H.viewProviders[id] = provider; return { dispose() {} }; },
   },
   commands: {
     registerCommand: (id: string, cb: (...args: unknown[]) => unknown) => { H.registeredCommands.push(id); H.commandHandlers[id] = cb; return { dispose() {} }; },
@@ -65,8 +68,9 @@ vi.mock('../panels/MainPanel', () => ({
     static showModalWithPanel = vi.fn();
     static revealInGraph = vi.fn();
     static revealInSidebar = vi.fn();
-    static panelViewType = 'gitGraphPlus';
+    static panelViewType = 'graphx';
     static revive = vi.fn();
+    static resolveSidebarView = vi.fn();
     static onSidebarRefresh: unknown = null;
     static onRepoChange: unknown = null;
   },
@@ -74,7 +78,7 @@ vi.mock('../panels/MainPanel', () => ({
 vi.mock('../git/git-service', () => ({ GitService: class { setExtraEnv() {} setDefaultTimeout() {} dispose() {} get rootPath() { return '/repo'; } worktreeList() { return Promise.resolve(H.worktreeList); } searchByHash(h: string) { return Promise.resolve(h === 'abc1234' ? { hash: 'abc1234' + 'f'.repeat(33) } : null); } } }));
 vi.mock('../repo/repo-registry', async () => (await import('./fake-repo-registry')).fakeRepoRegistry(() => ({})));
 const viewStub = () => ({ ViewProvider: undefined });
-vi.mock('../views/branches-webview', () => ({ BranchesWebview: class { visible = true; onDidChangeVisibility() { return { dispose() {} }; } refresh() { return Promise.resolve(); } dispose() {} setGitService() {} setDescription() {} prefetch() { return Promise.resolve(); } } }));
+vi.mock('../views/branches-webview', () => ({ BranchesWebview: class { visible = true; constructor() { H.branchesProvider = this; H.branchesVisibility = []; } onDidChangeVisibility(fn: () => void) { H.branchesVisibility.push(fn); return { dispose() {} }; } refresh() { return Promise.resolve(); } dispose() {} setGitService() {} setDescription() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/remotes-view', () => ({ RemotesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/tags-view', () => ({ TagsViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
 vi.mock('../views/stashes-view', () => ({ StashesViewProvider: class { refresh() {} dispose() {} setGitService() {} prefetch() { return Promise.resolve(); } } }));
@@ -134,12 +138,11 @@ describe('resolveConfiguredGitPath', () => {
 });
 
 describe('activate', () => {
-  it('with no workspace folder, registers only the open fallbacks and no tree views', () => {
+  it('with no workspace folder, registers only the open fallback and no tree views', () => {
     H.workspaceFolders = undefined;
     const ctx = makeContext();
     activate(ctx);
-    expect(H.registeredCommands).toContain('git-graph-plus.open');
-    expect(H.registeredCommands).toContain('gitGraphPlus.open');
+    expect(H.registeredCommands).toContain('graphx.open');
     expect(H.treeViewsCreated).toEqual([]);
     expect(ctx.subscriptions.length).toBeGreaterThan(0);
   });
@@ -147,12 +150,12 @@ describe('activate', () => {
   it('Source Control submenu commands show a view and open the extension settings', async () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     activate(makeContext());
-    await H.commandHandlers['gitGraphPlus.showBranchesView']();
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.branches.focus');
-    await H.commandHandlers['gitGraphPlus.showGraphView']();
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
-    await H.commandHandlers['gitGraphPlus.openSettings']();
-    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('workbench.action.openSettings', '@ext:mindomo.git-graph-next');
+    await H.commandHandlers['graphx.showBranchesView']();
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('graphx.branches.focus');
+    await H.commandHandlers['graphx.showGraphView']();
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('graphx.graphView.focus');
+    await H.commandHandlers['graphx.openSettings']();
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('workbench.action.openSettings', '@ext:mindomo.graphx');
   });
 
   it('the graph button in the Source Control title bar shows the sidebar graph, for that repository', async () => {
@@ -164,24 +167,80 @@ describe('activate', () => {
     try {
       // Showing another repository: switch to it and show, even though the view is open.
       const other = nodePath.resolve('/other');
-      await H.commandHandlers['gitGraphPlus.toggleGraphView']({ rootUri: { fsPath: other } });
+      await H.commandHandlers['graphx.toggleGraphView']({ rootUri: { fsPath: other } });
       expect(sidebar.switchRepo).toHaveBeenCalledWith(other);
-      expect(vscode.commands.executeCommand).toHaveBeenCalledWith('gitGraphPlus.graphView.focus');
-      expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith('gitGraphPlus.graphView.removeView');
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith('graphx.graphView.focus');
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith('graphx.graphView.removeView');
       expect(MainPanel.createOrShow).not.toHaveBeenCalled();
       // Showing its repository: the button hides it.
-      await H.commandHandlers['gitGraphPlus.toggleGraphView']({ rootUri: { fsPath: other } });
-      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('gitGraphPlus.graphView.removeView');
+      await H.commandHandlers['graphx.toggleGraphView']({ rootUri: { fsPath: other } });
+      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('graphx.graphView.removeView');
       // Hidden or collapsed: the button shows it.
       sidebar.isVisible = () => false;
-      await H.commandHandlers['gitGraphPlus.toggleGraphView']({ rootUri: { fsPath: other } });
-      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('gitGraphPlus.graphView.focus');
+      await H.commandHandlers['graphx.toggleGraphView']({ rootUri: { fsPath: other } });
+      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('graphx.graphView.focus');
       delete panel.sidebarView; // never opened yet
-      await H.commandHandlers['gitGraphPlus.toggleGraphView']();
-      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('gitGraphPlus.graphView.focus');
+      await H.commandHandlers['graphx.toggleGraphView']();
+      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('graphx.graphView.focus');
     } finally {
       delete panel.sidebarView;
     }
+  });
+
+  it('the branch button in the Graph view title bar shows or hides the Branches view', async () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    activate(makeContext());
+    H.branchesProvider!.visible = true;
+    await H.commandHandlers['graphx.toggleBranchesView']();
+    expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('graphx.branches.removeView');
+    // Hidden, collapsed or never opened: the button shows it.
+    H.branchesProvider!.visible = false;
+    await H.commandHandlers['graphx.toggleBranchesView']();
+    expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('graphx.branches.focus');
+    // The pressed-looking Hide button the title bar shows while it is open.
+    await H.commandHandlers['graphx.hideBranchesView']();
+    expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('graphx.branches.removeView');
+  });
+
+  it('keeps graphx.graphViewOpen in step with the Graph view, and its blue button toggles too', async () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    activate(makeContext());
+    const listeners = { visibility: [] as Array<() => void>, dispose: [] as Array<() => void> };
+    const view = {
+      visible: true,
+      webview: {},
+      onDidChangeVisibility: (fn: () => void) => { listeners.visibility.push(fn); return { dispose() {} }; },
+      onDidDispose: (fn: () => void) => { listeners.dispose.push(fn); return { dispose() {} }; },
+    };
+    vi.mocked(vscode.commands.executeCommand).mockClear();
+    await H.viewProviders['graphx.graphView'].resolveWebviewView(view);
+    expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('setContext', 'graphx.graphViewOpen', true);
+    view.visible = false;
+    listeners.visibility.forEach(fn => fn());
+    expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('setContext', 'graphx.graphViewOpen', false);
+    view.visible = true;
+    listeners.visibility.forEach(fn => fn());
+    listeners.dispose.forEach(fn => fn());
+    expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('setContext', 'graphx.graphViewOpen', false);
+
+    const panel = MainPanel as unknown as { sidebarView?: unknown };
+    panel.sidebarView = { switchRepo: vi.fn(), isVisible: () => true };
+    try {
+      await H.commandHandlers['graphx.hideGraphView']();
+      expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('graphx.graphView.removeView');
+    } finally {
+      delete panel.sidebarView;
+    }
+  });
+
+  it('keeps graphx.branchesViewOpen in step with the Branches view', () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    vi.mocked(vscode.commands.executeCommand).mockClear();
+    activate(makeContext());
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'graphx.branchesViewOpen', true);
+    H.branchesProvider!.visible = false;
+    H.branchesVisibility.forEach(fn => fn());
+    expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith('setContext', 'graphx.branchesViewOpen', false);
   });
 
   it('with a workspace folder, registers the full command set, the four tree views and the webview views', () => {
@@ -189,21 +248,21 @@ describe('activate', () => {
     const ctx = makeContext();
     expect(() => activate(ctx)).not.toThrow();
 
-    for (const id of ['gitGraphPlus.open', 'gitGraphPlus.refresh', 'gitGraphPlus.fetch', 'gitGraphPlus.pull', 'gitGraphPlus.push', 'gitGraphPlus.createBranch']) {
+    for (const id of ['graphx.open', 'graphx.refresh', 'graphx.fetch', 'graphx.pull', 'graphx.push', 'graphx.createBranch']) {
       expect(H.registeredCommands).toContain(id);
     }
     expect(H.registeredCommands.length).toBeGreaterThan(15);
-    for (const id of ['gitGraphPlus.showGraphView', 'gitGraphPlus.showBranchesView', 'gitGraphPlus.openSettings', 'gitGraphPlus.nextChange', 'gitGraphPlus.previousChange']) {
+    for (const id of ['graphx.showGraphView', 'graphx.showBranchesView', 'graphx.openSettings', 'graphx.nextChange', 'graphx.previousChange']) {
       expect(H.registeredCommands).toContain(id);
     }
     expect(H.treeViewsCreated).toEqual([
-      'gitGraphPlus.remotes',
-      'gitGraphPlus.tags',
-      'gitGraphPlus.stashes',
-      'gitGraphPlus.worktrees',
+      'graphx.remotes',
+      'graphx.tags',
+      'graphx.stashes',
+      'graphx.worktrees',
     ]);
     // The Source Control panel's webview views: the Branches view and the graph.
-    expect(H.webviewViewProviders).toEqual(['gitGraphPlus.branches', 'gitGraphPlus.graphView']);
+    expect(H.webviewViewProviders).toEqual(['graphx.branches', 'graphx.graphView']);
   });
 
   it('wires Compare Branches into the Branches view, with getters that follow the active repo', async () => {
@@ -233,13 +292,36 @@ describe('activate', () => {
     const ctx = makeContext();
     activate(ctx);
 
-    await H.commandHandlers['gitGraphPlus.addWorktree']();
+    await H.commandHandlers['graphx.addWorktree']();
 
     const { MainPanel } = await import('../panels/MainPanel');
     expect(MainPanel.showModalWithPanel).toHaveBeenCalledWith(ctx.extensionUri, {
       modal: 'addWorktree',
       defaultPath: nodePath.join('/repos/project-worktrees'),
     });
+  });
+
+  it('removeWorktreeInGraphView asks in the Graph view when there is one, else in the editor graph', async () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    const ctx = makeContext();
+    activate(ctx);
+    const { MainPanel } = await import('../panels/MainPanel');
+    vi.mocked(MainPanel.showModalWithPanel).mockClear();
+    const payload = { modal: 'removeWorktree', path: '/wt', branch: 'topic' };
+    const panel = MainPanel as unknown as { sidebarView?: unknown };
+    const sidebar = { postShowModal: vi.fn() };
+    panel.sidebarView = sidebar;
+    try {
+      H.commandHandlers['graphx.removeWorktreeInGraphView']({ worktree: { path: '/wt', branch: 'topic' } });
+      expect(sidebar.postShowModal).toHaveBeenCalledWith(payload);
+      expect(MainPanel.showModalWithPanel).not.toHaveBeenCalled();
+    } finally {
+      delete panel.sidebarView;
+    }
+    H.commandHandlers['graphx.removeWorktreeInGraphView']({ worktree: { path: '/wt', branch: 'topic' } });
+    expect(MainPanel.showModalWithPanel).toHaveBeenCalledWith(ctx.extensionUri, payload);
+    H.commandHandlers['graphx.removeWorktreeInGraphView']({});
+    expect(MainPanel.showModalWithPanel).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -278,7 +360,7 @@ describe('git not found', () => {
     vi.mocked(MainPanel.createOrShow).mockClear();
     H.gitAvailable = false;
 
-    await H.commandHandlers['gitGraphPlus.open']();
+    await H.commandHandlers['graphx.open']();
 
     expect(MainPanel.createOrShow).not.toHaveBeenCalled();
     expect(warnedGitMissing()).toBe(true);
@@ -289,12 +371,12 @@ describe('git not found', () => {
     activate(makeContext());
     H.gitAvailable = false;
     vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce('downloadGit' as never);
-    await H.commandHandlers['gitGraphPlus.open']();
+    await H.commandHandlers['graphx.open']();
     await flush();
     expect(vscode.env.openExternal).toHaveBeenCalled();
 
     vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce('openGitPathSetting' as never);
-    await H.commandHandlers['gitGraphPlus.open']();
+    await H.commandHandlers['graphx.open']();
     await flush();
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('workbench.action.openSettings', 'git.path');
   });
@@ -310,7 +392,7 @@ describe('isInsideGitCheckout', () => {
   });
 });
 
-describe('gitGraphPlus.showRefInGraph', () => {
+describe('graphx.showRefInGraph', () => {
   it('reveals the full commit hash of the clicked branch/tag in the Source Control graph', async () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     const ctx = makeContext();
@@ -318,7 +400,7 @@ describe('gitGraphPlus.showRefInGraph', () => {
     const { MainPanel } = await import('../panels/MainPanel');
     vi.mocked(MainPanel.revealInSidebar).mockClear();
 
-    await H.commandHandlers['gitGraphPlus.showRefInGraph']({ hash: 'abc1234' });
+    await H.commandHandlers['graphx.showRefInGraph']({ hash: 'abc1234' });
 
     expect(MainPanel.revealInSidebar).toHaveBeenCalledWith('/repo', 'abc1234' + 'f'.repeat(33));
   });
@@ -330,22 +412,22 @@ describe('gitGraphPlus.showRefInGraph', () => {
     const { MainPanel } = await import('../panels/MainPanel');
     vi.mocked(MainPanel.revealInSidebar).mockClear();
 
-    await H.commandHandlers['gitGraphPlus.showRefInGraph']({ hash: 'deadbee' });
+    await H.commandHandlers['graphx.showRefInGraph']({ hash: 'deadbee' });
     expect(MainPanel.revealInSidebar).toHaveBeenCalledWith('/repo', 'deadbee');
 
     vi.mocked(MainPanel.revealInSidebar).mockClear();
-    await H.commandHandlers['gitGraphPlus.showRefInGraph']({});
+    await H.commandHandlers['graphx.showRefInGraph']({});
     expect(MainPanel.revealInSidebar).not.toHaveBeenCalled();
   });
 });
 
-describe('gitGraphPlus.showStashInGraph', () => {
+describe('graphx.showStashInGraph', () => {
   it('reveals the clicked stash in the graph for the active repo', async () => {
     H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
     const ctx = makeContext();
     activate(ctx);
 
-    await H.commandHandlers['gitGraphPlus.showStashInGraph']({ stash: { index: 0, hash: 'abc123' }, index: 0 });
+    await H.commandHandlers['graphx.showStashInGraph']({ stash: { index: 0, hash: 'abc123' }, index: 0 });
 
     const { MainPanel } = await import('../panels/MainPanel');
     expect(MainPanel.revealInGraph).toHaveBeenCalledWith(ctx.extensionUri, '/repo', 'abc123');
@@ -357,7 +439,7 @@ describe('gitGraphPlus.showStashInGraph', () => {
     const { MainPanel } = await import('../panels/MainPanel');
     vi.mocked(MainPanel.revealInGraph).mockClear();
 
-    await H.commandHandlers['gitGraphPlus.showStashInGraph']({ stash: { index: 0 }, index: 0 });
+    await H.commandHandlers['graphx.showStashInGraph']({ stash: { index: 0 }, index: 0 });
 
     expect(MainPanel.revealInGraph).not.toHaveBeenCalled();
   });
