@@ -51,18 +51,41 @@ Graphx is a fork of [Git Graph+](https://github.com/the0807/git-graph-plus). Git
 | **Hover Cards** | Resting on a branch label, a node, an author's picture or a line shows a card: what it is (a branch and how far it is ahead or behind, who wrote a commit and when, which branch a line belongs to) and what a click does; an author's card can show only their commits. A commit's details open with a click, under its row |
 | **Graphx Menu** | The Source Control **…** menu has a Graphx submenu: open the graph, compare, fetch/pull/push, create, manage, refresh, show any view, settings |
 
-<p>
-  <img src="resources/incoming.gif" width="49%" alt="Bringing fetched commits in: the ↓ count, then Rebase" />
-  <img src="resources/working_changes.gif" width="49%" alt="Working Changes opened under their row" />
-</p>
-<p>
-  <img src="resources/worktrees.gif" width="49%" alt="Another worktree's history from the branch picker" />
-  <img src="resources/compare.gif" width="49%" alt="A branch compared with the current one" />
-</p>
-<p>
-  <img src="resources/author.gif" width="49%" alt="Alt+click an author's picture to see only their commits" />
-  <img src="resources/delete_branch.gif" width="49%" alt="Deleting a merged branch and its remote copy" />
-</p>
+#### Bring fetched commits in
+
+The ↓2 above the graph says `origin/main` has two commits you don't. Click it to merge or rebase, or to see those commits first. Here **Rebase** moves your own commit on top of them; uncommitted changes are stashed and put back.
+
+<img src="resources/incoming.gif" alt="Clicking the ↓2 count and choosing Rebase main onto origin/main" />
+
+#### Working Changes in place
+
+Click the **Working Changes** row: the staged and unstaged files open right under it, with their line counts. Switch between tree and list, or maximize the list over the whole view.
+
+<img src="resources/working_changes.gif" alt="Working Changes opened under their row, shown as a list, maximized and restored" />
+
+#### Worktrees and the branch picker
+
+The branch picker above the graph lists your worktrees first. Click one to see its history, type to find a branch, and pick **This branch** to come back.
+
+<img src="resources/worktrees.gif" alt="The pantry-hotfix worktree's history, then feature/shopping-list found by typing, then This branch" />
+
+#### Compare a branch with yours
+
+Rest on a branch in the picker and click its ⇄: the files that differ from your branch show above the graph, each one opening in VS Code's diff editor.
+
+<img src="resources/compare.gif" alt="feature/shopping-list compared with main from the branch picker" />
+
+#### One person's commits
+
+Alt+click an author's picture to list only their commits; the bar above says whose they are, and its ← brings the graph back.
+
+<img src="resources/author.gif" alt="Alt+click on Bo Chen's picture shows only Bo Chen's commits" />
+
+#### Delete a merged branch
+
+Right-click a branch in the picker and choose **Delete Branch**; tick **Also delete remote branch** to remove its copy on the remote too. The dialog first checks that the branch is merged into the remote's default branch.
+
+<img src="resources/delete_branch.gif" alt="Deleting feature/search and its remote copy, merged into origin/main" />
 
 ### In the graph
 
