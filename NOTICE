@@ -1,6 +1,6 @@
 Graphx
 https://github.com/mindomo/graphx
-Copyright 2026 Zoltan Lorincz
+Copyright 2026 Expert Software Applications SRL
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
@@ -15,10 +15,10 @@ Version 2.0. Graphx was forked from Git Graph+ 0.8.0 (commit 393c697,
 Modifications
 -------------
 Since the fork, the files that came from Git Graph+ have been changed by
-Zoltan Lorincz, and many files have been added: the extension was renamed,
-its views were moved into VS Code's Source Control panel, and the graph's
-loading, layout and drawing were rewritten. CHANGELOG.md describes the
-changes from version 0.1.0 (the fork) onwards.
+Expert Software Applications SRL, and many files have been added: the
+extension was renamed, its views were moved into VS Code's Source Control
+panel, and the graph's loading, layout and drawing were rewritten.
+CHANGELOG.md describes the changes from version 0.1.0 (the fork) onwards.
 
 Graphx is not affiliated with or endorsed by the authors of Git Graph+.
 Their names and the name "Git Graph+" appear here only to state where the

@@ -329,7 +329,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 Graphx is licensed under the [Apache License 2.0](LICENSE).
 
-- **Copyright** - Copyright 2026 Zoltan Lorincz for Graphx, and Copyright 2026 the0807, bkk21 and the Git Graph+ contributors for the code that comes from Git Graph+. Both are under Apache-2.0.
+- **Copyright** - Copyright 2026 Expert Software Applications SRL for Graphx, and Copyright 2026 the0807, bkk21 and the Git Graph+ contributors for the code that comes from Git Graph+. Both are under Apache-2.0.
 - **Modified work** - Graphx is a modified version of Git Graph+ 0.8.0. [NOTICE](NOTICE) states the origin and the modifications; [CHANGELOG.md](CHANGELOG.md) describes them.
 - **Third-party software** - The bundled libraries, the ported SourceGit layout, Codicons and Material Icon Theme keep their own licences (MIT, ISC, CC BY 4.0), listed with their full texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Redistributing** - If you redistribute Graphx or a modified version, include `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and state your own changes.
