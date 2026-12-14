@@ -10,7 +10,9 @@ and commit in it is invented, so nothing real ends up in a recording.
 
 ```sh
 node scripts/record-demos.mjs main          # one clip → resources/main.gif
-node scripts/record-demos.mjs               # every clip it knows
+node scripts/record-demos.mjs diff          # one screenshot → resources/diff.png
+node scripts/record-demos.mjs gifs          # every clip; `shots`: every screenshot
+node scripts/record-demos.mjs               # everything it knows
 node scripts/record-demos.mjs main --shot   # only the clip's starting screen, as a PNG
 ```
 
@@ -20,8 +22,9 @@ Graphx only, 1280×760, Dark Modern), and plays the clip's steps through the
 DevTools protocol with a drawn cursor. It records the page itself, so the
 window may sit behind others, but leave the mouse and keyboard alone while it
 runs: it is a real VS Code window. Your own VS Code and settings aren't
-touched. Each clip is a function in `CLIPS` in the script; the sections below
-describe the clips it has, and how to record the others by hand.
+touched. Each clip is a function in `CLIPS` in the script, each screenshot one
+in `SHOTS` (taken at twice the size, 2560×1520, without the cursor); the
+sections below describe what they show, and how to record them by hand.
 
 ## 1. Build the demo repository
 
@@ -194,13 +197,20 @@ a checkout).
 
 ### Screenshots (PNG)
 
-Retake the README's screenshots in the same window:
+All in the editor graph of the clean demo repository (`--clean`), side bar
+hidden:
 
-| File | What to show |
+| File | What it shows |
 |---|---|
-| `diff.png` | "fix(search): match ingredients ignoring case": its diff with syntax colours |
-| `image_diff.png` | "feat: logo for dark themes": the two logos side by side |
-| `stats.png` | the editor graph's Stats view |
-| `reflog.png` | the editor graph's Reflog view, after a take that rebased |
-| `conflict.png` | the merge of `feature/imperial-units` into `main` |
-| `remotes.png`, `reset.png`, `user_details.png`, `diff_reverse.png`, `conflict_detect.png`, `bisect.png`, `gitflow.png` | the same dialogs as now, in pantry |
+| `stats.png` | the Stats view |
+| `reflog.png` | the Reflog view |
+| `diff.png` | "perf(search): cache the ingredient index", `src/search.ts` side by side |
+| `diff_reverse.png` | the same file inline, the first hunk's added lines selected, Reverse Selected Lines |
+| `image_diff.png` | "feat: logo for dark themes", `assets/logo.png` in Swipe mode, the panel expanded |
+| `reset.png` | Reset 'main' to Here on "feat(units): pinch and dash" |
+| `remotes.png` | Settings > Manage Remotes (an `upstream` remote added first) |
+| `user_details.png` | Settings > User Details (the repository's own user, Sam Taylor) |
+| `conflict_detect.png` | `feature/imperial-units` label > Merge into 'main': the predicted conflict |
+| `conflict.png` | `feature/imperial-units` dragged onto `main` and merged: the conflict |
+| `bisect.png` | `git bisect start main v0.1.0` and one `git bisect good` before starting |
+| `gitflow.png` | the New Branch menu's Git Flow > Finish Feature (git-flow configured; an alias answers `git flow version`, so git-flow itself needn't be installed) |

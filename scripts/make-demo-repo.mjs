@@ -116,15 +116,18 @@ function png(size, pixel) {
   ]);
 }
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-const cover = (d) => Math.max(0, Math.min(1, 0.5 - d)); // anti-aliased edge
+const coverPx = d => Math.max(0, Math.min(1, 0.5 - d)); // anti-aliased edge, d in pixels
 function over(base, color, a) {
   const [r, g, b] = hex(color);
   return [base[0] + (r - base[0]) * a, base[1] + (g - base[1]) * a, base[2] + (b - base[2]) * a, Math.max(base[3], 255 * a)];
 }
 /** A jar with a leaf: light, or the dark-theme variant. */
 function logo(dark) {
-  const S = 96;
-  return png(S, (x, y) => {
+  // Drawn on a 96-unit grid, scaled up to S pixels (edges stay one pixel soft).
+  const S = 240, k = S / 96;
+  const cover = d => coverPx(d * k);
+  return png(S, (px0, py0) => {
+    const x = px0 / k, y = py0 / k;
     let px = dark ? [...hex('#1e2633'), 255] : [255, 255, 255, 0];
     const disc = Math.hypot(x - 48, y - 48) - 44;
     px = over(px, dark ? '#2c3a4f' : '#fff3e0', cover(disc));
@@ -151,12 +154,18 @@ const BASE_ENV = {
 };
 const FLAGS = ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'init.defaultBranch=main'];
 
+// The story's clock, in hours ago: set by each commit, merge or tag. Every
+// other command (checkout, branch, push, fetch...) runs at that time too, so
+// the reflog reads in order instead of mixing made-up dates with "now".
+let clock = 21 * 24;
+const at = hoursAgo => `${NOW - Math.round(hoursAgo * 3600)} +0000`;
 function git(cwd, args, env = {}) {
-  return execFileSync('git', [...FLAGS, ...args], { cwd, env: { ...BASE_ENV, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync('git', [...FLAGS, ...args], { cwd, env: { ...BASE_ENV, GIT_COMMITTER_DATE: at(clock), ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 function as(who, hoursAgo) {
   const p = PEOPLE[who];
-  const date = `${NOW - Math.round(hoursAgo * 3600)} +0000`;
+  const date = at(hoursAgo);
+  clock = hoursAgo;
   return {
     GIT_AUTHOR_NAME: p.name, GIT_AUTHOR_EMAIL: p.email, GIT_AUTHOR_DATE: date,
     GIT_COMMITTER_NAME: p.name, GIT_COMMITTER_EMAIL: p.email, GIT_COMMITTER_DATE: date,
@@ -536,7 +545,7 @@ commit(HOTFIX, 'ann', 1 * D + 6 * H, 'fix(parse): ½, ¼, ¾ and ⅓', { 'src/pa
 // A stash, then Working Changes: one staged file, one changed, one new.
 const clean = args.includes('--clean');
 write(W, { 'README.md': T.readme2 + '\n## Tags\n\nRecipes can carry tags (vegetarian, quick...).\n' });
-git(W, ['stash', 'push', '-q', '-m', 'idea: tags on recipes'], as('sam', 26 * H));
+git(W, ['stash', 'push', '-q', '-m', 'idea: tags on recipes'], as('sam', 1 * H));
 if (!clean) write(W, { 'src/search.ts': edit(T.search2, 'export function indexByIngredient', '/** Ingredient name → the recipes that use it. */\nexport function indexByIngredient') });
 if (!clean) git(W, ['add', 'src/search.ts']);
 if (!clean) write(W, {

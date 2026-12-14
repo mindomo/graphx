@@ -46,7 +46,7 @@ Graphx is a fork of [Git Graph+](https://github.com/the0807/git-graph-plus). Git
 | **Fast-Forward Any Branch** | Right-click a branch that is behind its upstream and fast-forward it without checking it out, also in another worktree |
 | **Branches View** | Local, then each remote's branches, in the graph's colours, with worktrees, ↑/↓ counts, right-click menus and keyboard navigation; only the rows in view are drawn, so thousands of branches stay quick. Shown beneath the graph by the Branches button in the Graphx view's title bar |
 | **Compare Branches** | Pick a branch, tag or any commit from the branch picker and see the files that differ in the Branches view, as a tree or a list with line counts; each opens in VS Code's diff editor |
-| **Hover Cards** | Resting on a commit shows its author, age, hash, files and lines changed and the whole message; labels, nodes, pictures and lines explain what they are and what a click does |
+| **Hover Cards** | Resting on a branch label, a node, an author's picture or a line shows a card: what it is (a branch and how far it is ahead or behind, who wrote a commit and when, which branch a line belongs to) and what a click does; an author's card can show only their commits. A commit's details open with a click, under its row |
 | **Graphx Menu** | The Source Control **…** menu has a Graphx submenu: open the graph, compare, fetch/pull/push, create, manage, refresh, show any view, settings |
 
 <p>

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Records the README's clips in a clean VS Code, without anyone at the mouse.
 //
-//   node scripts/record-demos.mjs [clip...] [--vsix <file>] [--out resources] [--keep] [--shot]
+//   node scripts/record-demos.mjs [clip|shot|gifs|shots...] [--vsix <file>] [--out resources] [--keep] [--shot]
 //
 // For each clip it builds the demo repository (scripts/make-demo-repo.mjs),
 // starts VS Code with its own empty settings and extensions folders, Graphx
@@ -11,7 +11,10 @@
 // inside Graphx's webviews), draws its own cursor (the synthetic input doesn't
 // move the real one), records the page with Page.startScreencast, and turns
 // the frames into <out>/<clip>.gif with ffmpeg (and an .mp4 of the take in
-// the temporary folder, kept with --keep).
+// the temporary folder, kept with --keep). The README's screenshots are made
+// the same way (SHOTS below: set up, then <out>/<shot>.png at twice the
+// size, without the cursor). `gifs` names every clip, `shots` every
+// screenshot; with no name it makes them all.
 //
 // The window can sit behind others: the screencast records the page, not the
 // screen. Your own VS Code, settings and avatar folder are not touched.
@@ -161,7 +164,7 @@ class App {
     this.frames = null;
   }
 
-  async start(exe, folder, env) {
+  async start(exe, folder, env, scale = 1) {
     const port = 9300 + Math.floor(Math.random() * 600);
     this.proc = spawn(exe, [
       '--user-data-dir', join(this.tmp, 'profile'),
@@ -191,7 +194,7 @@ class App {
     await waitFor('the workbench to render', () => this.wbEval(`!!document.querySelector('.monaco-workbench .part.sidebar')`));
     // A fixed page size, whatever the window or the screen's scaling: the
     // recording is exactly WIDTH x HEIGHT.
-    await this.cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await this.cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: scale, mobile: false }, sessionId);
     await this.wbEval(`window.dispatchEvent(new Event('resize'))`);
     await sleep(500);
     await this.wbEval(CURSOR_JS);
@@ -305,6 +308,19 @@ class App {
       await this.#mouse('mouseReleased', x, y, { button, buttons: 0, clickCount: n, modifiers });
       if (n < count) await sleep(90);
     }
+  }
+  /** Presses the left button at one point, moves to another and lets go (a real drag, e.g. a selection). */
+  async drag(from, to, ms = 600) {
+    await this.moveTo(from.x, from.y, ms);
+    await this.#mouse('mousePressed', from.x, from.y, { button: 'left', buttons: 1, clickCount: 1 });
+    const steps = Math.max(1, Math.round(ms / 16));
+    for (let i = 1; i <= steps; i++) {
+      const x = from.x + ((to.x - from.x) * i) / steps, y = from.y + ((to.y - from.y) * i) / steps;
+      await Promise.all([this.#mouse('mouseMoved', x, y, { button: 'left', buttons: 1 }), this.wbEval(`window.__demoCursor(${x}, ${y})`)]);
+      await sleep(16);
+    }
+    await this.#mouse('mouseReleased', to.x, to.y, { button: 'left', buttons: 0, clickCount: 1 });
+    this.mouse = { ...to };
   }
   /** Scrolls what is under the cursor, in a few steps (negative = up). */
   async wheel(deltaY, steps = 6) {
@@ -426,7 +442,8 @@ class App {
     this.frames = null;
     return { list, end };
   }
-  async screenshot(file) {
+  async screenshot(file, { hideCursor = false } = {}) {
+    if (hideCursor) await this.wbEval(`window.__demoCursor(-200, -200)`);
     const { data } = await this.cdp.send('Page.captureScreenshot', { format: 'png' }, this.wb);
     writeFileSync(file, Buffer.from(data, 'base64'));
   }
@@ -784,6 +801,167 @@ const CLIPS = {
   },
 };
 
+// ---------------------------------------------------------------- screenshots
+
+/** A commit row, by its whole subject. */
+const rowExact = subject => `[...document.querySelectorAll('.commit-row')].find(el => [...el.querySelectorAll('*')].some(c => c.childElementCount === 0 && c.textContent.trim() === ${JSON.stringify(subject)}))`;
+/** A ref label, by its whole name (not the Working Changes row's). */
+const label = name => `[...document.querySelectorAll('.commit-row .ref-badge:not(.wip-branch)')].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
+/** Waits until the webview's text contains `text`. */
+const untilText = (graph, text, ms = 20_000) => waitFor(`"${text}"`, () => graph.eval(`document.body.innerText.includes(${JSON.stringify(text)})`), ms);
+
+/** Opens a commit's Changes in the editor graph's details panel and one of its files. */
+async function openFile(app, graph, subject, file) {
+  const row = await graph.point(rowExact(subject), { at: [0.45, 0.5] });
+  await app.click(row.x, row.y, { ms: 300 });
+  await sleep(1200);
+  if (await graph.eval(`!!${byText('.top-tab', 'Changes')} && !${byText('.top-tab', 'Changes')}.classList.contains('active')`)) {
+    const tab = await graph.point(byText('.top-tab', 'Changes'));
+    await app.click(tab.x, tab.y, { ms: 300 });
+    await sleep(600);
+  }
+  const f = await graph.point(`document.querySelector('[data-file-key=${JSON.stringify(file)}]')`);
+  await app.click(f.x, f.y, { ms: 300 });
+  await sleep(1800);
+}
+async function diffMode(app, graph, mode) {
+  const b = await graph.point(byText('.diff-mode-toggle button', mode));
+  await app.click(b.x, b.y, { ms: 300 });
+  await sleep(1000);
+}
+/** Opens the toolbar's Settings menu and one of its items. */
+async function settingsItem(app, graph, item) {
+  const gear = await graph.point(`document.querySelector('button[aria-label="Settings"]')`);
+  await app.click(gear.x, gear.y, { ms: 300 });
+  await sleep(600);
+  const it = await graph.point(byText('.settings-dropdown .flow-dropdown-item', item));
+  await app.click(it.x, it.y, { ms: 300 });
+  await sleep(1500);
+}
+async function viewTab(app, graph, name) {
+  const tab = await graph.point(byText('.view-tab', name));
+  await app.click(tab.x, tab.y, { ms: 300 });
+  await sleep(2500);
+}
+
+/**
+ * The README's screenshots, all in the editor graph of the clean demo
+ * repository. `prepare(git)` runs in the demo repository before VS Code starts.
+ */
+const SHOTS = {
+  stats: { run: (app, { graph }) => viewTab(app, graph, 'Stats') },
+  reflog: { run: (app, { graph }) => viewTab(app, graph, 'Reflog') },
+
+  diff: {
+    async run(app, { graph }) {
+      await openFile(app, graph, 'perf(search): cache the ingredient index', 'src/search.ts');
+      await diffMode(app, graph, 'Side by Side');
+    },
+  },
+  diff_reverse: {
+    async run(app, { graph }) {
+      await openFile(app, graph, 'perf(search): cache the ingredient index', 'src/search.ts');
+      await diffMode(app, graph, 'Inline');
+      // The first hunk's added lines selected from the gutter, then its button.
+      const gutters = `[...[...document.querySelectorAll('.diff-hunk')][0].querySelectorAll('.diff-line.diff-add .line-gutter')]`;
+      const from = await graph.point(`${gutters}[0]`);
+      const to = await graph.point(`${gutters}.at(-1)`);
+      await app.drag(from, to);
+      await sleep(500);
+      const btn = await graph.point(`document.querySelector('.hunk-lines-btn')`);
+      await app.moveTo(btn.x, btn.y, 300);
+      await sleep(800);
+    },
+  },
+  image_diff: {
+    async run(app, { graph }) {
+      await openFile(app, graph, 'feat: logo for dark themes', 'assets/logo.png');
+      const expand = await graph.point(`document.querySelector('button[aria-label="Expand panel"]')`);
+      await app.click(expand.x, expand.y, { ms: 300 });
+      await sleep(800);
+      const swipe = await graph.point(byText('.image-diff-toolbar button', 'Swipe'));
+      await app.click(swipe.x, swipe.y, { ms: 300 });
+      await sleep(1200);
+    },
+  },
+
+  reset: {
+    async run(app, { graph }) {
+      const row = await graph.point(rowExact('feat(units): pinch and dash'), { at: [0.45, 0.5] });
+      await app.click(row.x, row.y, { ms: 300, button: 'right' });
+      await sleep(700);
+      const item = await graph.point(menuItem("Reset 'main' to Here"));
+      await app.click(item.x, item.y, { ms: 300 });
+      await untilText(graph, 'Reset Branch to Revision');
+      await sleep(800);
+    },
+  },
+  remotes: {
+    prepare: git => git('remote', 'add', 'upstream', 'https://git.example.com/kitchen/pantry.git'),
+    run: (app, { graph }) => settingsItem(app, graph, 'Manage Remotes'),
+  },
+  user_details: { run: (app, { graph }) => settingsItem(app, graph, 'User Details') },
+
+  conflict_detect: {
+    async run(app, { graph }) {
+      const l = await graph.point(label('feature/imperial-units'));
+      await app.click(l.x, l.y, { ms: 300, button: 'right' });
+      await sleep(700);
+      const item = await graph.point(menuItem("Merge into 'main'"));
+      await app.click(item.x, item.y, { ms: 300 });
+      await untilText(graph, 'Merge conflict in');
+      await sleep(800);
+    },
+  },
+  conflict: {
+    async run(app, { graph }) {
+      await app.dragLabel(graph, label('feature/imperial-units'), label('main'));
+      await sleep(1000);
+      const merge = await graph.point(menuItem("Merge 'feature/imperial-units' into 'main'"));
+      await app.click(merge.x, merge.y, { ms: 300 });
+      await untilText(graph, 'Merge Conflict');
+      await sleep(2500);
+    },
+  },
+
+  bisect: {
+    // Bad at main, good at v0.1.0, one step marked good.
+    prepare(git) {
+      git('bisect', 'start', 'main', 'v0.1.0');
+      git('bisect', 'good');
+    },
+    async run(app, { graph }) {
+      await untilText(graph, 'Bisect in Progress');
+      await sleep(800);
+    },
+  },
+  gitflow: {
+    // git-flow itself isn't needed for the menu: an alias answers `git flow version`.
+    prepare(git) {
+      git('config', 'alias.flow', '!echo 1.12.3');
+      git('branch', 'develop', 'main');
+      for (const [k, v] of [['branch.master', 'main'], ['branch.develop', 'develop'], ['prefix.feature', 'feature/'],
+        ['prefix.release', 'release/'], ['prefix.hotfix', 'hotfix/'], ['prefix.versiontag', 'v']]) git('config', `gitflow.${k}`, v);
+    },
+    async run(app, { graph }) {
+      const chevron = await graph.point(`document.querySelector('.split-chevron')`);
+      await app.click(chevron.x, chevron.y, { ms: 300 });
+      await sleep(700);
+      const flow = await graph.point(byText('.flow-submenu-trigger', 'Git Flow'));
+      await app.moveTo(flow.x, flow.y, 300);
+      await sleep(900);
+      const finish = await graph.point(byText('.flow-submenu-trigger', 'Finish Feature'));
+      // Across into the submenu first, then down: the pointer stays on the menu.
+      await app.moveTo(finish.x, flow.y, 300);
+      await app.moveTo(finish.x, finish.y, 300);
+      await sleep(900);
+    },
+  },
+};
+for (const [name, shot] of Object.entries(SHOTS)) {
+  CLIPS[name] = { demoArgs: ['--clean'], setup: async app => ({ graph: await editorGraph(app) }), ...shot, shot: true };
+}
+
 // ---------------------------------------------------------------- frames → GIF
 
 function encode(frames, end, name, mp4) {
@@ -809,7 +987,11 @@ function encode(frames, end, name, mp4) {
 
 // ---------------------------------------------------------------- main
 
-const clips = named.length ? named : Object.keys(CLIPS);
+const groups = {
+  gifs: Object.keys(CLIPS).filter(n => !CLIPS[n].shot),
+  shots: Object.keys(CLIPS).filter(n => CLIPS[n].shot),
+};
+const clips = (named.length ? named : ['gifs', 'shots']).flatMap(n => groups[n] ?? [n]);
 for (const c of clips) if (!CLIPS[c]) { console.error(`unknown clip: ${c} (have: ${Object.keys(CLIPS).join(', ')})`); process.exit(2); }
 
 const exe = findVsCode();
@@ -835,6 +1017,10 @@ for (const name of clips) {
   console.log(`\n[${name}] demo repository`);
   run(process.execPath, [join(repo, 'scripts', 'make-demo-repo.mjs'), DEMO, '--force', ...(clip.demoArgs ?? [])],
     { env: { ...process.env, XDG_CONFIG_HOME: xdg } });
+  // Your own git config stays out of VS Code (the User Details dialog shows it).
+  const gitconfig = join(dir, 'gitconfig');
+  writeFileSync(gitconfig, '');
+  clip.prepare?.((...a) => run('git', a, { cwd: join(DEMO, 'pantry'), env: { ...process.env, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1' } }));
   mkdirSync(join(dir, 'profile', 'User'), { recursive: true });
   writeFileSync(join(dir, 'profile', 'User', 'settings.json'), JSON.stringify(SETTINGS, null, 2));
   run(exe, [cli, '--user-data-dir', join(dir, 'profile'), '--extensions-dir', join(dir, 'extensions'), '--install-extension', vsix],
@@ -843,9 +1029,17 @@ for (const name of clips) {
   const app = new App(dir);
   try {
     console.log(`[${name}] starting VS Code`);
-    await app.start(exe, join(DEMO, 'pantry'), cleanEnv({ XDG_CONFIG_HOME: xdg }));
+    await app.start(exe, join(DEMO, 'pantry'), cleanEnv({ XDG_CONFIG_HOME: xdg, GIT_CONFIG_GLOBAL: gitconfig }), clip.shot ? 2 : 1);
     const state = await clip.setup(app);
     await sleep(1500);
+    if (clip.shot && !flag('shot')) {
+      await clip.run(app, state);
+      await sleep(600);
+      mkdirSync(OUT, { recursive: true });
+      await app.screenshot(join(OUT, `${name}.png`), { hideCursor: true });
+      console.log(`[${name}] ${join(OUT, `${name}.png`)}`);
+      continue;
+    }
     if (flag('shot')) {
       mkdirSync(OUT, { recursive: true });
       await app.screenshot(join(OUT, `${name}-setup.png`));
