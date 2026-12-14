@@ -1,11 +1,13 @@
 import * as vscode from 'vscode';
 import type { RepoReads } from '../repo/repo-state';
-import type { LineStat, RemoteInfo, WorktreeInfo } from '../git/types';
+import type { BranchCreator, LineStat, RemoteInfo, WorktreeInfo } from '../git/types';
 import type { BranchesHostMessage, BranchesViewData, BranchesViewMessage, CompareViewState } from '@shared/protocol/messages';
 import type { FileIconTheme } from '../utils/icon-theme';
 import { baseResourceRoots, colorThemeKind, loadWebviewIconTheme, readTreeSettings, webviewHtml } from '../panels/webview-support';
 import { runBranchViewCommand } from '../features/branch-commands';
 import { samePath } from '../utils/path';
+import { readAvatarMode } from '../utils/config';
+import { resolveAvatars } from '../services/avatar-resolver';
 
 /** What Compare Branches does with a file of the comparison, and with a pair picked in the view. */
 export interface CompareHandlers {
@@ -32,6 +34,8 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
 
   private branchData: BranchesViewData | null = null;
   private laneColors: Record<string, string> = {};
+  /** Who each branch is attributed to (by full ref), as last posted. */
+  private creators: Record<string, BranchCreator> = {};
   private fetchId = 0;
   private pending: Promise<void> | null = null;
 
@@ -76,6 +80,9 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
           this.post({ type: 'setTreeSettings', payload: readTreeSettings() });
         }
         if (e.affectsConfiguration('workbench.iconTheme')) void this.postIconTheme();
+        if (e.affectsConfiguration('graphx.avatars') || e.affectsConfiguration('graphx.showAvatars')) {
+          this.post({ type: 'setAvatarMode', payload: { mode: readAvatarMode() } });
+        }
       }),
       vscode.window.onDidChangeActiveColorTheme(() => {
         this.post({ type: 'setFileIconTheme', payload: { theme: this.iconTheme, kind: colorThemeKind() } });
@@ -91,10 +98,12 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
       case 'ready':
         this.ready = true;
         this.post({ type: 'setTreeSettings', payload: readTreeSettings() });
+        this.post({ type: 'setAvatarMode', payload: { mode: readAvatarMode() } });
         void this.postIconTheme();
         if (this.branchData) this.post({ type: 'branches', payload: this.branchData });
         else void this.refresh();
         this.post({ type: 'laneColors', payload: { colors: this.laneColors } });
+        this.post({ type: 'branchCreators', payload: { creators: this.creators } });
         this.post({ type: 'compare', payload: this.compare });
         if (this.compareStats) this.post({ type: 'compareLineStats', payload: this.compareStats });
         if (this.compareActive) this.post({ type: 'compareActiveDiff', payload: this.compareActive });
@@ -134,6 +143,13 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
           this.compareHandlers?.start(msg.payload.base, msg.payload.compare);
         }
         break;
+      case 'getAvatars': {
+        // The reply names the mode it was resolved in (the webview drops a stale one).
+        const emails = Array.isArray(msg.payload?.emails) ? msg.payload.emails.filter(e => typeof e === 'string') : [];
+        const mode = readAvatarMode();
+        void resolveAvatars(emails, mode, avatars => this.post({ type: 'avatarData', payload: { mode, avatars } }));
+        break;
+      }
     }
   }
 
@@ -185,6 +201,7 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
         // Refreshes come with every write in the working tree (a background
         // build): don't re-send (and re-draw) the same branches.
         this.pending = null;
+        void this.fetchCreators(id);
         return;
       }
       this.branchData = data;
@@ -200,13 +217,25 @@ export class BranchesWebview implements vscode.WebviewViewProvider, vscode.Dispo
     if (id === this.fetchId) {
       this.pending = null;
       if (this.branchData) this.post({ type: 'branches', payload: this.branchData });
+      void this.fetchCreators(id);
     }
+  }
+
+  /** Who each branch is attributed to: a background walk, cached by RepoState per set of tips. */
+  private async fetchCreators(id: number): Promise<void> {
+    const creators = await this.gitService.branchCreators?.().catch(() => null);
+    if (!creators || id !== this.fetchId) return;
+    if (JSON.stringify(creators) === JSON.stringify(this.creators)) return;
+    this.creators = creators;
+    this.post({ type: 'branchCreators', payload: { creators } });
   }
 
   setGitService(gitService: RepoReads): void {
     this.gitService = gitService;
     this.selectedBranch = null;
     this.branchData = null;
+    this.creators = {};
+    this.post({ type: 'branchCreators', payload: { creators: {} } });
     this.setLaneColors({});
     void this.refresh();
   }

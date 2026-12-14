@@ -29,7 +29,6 @@
   import { computeNavigationTarget, computeScrollTop, computeJumpTarget, isRowOffscreen, type ScrollAlign } from '../../lib/graph-navigation';
   import { isNearBottom } from '../../lib/utils/auto-load';
   import LinkifiedText from '../common/LinkifiedText.svelte';
-  import CommitHoverPanel from '../sidebar/CommitHoverPanel.svelte';
   import HoverCard from './HoverCard.svelte';
   import Avatar from '../common/Avatar.svelte';
   import { labelCard, dotCard, type LabelCard } from '../../lib/graph/cards';
@@ -398,8 +397,6 @@
   let scrollTop = $state(0);
   // Hovered row hash, so the row and its pinned meta overlay highlight as one row.
   let hoveredHash = $state<string | null>(null);
-  // The rows surface (hover tracking), so the hover panel can tell a return to it.
-  let scrollContentEl: HTMLDivElement | undefined = $state();
   let viewportHeight = $state(600);
   // Trail of commits visited during the current run of Ctrl/Cmd jumps, so reversing
   // a jump returns to where we came from. Cleared by any non-jump navigation.
@@ -1041,7 +1038,6 @@
    *  when they are listed already. */
   function toggleAuthorFilter(commit: Commit) {
     hideCardNow();
-    hideHoverCard();
     const same = commitStore.authorFilter?.email === commit.author.email;
     commitStore.filterByAuthor(same ? null : { name: commit.author.name, email: commit.author.email });
   }
@@ -1106,7 +1102,6 @@
   // screen can repaint.
   let scrollRaf: number | null = null;
   function handleScroll() {
-    if (hoverCard || hoverCardTimer) hideHoverCard();
     if (card || cardTimer) hideCardNow();
     maybeAutoLoadMore();
     if (scrollRaf !== null) return;
@@ -1251,10 +1246,7 @@
     const idx = at < 0 ? -1 : Math.floor(at);
     hoveredIndex = idx >= 0 && idx < displayCommits.length ? idx : -1;
     hoveredHash = hoveredIndex >= 0 ? displayCommits[idx].hash : null;
-    if (compact) {
-      trackHoverCard(rect.top + (idx >= 0 ? rowTop(idx) : 0));
-      trackLine(e, rect.top, hoveredIndex);
-    }
+    if (compact) trackLine(e, rect.top, hoveredIndex);
   }
 
   // ---- Small cards (sidebar): a label, a commit's dot, an author ----
@@ -1278,7 +1270,6 @@
       cardTimer = null;
       if (!el.isConnected) return;
       card = make(el.getBoundingClientRect());
-      hideHoverCard();
     }, card ? 0 : CARD_DELAY_MS);
   }
   // A short grace period lets the pointer move onto the card.
@@ -1372,7 +1363,6 @@
       cardTimer = null;
       lineTimerPending = false;
       card = lineCard(rect, path);
-      hideHoverCard();
     }, card ? 0 : CARD_DELAY_MS);
   }
 
@@ -1404,60 +1394,11 @@
     hideCardSoon();
   }
 
-  // Compact (sidebar) layout: resting on a commit for a second shows its
-  // details in a hover panel under the row, since there is no details panel.
-  const HOVER_CARD_DELAY_MS = 1000;
-  let hoverCard = $state<{ commit: Commit; row: { top: number; bottom: number } } | null>(null);
-  let hoverCardTimer: ReturnType<typeof setTimeout> | null = null;
-  let hoverCardHash: string | null = null;
-  let hoverRowTop = 0;
-
-  function trackHoverCard(rowTop: number) {
-    hoverRowTop = rowTop;
-    if (hoveredHash === hoverCardHash) return; // still on the same row
-    hideHoverCard();
-    hoverCardHash = hoveredHash;
-    const hash = hoveredHash;
-    if (!hash || hash === 'UNCOMMITTED') return;
-    hoverCardTimer = setTimeout(() => {
-      hoverCardTimer = null;
-      const commit = commitStore.getCommit(hash);
-      // A small card (label, dot, author) or the commit's open files say enough.
-      if (commit && hoveredHash === hash && !card && hash !== expandedHash) {
-        hoverCard = { commit, row: { top: hoverRowTop, bottom: hoverRowTop + ROW_HEIGHT } };
-      }
-    }, HOVER_CARD_DELAY_MS);
-  }
-
-  function hideHoverCard() {
-    if (hoverCardTimer) { clearTimeout(hoverCardTimer); hoverCardTimer = null; }
-    hoverCard = null;
-    hoverCardHash = null;
-  }
-
-  const inHoverPanel = (target: EventTarget | null) =>
-    target instanceof Element && !!target.closest('.commit-hover-panel');
-
-  // The pointer can move from the row into the panel (to scroll or select its
-  // text) and back without closing it; leaving both closes it.
-  function handleRowsLeave(e: PointerEvent) {
+  function handleRowsLeave() {
     leaveLine();
-    if (compact && hoverCard && inHoverPanel(e.relatedTarget)) return;
     hoveredHash = null;
     hoveredIndex = -1;
-    hideHoverCard();
   }
-
-  function handleHoverPanelLeave(e: MouseEvent) {
-    const to = e.relatedTarget;
-    // Back over the graph: its pointer tracking keeps or replaces the panel.
-    if (to instanceof Node && scrollContentEl?.contains(to)) return;
-    hoveredHash = null;
-    hoveredIndex = -1;
-    hideHoverCard();
-  }
-
-  $effect(() => () => { if (hoverCardTimer) clearTimeout(hoverCardTimer); });
 
   function handleRowDblClick(commit: typeof displayCommits[0]) {
     if (commit.hash === 'UNCOMMITTED') return;
@@ -1822,9 +1763,7 @@
       style="height: {totalHeight}px; position: relative;{contentWidth ? ` width: ${contentWidth}px;` : ''}"
       role="presentation"
       onpointermove={handleRowHover}
-      bind:this={scrollContentEl}
       onpointerleave={handleRowsLeave}
-      onpointerdown={() => { if (compact) hideHoverCard(); }}
     >
       <!-- Lane layer: paths, merge links and commit nodes (lib/graph/scene.ts, paint.ts) -->
       {#if !flat}
@@ -2134,7 +2073,7 @@
                     </span>
                   {/if}
                 {:else}
-                  <!-- The sidebar's hover panel shows the whole subject: a tooltip would cover it. -->
+                  <!-- The sidebar shows commit details only in the commit's own panel (on click), never on hover. -->
                   <span class="commit-subject truncate" use:tooltip={compact ? '' : commit.subject}><LinkifiedText text={commit.subject} /></span>
                   {#if hiddenTotal(commit.hash) > 0}
                     {@const foldLabel = hiddenLabel(commit.hash)}
@@ -2307,10 +2246,6 @@
       {/if}
     {/if}
   </HoverCard>
-{/if}
-
-{#if hoverCard && !contextMenu}
-  <CommitHoverPanel commit={hoverCard.commit} row={hoverCard.row} onLeave={handleHoverPanelLeave} />
 {/if}
 
 {#if contextMenu}

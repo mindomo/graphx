@@ -11,6 +11,7 @@ function handlers(over: Partial<RpcHandlers> = {}): RpcHandlers {
     commitBodies: async () => ({}),
     searchBodies: () => [],
     workingLineStats: async () => ({ staged: {}, unstaged: {} }),
+    branchCreators: async () => ({}),
     ...over,
   };
 }

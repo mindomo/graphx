@@ -236,3 +236,44 @@ describe('sameData', () => {
     expect(sameData({ a: 1 }, { a: 1, c: 2 })).toBe(false);
   });
 });
+
+describe('RepoState.branchCreators', () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ggp-rs-')); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('walks once per set of branch tips, again when a branch moves or the walk failed', async () => {
+    const s = stubReader();
+    let walks = 0;
+    let fail = false;
+    s.git.branchCreators = async () => {
+      walks++;
+      if (fail) throw new Error('boom');
+      return { 'refs/heads/main': { name: 'Ann', email: 'ann@x', date: 1, source: 'tip' as const } };
+    };
+    const state = new RepoState({ git: s.git, gitDir: dir, commonDir: dir });
+
+    expect(await state.branchCreators()).toHaveProperty(['refs/heads/main']);
+    await Promise.all([state.branchCreators(), state.branchCreators()]);
+    expect(walks).toBe(1);
+
+    // Re-read, same tips: still cached.
+    await state.refresh(['refs']);
+    await state.branchCreators();
+    expect(walks).toBe(1);
+
+    s.data.branches = [branch('main', 'bbb', true)];
+    await state.refresh(['refs']);
+    fail = true;
+    await expect(state.branchCreators()).rejects.toThrow('boom');
+    fail = false;
+    await state.branchCreators();
+    expect(walks).toBe(3);
+  });
+
+  it('is empty when the reader can\'t tell', async () => {
+    const s = stubReader();
+    const state = new RepoState({ git: s.git, gitDir: dir, commonDir: dir });
+    expect(await state.branchCreators()).toEqual({});
+  });
+});

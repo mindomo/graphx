@@ -1,4 +1,4 @@
-import type { BranchInfo, HeadInfo, RemoteInfo, StashEntry, TagInfo, WorkingCounts, WorktreeInfo } from '../git/types';
+import type { BranchCreator, BranchInfo, HeadInfo, RemoteInfo, StashEntry, TagInfo, WorkingCounts, WorktreeInfo } from '../git/types';
 import { ALL_DOMAINS, fingerprint, sameData, type RepoDomain } from './domains';
 
 /** What changed, and who caused it (the `origin` passed to refresh, if any). */
@@ -31,6 +31,8 @@ export interface RepoReader {
   workingCounts(): Promise<WorkingCounts>;
   /** Tags no branch reaches (full ref names); optional: without it every tag is walked. */
   unreachableTagRefs?(): Promise<string[]>;
+  /** Who each branch is attributed to, by full ref; optional: without it none is. */
+  branchCreators?(): Promise<Record<string, BranchCreator>>;
 }
 
 /** The reads the sidebar views use: a RepoState (cached) or a GitService. */
@@ -42,6 +44,8 @@ export interface RepoReads {
   remotes(): Promise<RemoteInfo[]>;
   stashList(): Promise<StashEntry[]>;
   worktreeList(): Promise<WorktreeInfo[]>;
+  /** Who each branch is attributed to, by full ref (BranchCreator). */
+  branchCreators?(): Promise<Record<string, BranchCreator>>;
 }
 
 export interface RepoStateDeps {
@@ -87,6 +91,8 @@ export class RepoState {
   private tagRefs: { for: Refs; refs: string[] | undefined; running: boolean } | undefined;
   /** What the last tagRefsForLog() answered, to tell whether a walk missed tags. */
   private tagRefsGiven: string[] | undefined;
+  /** branchCreators, and the branches it was found for. */
+  private creators: { for: BranchInfo[]; value: Promise<Record<string, BranchCreator>> } | undefined;
   private stashes: StashEntry[] | undefined;
   private worktrees: WorktreeInfo[] | undefined;
   private remotesList: RemoteInfo[] | undefined;
@@ -235,6 +241,24 @@ export class RepoState {
         this.emit({ domains: new Set<RepoDomain>(['refs']), verified: true });
       }
     }, () => { entry.running = false; });
+  }
+
+  /**
+   * Who each branch is attributed to (by full ref): found once per set of
+   * branch tips (a background walk), then answered from the cache until a
+   * branch moves, appears or goes. Empty when the reader can't tell.
+   */
+  async branchCreators(): Promise<Record<string, BranchCreator>> {
+    if (!this.git.branchCreators) return {};
+    const { branches } = await this.readRefs();
+    const cached = this.creators;
+    if (cached && (cached.for === branches || sameData(cached.for, branches))) return cached.value;
+    const value = this.git.branchCreators();
+    const entry = { for: branches, value };
+    this.creators = entry;
+    // A failed walk is tried again by the next caller.
+    value.catch(() => { if (this.creators === entry) this.creators = undefined; });
+    return value;
   }
 
   /** Everything the graph's branchData carries, each part fresh. */

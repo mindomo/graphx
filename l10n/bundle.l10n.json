@@ -1,6 +1,7 @@
 {
   "graphViewTitle": "Graphx",
-  "graphHeaderDetached": "{0} (detached)",
+  "graphHeaderBranch": "✓ {0}",
+  "graphHeaderDetached": "✓ {0} (detached)",
   "noWorkspaceFolder": "No workspace folder open.",
   "fetching": "Fetching...",
   "fetchAllRemotes": "Fetch all remotes",

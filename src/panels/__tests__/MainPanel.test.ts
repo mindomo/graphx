@@ -29,7 +29,6 @@ const H = vi.hoisted(() => {
     showCommitFiles: vi.fn(async () => []),
     openExternalDiff: vi.fn(async () => true),
     resolveDiffBaseRef: vi.fn(async () => 'parentsha'),
-    commitShortStat: vi.fn(async () => ({ files: 0, additions: 0, deletions: 0 })),
     commitNumstat: vi.fn(async () => ({})),
     getEmptyTreeRef: vi.fn(async () => '4b825dc642cb6eb9a060e54bf8d69288fbee4904'),
     fileExistsAtRef: vi.fn(async () => true),
@@ -179,6 +178,7 @@ vi.mock('../../services/file-icon-theme', () => ({
 }));
 
 import { MainPanel } from '../MainPanel';
+import { initL10n } from '../../utils/l10n';
 import { GraphLayout } from '../../git/git-graph-builder';
 import { GitError } from '../../git/git-service';
 import { RepoDiscoveryService } from '../../services/repo-discovery';
@@ -1689,17 +1689,6 @@ describe('MainPanel graph hooks (Compare)', () => {
     }
   });
 
-  it('getCommitStats answers with the commit shortstat, or null when git fails', async () => {
-    H.git.commitShortStat.mockResolvedValueOnce({ files: 2, additions: 5, deletions: 1 });
-    await dispatch({ type: 'getCommitStats', payload: { hash: 'abc' } });
-    expect(H.git.commitShortStat).toHaveBeenCalledWith('abc');
-    expect(postedOfType('commitStats').at(-1)).toEqual({ type: 'commitStats', payload: { hash: 'abc', stats: { files: 2, additions: 5, deletions: 1 } } });
-
-    H.git.commitShortStat.mockRejectedValueOnce(new Error('bad object'));
-    await dispatch({ type: 'getCommitStats', payload: { hash: 'def' } });
-    expect(postedOfType('commitStats').at(-1)).toEqual({ type: 'commitStats', payload: { hash: 'def', stats: null } });
-  });
-
   it('getCommitFileStats answers with per-file line counts, or null when git fails', async () => {
     H.git.commitNumstat.mockResolvedValueOnce({ 'a.ts': { additions: 1, deletions: 2 }, 'b.png': null });
     await dispatch({ type: 'getCommitFileStats', payload: { hash: 'abc' } });
@@ -1853,24 +1842,26 @@ describe('MainPanel in the sidebar (webview view)', () => {
     await vi.waitFor(() => expect(H.git.log).toHaveBeenCalled());
   });
 
-  it('names the checked-out branch in the view header, and follows a checkout', async () => {
+  it('names the checked-out branch in the view header as "✓ branch", and follows a checkout', async () => {
+    initL10n(resolve(__dirname, '../../..')); // the English texts, for this test only
     const branch = (name: string, current: boolean) => ({ name, current, ahead: 0, behind: 0, hash: 'a1' });
     H.git.branches.mockResolvedValue([branch('main', true), branch('dev', false)]);
     const view = makeView() as ReturnType<typeof makeView> & { title?: string; description?: string };
     MainPanel.resolveSidebarView(view as never, extUri, '/repo');
-    await vi.waitFor(() => expect(view.description).toBe('main'));
-    expect(view.title).toBe('graphViewTitle');
+    await vi.waitFor(() => expect(view.description).toBe('✓ main'));
+    expect(view.title).toBe('Graphx');
 
     H.git.branches.mockResolvedValue([branch('main', false), branch('dev', true)]);
     const state = (MainPanel.sidebarView as unknown as { repo: { state: { refresh(d: string[]): Promise<void> } } }).repo.state;
     await state.refresh(['refs']);
-    await vi.waitFor(() => expect(view.description).toBe('dev'));
+    await vi.waitFor(() => expect(view.description).toBe('✓ dev'));
 
     H.git.head.mockResolvedValue({ detached: true, hash: '0123456789abcdef' });
     await state.refresh(['refs']);
-    await vi.waitFor(() => expect(view.description).toBe('graphHeaderDetached'));
+    await vi.waitFor(() => expect(view.description).toBe('✓ 0123456 (detached)'));
     H.git.head.mockResolvedValue({ detached: false, hash: '' });
     H.git.branches.mockResolvedValue([]);
+    initL10n(resolve(__dirname, 'no-such-folder'));
   });
 
   it('shows the checked-out branch and its upstream by default, and remembers All branches', async () => {
@@ -1952,6 +1943,48 @@ describe('MainPanel in the sidebar (webview view)', () => {
     // Consumed: a later load does not reveal again.
     await dispatch({ type: 'getBranches' });
     expect(sidebarPosts(view).filter(m => m.type === 'revealCommit')).toHaveLength(1);
+  });
+
+  it('showModalInSidebar opens the dialog in an open sidebar graph, focused, not in the editor graph', async () => {
+    const vscode = await import('vscode');
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    MainPanel.showModalInSidebar('/repo', { modal: 'renameBranch', branchName: 'topic' });
+    expect(view.show).toHaveBeenCalledWith(false);
+    expect(sidebarPosts(view).at(-1)).toEqual({ type: 'showModal', payload: { modal: 'renameBranch', branchName: 'topic' } });
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith('graphx.graphView.focus');
+    expect((MainPanel as unknown as { pendingModal: unknown }).pendingModal).toBeNull();
+  });
+
+  it('showModalInSidebar switches a sidebar graph on another repo first', async () => {
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    const sidebar = MainPanel.sidebarView!;
+    let switched!: () => void;
+    const switchRepo = vi.spyOn(sidebar, 'switchRepo').mockReturnValue(new Promise<void>(r => { switched = r; }));
+    MainPanel.showModalInSidebar('/repo-b', { modal: 'deleteBranch', branchName: 'topic' });
+    expect(switchRepo).toHaveBeenCalledWith('/repo-b');
+    expect(sidebarPosts(view).some(m => m.type === 'showModal')).toBe(false);
+    switched();
+    await new Promise(r => setTimeout(r, 0));
+    expect(sidebarPosts(view).filter(m => m.type === 'showModal')).toEqual([{ type: 'showModal', payload: { modal: 'deleteBranch', branchName: 'topic' } }]);
+  });
+
+  it('showModalInSidebar shows a graph view not created yet and opens the dialog once it has loaded', async () => {
+    const vscode = await import('vscode');
+    MainPanel.showModalInSidebar('/repo', { modal: 'createBranch' });
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('graphx.graphView.focus');
+    const view = makeView();
+    MainPanel.resolveSidebarView(view as never, extUri, '/repo');
+    await dispatch({ type: 'getBranches' });
+    const modals = () => sidebarPosts(view).filter(m => m.type === 'showModal');
+    expect(modals()).toEqual([{ type: 'showModal', payload: { modal: 'createBranch' } }]);
+    // The branch list reaches the webview first (Merge reads the current branch from it).
+    const posts = sidebarPosts(view).map(m => m.type);
+    expect(posts.indexOf('branchData')).toBeLessThan(posts.indexOf('showModal'));
+    // Consumed: a later load does not open it again.
+    await dispatch({ type: 'getBranches' });
+    expect(modals()).toHaveLength(1);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseLog, parseStatusPorcelainZ, parseRefs, parseBranches, parseTags, parseRemotes, parseStashList, parseDiff, parseWorktreeList, parseLfsFiles, parseLfsLocks, splitUpstreamRef, mapSignatureStatus, parseBisectCulprit, parseShortStat } from '../git-parser';
+import { parseLog, parseStatusPorcelainZ, parseRefs, parseBranches, parseTags, parseRemotes, parseStashList, parseDiff, parseWorktreeList, parseLfsFiles, parseLfsLocks, splitUpstreamRef, mapSignatureStatus, parseBisectCulprit } from '../git-parser';
 
 
 describe('parseLog', () => {
@@ -662,18 +662,5 @@ describe('parseBisectCulprit', () => {
 
   it('returns null while the bisect is still running', () => {
     expect(parseBisectCulprit(`# bad: [${sha}] introduce bug\ngit bisect bad ${sha}\n`)).toBeNull();
-  });
-});
-
-describe('parseShortStat', () => {
-  it('reads files, insertions and deletions, singular or plural', () => {
-    expect(parseShortStat(' 3 files changed, 10 insertions(+), 2 deletions(-)\n')).toEqual({ files: 3, additions: 10, deletions: 2 });
-    expect(parseShortStat(' 1 file changed, 1 insertion(+), 1 deletion(-)\n')).toEqual({ files: 1, additions: 1, deletions: 1 });
-  });
-
-  it('treats a missing count as zero, and no output as no change', () => {
-    expect(parseShortStat(' 2 files changed, 4 deletions(-)\n')).toEqual({ files: 2, additions: 0, deletions: 4 });
-    expect(parseShortStat(' 1 file changed, 7 insertions(+)\n')).toEqual({ files: 1, additions: 7, deletions: 0 });
-    expect(parseShortStat('')).toEqual({ files: 0, additions: 0, deletions: 0 });
   });
 });

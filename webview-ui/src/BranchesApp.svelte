@@ -48,6 +48,9 @@
   import { pickerItems, refSections } from './lib/ref-picker';
   import { uiPrefs } from './lib/stores/uiPrefs.svelte';
   import { onAnyMessage, type HostMessage } from './lib/host';
+  import { branchCreatorStore } from './lib/stores/branch-creators.svelte';
+  import { avatarStore } from './lib/stores/avatars.svelte';
+  import BranchAuthor from './components/common/BranchAuthor.svelte';
 
   interface CompareState {
     id: number;
@@ -415,6 +418,15 @@
         case 'laneColors':
           laneColors = msg.payload.colors ?? {};
           break;
+        case 'branchCreators':
+          branchCreatorStore.set(msg.payload.creators ?? {});
+          break;
+        case 'setAvatarMode':
+          avatarStore.setMode(msg.payload.mode);
+          break;
+        case 'avatarData':
+          for (const { email, dataUri } of msg.payload.avatars) avatarStore.receive(email, dataUri, msg.payload.mode);
+          break;
         case 'pickCompare':
           if (!compare) openComparePicker(msg.payload.base);
           break;
@@ -569,6 +581,11 @@
             >
               <i class="codicon codicon-link-external"></i>
             </button>
+          {/if}
+          <!-- Last, so the pictures line up at the right edge whatever comes before (counts, buttons). -->
+          {#if node.kind === 'branch'}
+            {@const creator = branchCreatorStore.of(node.branch)}
+            {#if creator}<BranchAuthor {creator} />{/if}
           {/if}
         </div>
       {/snippet}

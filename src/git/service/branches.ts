@@ -1,6 +1,10 @@
 // Branch changes: checkout, create, delete, rename, merge, reset, upstream.
 // GitService methods, installed on its prototype by git-service.ts; `this` is the service.
 import type { GitService } from '../git-service';
+import type { BranchCreator } from '../types';
+import {
+  addWalkedCommit, BRANCH_TIPS_FORMAT, computeBranchCreators, CREATOR_LOG_FORMAT, creatorBaseRefs, parseBranchTips, type WalkedCommit,
+} from '../branch-creators';
 
 /** Where a fast-forward runs: see `fastForwardPlan`. */
 export type FastForwardPlace = { kind: 'ref' } | { kind: 'here' } | { kind: 'worktree'; path: string };
@@ -12,6 +16,32 @@ export type FastForwardPlan =
   | { ok: false; reason: 'missingWorktree'; upstream: string; path: string };
 
 export const branchesMethods = {
+  /**
+   * Who each branch (local and remote, by full ref) is attributed to, see
+   * BranchCreator: one for-each-ref for the tips and their authors, then one
+   * first-parent `git log` from every tip, without the default branch's
+   * history, streamed (tips and bases go in on stdin, so any number of
+   * branches fits). Background priority: nothing waits on it. Without a
+   * known default branch every branch gets its tip's author.
+   */
+  async branchCreators(this: GitService): Promise<Record<string, BranchCreator>> {
+    const tips = parseBranchTips(await this.exec(
+      ['for-each-ref', `--format=${BRANCH_TIPS_FORMAT}`, 'refs/heads', 'refs/remotes'],
+      { priority: 'background' },
+    ));
+    const bases = creatorBaseRefs(tips);
+    const commits = new Map<string, WalkedCommit>();
+    if (bases.length > 0) {
+      const hashOf = new Map(tips.map(t => [t.ref, t.hash]));
+      const starts = [...new Set(tips.filter(t => !t.symref).map(t => t.hash))];
+      const stdin = [...starts, ...bases.map(r => `^${hashOf.get(r)}`)].join('\n') + '\n';
+      for await (const line of this.execRecords(['log', '--first-parent', '--no-show-signature', `--format=${CREATOR_LOG_FORMAT}`, '--stdin'], '\n', { stdin, priority: 'background' })) {
+        addWalkedCommit(commits, line.toString('utf8'));
+      }
+    }
+    return computeBranchCreators(tips, commits);
+  },
+
   async checkout(this: GitService, ref: string, options?: { force?: boolean; merge?: boolean }): Promise<void> {
     this.assertSafeRef(ref, 'checkout');
     const args = ['checkout'];

@@ -23,6 +23,7 @@ import { registerBranchCompare } from './views/branch-compare';
 import { changeNavigator } from './services/change-navigator';
 import { fastForwardBranch } from './features/fast-forward-branch';
 import { isInsidePath } from './utils/path';
+import type { ShowModalPayload } from '@shared/protocol/messages';
 
 /** Fallback for `context.extension.id` (publisher.name in package.json). */
 const EXTENSION_ID = 'mindomo.graphx';
@@ -544,6 +545,10 @@ export function activate(context: vscode.ExtensionContext) {
     }).catch(() => {});
   }
 
+  // The branch dialogs open in the Source Control panel's graph, beside the
+  // Branches view and the picker they are run from, not in the editor graph.
+  const showBranchDialog = (payload: ShowModalPayload) => MainPanel.showModalInSidebar(activeRepoPath, payload);
+
   context.subscriptions.push(
     vscode.commands.registerCommand('graphx.open', async (sourceControl?: vscode.SourceControl) => {
       // Without git the graph can only show errors; explain instead.
@@ -600,20 +605,20 @@ export function activate(context: vscode.ExtensionContext) {
       if (branchItem?.branch) {
         const ref = branchItem.branch.name; // e.g. origin/main
         const localName = remoteBranchParts(branchItem.branch).branch;
-        MainPanel.showModalWithPanel(context.extensionUri, { modal: 'checkoutRemote', remoteName: ref, localName });
+        showBranchDialog({ modal: 'checkoutRemote', remoteName: ref, localName });
       }
     }),
     vscode.commands.registerCommand('graphx.deleteRemoteBranch', (branchItem) => {
       const branch = branchItem?.branch;
       if (branch?.name) {
         const { remote, branch: name } = remoteBranchParts(branch);
-        MainPanel.showModalWithPanel(context.extensionUri, { modal: 'deleteRemoteBranch', remote, name });
+        showBranchDialog({ modal: 'deleteRemoteBranch', remote, name });
       }
     }),
     vscode.commands.registerCommand('graphx.mergeBranch', (branchItem) => {
       const branchName = branchItem?.branch?.name;
       if (branchName) {
-        MainPanel.showModalWithPanel(context.extensionUri, { modal: 'mergeBranch', branchName });
+        showBranchDialog({ modal: 'mergeBranch', branchName });
       }
     }),
     vscode.commands.registerCommand('graphx.fastForwardBranch', async (branchItem) => {
@@ -636,7 +641,7 @@ export function activate(context: vscode.ExtensionContext) {
       MainPanel.showModalWithPanel(context.extensionUri, { modal: 'stashPop', index, message: stashItem.stash.message || `stash@{${index}}` });
     }),
     vscode.commands.registerCommand('graphx.createBranch', () => {
-      MainPanel.showModalWithPanel(context.extensionUri, { modal: 'createBranch' });
+      showBranchDialog({ modal: 'createBranch' });
     }),
     vscode.commands.registerCommand('graphx.stashSave', () => {
       MainPanel.showModalWithPanel(context.extensionUri, { modal: 'stashSave' });
@@ -668,13 +673,13 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('graphx.deleteBranch', (branchItem) => {
       const branchName = branchItem?.branch?.name;
       if (branchName) {
-        MainPanel.showModalWithPanel(context.extensionUri, { modal: 'deleteBranch', branchName });
+        showBranchDialog({ modal: 'deleteBranch', branchName });
       }
     }),
     vscode.commands.registerCommand('graphx.renameBranch', (branchItem) => {
       const oldName = branchItem?.branch?.name;
       if (oldName) {
-        MainPanel.showModalWithPanel(context.extensionUri, { modal: 'renameBranch', branchName: oldName });
+        showBranchDialog({ modal: 'renameBranch', branchName: oldName });
       }
     }),
     vscode.commands.registerCommand('graphx.deleteTag', (tagItem) => {
@@ -755,13 +760,13 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('graphx.checkoutRemoteBranchExplicit', (branch) => {
       if (branch) {
         const localName = remoteBranchParts(branch).branch;
-        MainPanel.showModalWithPanel(context.extensionUri, { modal: 'checkoutRemote', remoteName: branch.name, localName });
+        showBranchDialog({ modal: 'checkoutRemote', remoteName: branch.name, localName });
       }
     }),
     vscode.commands.registerCommand('graphx.deleteRemoteBranchExplicit', (branch) => {
       if (branch) {
         const { remote, branch: branchName } = remoteBranchParts(branch);
-        MainPanel.showModalWithPanel(context.extensionUri, { modal: 'deleteRemoteBranch', remote, name: branchName });
+        showBranchDialog({ modal: 'deleteRemoteBranch', remote, name: branchName });
       }
     }),
     vscode.commands.registerCommand('graphx.openWorktree', openWorktree),

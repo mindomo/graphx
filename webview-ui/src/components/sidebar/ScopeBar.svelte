@@ -1,9 +1,12 @@
 <script lang="ts">
   /**
-   * The sidebar graph's scope bar: a picker for what the graph shows (This
-   * branch: the checked-out branch and its upstream, the default; All
-   * branches; or any one branch or tag) and the commits waiting to pull (↓)
-   * and push (↑). The picker lists the branches by group, filterable, with
+   * The sidebar graph's scope bar: one control in two halves, the checked-out
+   * branch ("✓ dev", filled like its label in the graph; a click goes back to
+   * it when the graph shows something else) and "showing <what>", the picker
+   * for what the graph shows (This branch: the checked-out branch and its
+   * upstream, the default, named by the branch alone; All branches; or any one
+   * branch or tag; blue when it is not the checked-out branch), then the
+   * commits waiting to pull (↓) and push (↑). The picker lists the branches by group, filterable, with
    * their lane colour and ahead/behind counts: click shows one, double-click
    * checks it out, ⇄ compares it with the current branch, right-click opens
    * the branch menu (the Branches view's). Above them, when there are linked
@@ -33,6 +36,7 @@
   import { bringIn, bringInItems, bringInTooltip, integrator, upstreamSync, upstreamTipHash } from '../../lib/upstream-sync.svelte';
   import { uiPrefs } from '../../lib/stores/uiPrefs.svelte';
   import { modalStore } from '../../lib/stores/modals.svelte';
+  import { branchCreatorStore } from '../../lib/stores/branch-creators.svelte';
 
   let { onJump, onCompare }: {
     /** Select and scroll to a commit (a count chip: the newest commit it counts). */
@@ -49,9 +53,26 @@
   // What "This branch" stands for: the checked-out branch, or HEAD's short hash when detached.
   const headName = $derived(current?.name ?? (branchStore.head.detached && branchStore.head.hash ? branchStore.head.hash.slice(0, 7) : ''));
 
+  /** The graph shows something other than the checked-out branch (the "showing" half turns blue). */
+  const laneColors = $derived(refLaneColors(commitStore.commits, commitStore.dots, graphColorsStore.palette));
+
+  /** The checked-out branch's lane colour in the graph; kept while the graph shows
+   *  something without it (another branch), so its half doesn't change colour. */
+  let checkedOutColor = $state<string | undefined>();
+  let checkedOutColorOf = '';
+  $effect(() => {
+    const name = current?.name ?? '';
+    const color = name ? laneColors[name] : undefined;
+    if (color) checkedOutColor = color;
+    else if (name !== checkedOutColorOf) checkedOutColor = undefined;
+    checkedOutColorOf = name;
+  });
+
+  const elsewhere = $derived(!!headName && focus !== CURRENT_BRANCH_FOCUS && !(current && focus === `refs/heads/${current.name}`));
+
   function scopeLabel(ref: string | null): string {
-    if (ref === CURRENT_BRANCH_FOCUS) return t('scope.thisBranch');
-    if (ref === null) return t('scope.allBranches');
+    if (ref === CURRENT_BRANCH_FOCUS) return headName || t('scope.thisBranch');
+    if (ref === null) return t('scope.showingAll');
     // A detached worktree's history starts at its commit.
     if (/^[0-9a-f]{40}$/.test(ref)) return ref.slice(0, 7);
     return branchRefLabel(ref).replace(/^refs\/tags\//, '');
@@ -85,20 +106,28 @@
 
   // ---- Picker ----
   /** Under the bar, across the view. */
-  const PLACEMENT = 'top: 27px; left: 4px; right: 4px; max-height: min(420px, 70vh);';
+  const PLACEMENT = 'top: 31px; left: 4px; right: 4px; max-height: min(420px, 70vh);';
   let open = $state(false);
   /** Compare Branches' "compare with" pick: the branch to compare (else the scope pick). */
   let compareBase = $state<string | null>(null);
   let buttonEl = $state<HTMLButtonElement>();
+  /** Both halves: a press on either one toggles the picker itself, so the picker ignores it. */
+  let controlEl = $state<HTMLDivElement>();
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
   const collapsedOf = (key: string) => uiPrefs.pickerGroups[key];
+
+  // The pictures of who each branch is attributed to, asked for while the
+  // picker is open (again when the branches change).
+  $effect(() => {
+    if (open) branchCreatorStore.load(branchStore.branches);
+  });
 
   function refSource(exclude?: string): RefSource {
     return {
       branches: branchStore.branches,
       tags: branchStore.tags.map(tg => tg.name),
-      colors: refLaneColors(commitStore.commits, commitStore.dots, graphColorsStore.palette),
+      colors: laneColors,
       worktreeOf: name => branchStore.worktreeOf(name)?.path,
       upstream: current?.upstream,
       exclude,
@@ -200,6 +229,13 @@
     commitStore.focusOnBranch(item.value);
   }
 
+  /** The checked-out half: back to the checked-out branch, or the picker when the graph already shows it. */
+  function onCapClick() {
+    if (elsewhere) { close(false); commitStore.focusOnBranch(CURRENT_BRANCH_FOCUS); }
+    else if (open) close();
+    else openPicker();
+  }
+
   /** Compare Branches with the picked ref (or a typed revision); the files show in the Branches view. */
   function compareWith(name: string) {
     const base = compareBase;
@@ -234,23 +270,29 @@
 </script>
 
 <div class="scope-bar">
-  <button
-    bind:this={buttonEl}
-    class="scope-button"
-    aria-haspopup="dialog"
-    aria-expanded={open}
-    onclick={() => (open ? close() : openPicker())}
-    use:tooltip={t('scope.pickerTooltip')}
-  >
-    <i class="codicon codicon-git-branch scope-icon"></i>
-    {#if focus === CURRENT_BRANCH_FOCUS && headName}
-      <span class="scope-kind">{t('scope.thisBranchPrefix')}</span>
-      <span class="scope-label scope-name">{headName}</span>
-    {:else}
-      <span class="scope-label">{scopeLabel(focus)}</span>
+  <!-- One control, two halves: the checked-out branch, then what the graph shows (the picker). -->
+  <div class="scope-control" class:elsewhere style:--checked-out={checkedOutColor} bind:this={controlEl}>
+    {#if headName}
+      <button
+        class="scope-cap"
+        onclick={onCapClick}
+        use:tooltip={elsewhere ? t('scope.checkedOutBack', { name: headName }) : t('scope.checkedOut', { name: headName })}
+        aria-label={elsewhere ? t('scope.checkedOutBack', { name: headName }) : t('scope.checkedOut', { name: headName })}
+      ><span class="cap-check" aria-hidden="true">✓</span><span class="cap-name">{headName}</span></button>
     {/if}
-    <i class="codicon codicon-chevron-down"></i>
-  </button>
+    <button
+      bind:this={buttonEl}
+      class="scope-button"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      onclick={() => (open ? close() : openPicker())}
+      use:tooltip={t('scope.pickerTooltip')}
+    >
+      <span class="scope-kind">{t('scope.showing')}</span>
+      <span class="scope-label scope-name">{scopeLabel(focus)}</span>
+      <i class="codicon codicon-chevron-down"></i>
+    </button>
+  </div>
   <span class="spacer"></span>
   {#if current && current.behind > 0}
     <button
@@ -291,7 +333,7 @@
           onSubmitText={compareWith}
           onToggleGroup={(key, collapsed) => uiPrefs.setPickerGroupCollapsed(key, collapsed)}
           onClose={close}
-          ignore={buttonEl}
+          ignore={controlEl}
         />
       {:else}
         <RefPicker
@@ -310,7 +352,7 @@
           menuFor={scopeMenu}
           onToggleGroup={(key, collapsed) => uiPrefs.setPickerGroupCollapsed(key, collapsed)}
           onClose={close}
-          ignore={buttonEl}
+          ignore={controlEl}
         />
       {/if}
     {/key}
@@ -328,33 +370,82 @@
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
-    height: 28px;
-    padding: 0 8px 0 6px;
+    box-sizing: border-box;
+    height: 32px;
+    /* The control lines up with the view header's chevron, and clears the line under it. */
+    padding: 2px 8px 4px 13px;
     font-size: 12px;
     border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, rgba(128, 128, 128, 0.2));
   }
 
-  .scope-button {
+  /* One box, two halves: the checked-out branch (filled like its label in the
+     graph) and what the graph shows. When it shows something else, the box and
+     the "showing" half turn blue. */
+  .scope-control {
+    --elsewhere: var(--vscode-textLink-foreground, #3794ff);
     display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    align-items: stretch;
     min-width: 0;
-    max-width: 70%;
+    max-width: 80%;
     height: 22px;
-    padding: 0 3px 0 6px;
+    box-sizing: border-box;
     background: var(--vscode-dropdown-background, transparent);
     color: var(--vscode-dropdown-foreground, inherit);
     border: 1px solid var(--vscode-dropdown-border, rgba(128, 128, 128, 0.35));
     border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .scope-control.elsewhere { border-color: var(--elsewhere); }
+
+  .scope-cap,
+  .scope-button {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    margin: 0;
+    background: transparent;
+    color: inherit;
+    border: none;
+    border-radius: 0;
     font: inherit;
     cursor: pointer;
   }
 
+  .scope-cap {
+    flex-shrink: 1;
+    max-width: 45%;
+    gap: 3px;
+    padding: 0 7px 0 5px;
+    /* Its lane colour in the graph (set on .scope-control), like its label there. */
+    background: color-mix(in srgb, var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)) 55%, transparent);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .scope-cap:hover { background: color-mix(in srgb, var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)) 68%, transparent); }
+  /* The same ✓ (U+2713, text) as the view's own header, "Graphx  ✓ dev". */
+  .cap-check { flex-shrink: 0; }
+  .cap-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .scope-button {
+    flex: 1 1 auto;
+    gap: 4px;
+    padding: 0 3px 0 6px;
+  }
+
+  .scope-control.elsewhere .scope-button {
+    background: color-mix(in srgb, var(--elsewhere) 16%, transparent);
+  }
+
+  .scope-cap:focus-visible,
   .scope-button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-  .scope-icon { color: var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0); }
   .scope-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scope-kind { flex-shrink: 0; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .scope-name { font-weight: 600; }
+
+  :global(body.vscode-light) .scope-cap { background: color-mix(in srgb, var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)) 70%, #fff); color: #000; }
+  :global(body.vscode-high-contrast) .scope-cap { background: transparent; color: inherit; border-right: 1px solid var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)); }
   .spacer { flex: 1; }
 
   .chip-spin { font-size: 11px; margin-right: 2px; }

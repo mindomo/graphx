@@ -69,6 +69,20 @@ export interface BranchInfo {
   hash: string;
 }
 
+/**
+ * Who a branch is attributed to (git records no branch creator): the author
+ * of the oldest commit only that branch has, following its first parents down
+ * to the default branch (`first`); a branch with no commits of its own (new,
+ * merged, the default branch itself) has its tip commit's author (`tip`).
+ * `date`: that commit's author date, unix seconds.
+ */
+export interface BranchCreator {
+  name: string;
+  email: string;
+  date: number;
+  source: 'first' | 'tip';
+}
+
 export interface RemoteInfo {
   name: string;
   fetchUrl: string;
@@ -165,13 +179,6 @@ export type CompareMode = 'three-dot' | 'two-dot';
 
 /** Lines one file gained and lost (`git diff --numstat`). */
 export interface LineStat {
-  additions: number;
-  deletions: number;
-}
-
-/** Size of a commit's change, as `git diff --shortstat` reports it. */
-export interface ShortStat {
-  files: number;
   additions: number;
   deletions: number;
 }

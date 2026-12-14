@@ -1,6 +1,6 @@
 // Every message between the extension host and the webviews, defined once for
 // both sides (request/response calls are in rpc.ts). Types only.
-import type { BranchData, DiffData, Commit, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, ShortStat, LineStat, BranchInfo, RemoteInfo, WorktreeInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
+import type { BranchData, DiffData, Commit, CommitSignature, SignatureStatus, UserDetails, UserConfigScope, LineStat, BranchInfo, BranchCreator, RemoteInfo, WorktreeInfo, ChangedFile, FlowConfig, FlowBranches, FlowStatus, InteractiveRebaseMode } from '../model/git';
 import type { AuthorFilter, CommitGraphData } from '../model/graph';
 import type { GraphAppendData } from '../graph/append';
 import type { FileIconTheme, LanguageMaps, SyntaxTheme, ThemeKind } from '../model/theme';
@@ -116,7 +116,6 @@ export type WebviewMessage =
   | { type: 'getActivityLog' }
   | { type: 'getReflog'; payload?: { ref?: string; limit?: number } }
   | { type: 'revealCommitInGraph'; payload: { hash: string } }
-  | { type: 'getCommitStats'; payload: { hash: string } }
   | { type: 'getCommitFileStats'; payload: { hash: string } }
   | { type: 'bisectStart'; payload: { bad?: string; good?: string } }
   | { type: 'bisectGood'; payload: { ref?: string } }
@@ -212,7 +211,6 @@ export type ExtensionMessage =
   | { type: 'setHomeDir'; payload: { homeDir: string } }
   // The active diff editor's right side: repo-relative path (lowercased) and its revision (null = working tree).
   | { type: 'activeDiff'; payload: { path: string; ref: string | null } }
-  | { type: 'commitStats'; payload: { hash: string; stats: ShortStat | null } }
   // Lines added/removed per file path (null = binary); stats null = could not be read.
   | { type: 'commitFileStats'; payload: { hash: string; stats: Record<string, LineStat | null> | null } }
   /** A picture in the avatar folder changed: re-request the avatars shown. */
@@ -298,7 +296,9 @@ export type BranchesViewMessage =
   | { type: 'compareBack' }
   | { type: 'setCompareViewMode'; payload: { mode: 'tree' | 'list' } }
   /** Compare Branches with the ref picked in the view's own picker. */
-  | { type: 'compareRefs'; payload: { base: string; compare: string } };
+  | { type: 'compareRefs'; payload: { base: string; compare: string } }
+  /** The branch authors' avatars asked for while rendering, batched (lib/stores/avatars.svelte.ts). */
+  | { type: 'getAvatars'; payload: { emails: string[] } };
 
 /** Commands the Branches view's right-click menus run (without the `graphx.` prefix). */
 export type BranchViewCommand =
@@ -336,6 +336,9 @@ export type BranchesHostMessage =
   | { type: 'branches'; payload: BranchesViewData }
   /** The sidebar graph's lane colour of each branch it shows, by `branchLabel`. */
   | { type: 'laneColors'; payload: { colors: Record<string, string> } }
+  /** Who each branch is attributed to, by full ref (follows `branches`: a background walk). */
+  | { type: 'branchCreators'; payload: { creators: Record<string, BranchCreator> } }
+  | Extract<ExtensionMessage, { type: 'avatarData' | 'setAvatarMode' }>
   | { type: 'compare'; payload: CompareViewState | null }
   /** Open the view's branch picker to pick what to compare `base` with. */
   | { type: 'pickCompare'; payload: { base: string } }

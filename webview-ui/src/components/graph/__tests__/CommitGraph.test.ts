@@ -1690,78 +1690,17 @@ describe('CommitGraph compact layout (sidebar)', () => {
     expect(container.textContent).toContain('second');
   });
 
-  it('shows a commit’s details card after resting on it for a second', async () => {
+  it('shows no commit details when resting on a commit (they are in the panel a click opens)', async () => {
     setupTwo();
     vi.useFakeTimers();
     try {
       const { container } = render(CommitGraph, { compact: true });
-      await tick();
-      const content = container.querySelector<HTMLElement>('.scroll-content')!;
-      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
-      vi.advanceTimersByTime(900);
-      await tick();
-      expect(document.querySelector('.commit-hover-panel')).toBeNull();
-      await fireEvent.pointerMove(content, { clientX: 30, clientY: 6 }); // same row: the wait carries on
-      vi.advanceTimersByTime(150);
-      await tick();
-      expect(document.querySelector('.commit-hover-panel')!.textContent).toContain('second');
-
-      await fireEvent.pointerLeave(content);
-      expect(document.querySelector('.commit-hover-panel')).toBeNull();
-
-      // Moving to another row restarts the wait; a click cancels it.
-      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
-      vi.advanceTimersByTime(500);
-      await fireEvent.pointerDown(content);
-      vi.advanceTimersByTime(1000);
-      await tick();
-      expect(document.querySelector('.commit-hover-panel')).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps the hover panel while the pointer moves into it and back, and closes it when leaving both', async () => {
-    setupTwo();
-    vi.useFakeTimers();
-    try {
-      const { container } = render(CommitGraph, { compact: true });
-      await tick();
-      const content = container.querySelector<HTMLElement>('.scroll-content')!;
-      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
-      vi.advanceTimersByTime(1000);
-      await tick();
-      const panel = document.querySelector<HTMLElement>('.commit-hover-panel')!;
-      expect(panel).not.toBeNull();
-
-      await fireEvent.pointerLeave(content, { relatedTarget: panel });
-      expect(document.querySelector('.commit-hover-panel')).not.toBeNull();
-      await fireEvent.mouseLeave(panel, { relatedTarget: content });
-      expect(document.querySelector('.commit-hover-panel')).not.toBeNull();
-      // Back on the same row: still the same panel, no new wait.
-      await fireEvent.pointerMove(content, { clientX: 20, clientY: 5 });
-      await tick();
-      expect(document.querySelector('.commit-hover-panel')).toBe(panel);
-
-      await fireEvent.pointerLeave(content, { relatedTarget: panel });
-      await fireEvent.mouseLeave(panel, { relatedTarget: document.body });
-      await tick();
-      expect(document.querySelector('.commit-hover-panel')).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('the full layout shows no hover card (it has the details panel)', async () => {
-    setupTwo();
-    vi.useFakeTimers();
-    try {
-      const { container } = render(CommitGraph, {});
       await tick();
       await fireEvent.pointerMove(container.querySelector<HTMLElement>('.scroll-content')!, { clientX: 20, clientY: 5 });
-      vi.advanceTimersByTime(1500);
+      vi.advanceTimersByTime(3000);
       await tick();
       expect(document.querySelector('.commit-hover-panel')).toBeNull();
+      expect(document.querySelector('.hover-card')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

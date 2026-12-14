@@ -1,5 +1,5 @@
 import { LOG_RECORD_SEP } from './log-format';
-import type { Commit, Ref, SignatureStatus, BranchInfo, TagInfo, RemoteInfo, StashEntry, DiffData, DiffHunk, WorktreeInfo, ShortStat, LineStat } from './types';
+import type { Commit, Ref, SignatureStatus, BranchInfo, TagInfo, RemoteInfo, StashEntry, DiffData, DiffHunk, WorktreeInfo, LineStat } from './types';
 
 /** Map git's `%G?` signature verification code to our 3-state enum.
  *  `G` = valid signature → good; `N` = no signature → none; everything else
@@ -681,19 +681,6 @@ function unescapeGitPath(p: string): string {
 export function parseBisectCulprit(log: string): { sha: string; subject: string } | null {
   const m = log.match(/^# first (?:'[^'\n]+'|\S+) commit: \[([0-9a-f]{7,64})\] ?(.*)$/m);
   return m ? { sha: m[1], subject: m[2] } : null;
-}
-
-/**
- * `git diff --shortstat` output, e.g. ` 3 files changed, 10 insertions(+), 2 deletions(-)`.
- * Either count is left out when it is zero; no output at all means no change.
- */
-export function parseShortStat(output: string): ShortStat {
-  const count = (word: RegExp) => Number(word.exec(output)?.[1] ?? 0);
-  return {
-    files: count(/(\d+) files? changed/),
-    additions: count(/(\d+) insertions?\(\+\)/),
-    deletions: count(/(\d+) deletions?\(-\)/),
-  };
 }
 
 /**

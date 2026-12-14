@@ -7,9 +7,9 @@ import { join } from 'path';
 import { mapLimit } from '../../utils/map-limit';
 import { getGitBinaryPath } from '../git-binary';
 import { GitError } from '../git-error';
-import { parseStatusPorcelainZ, parseDiff, parseShortStat, parseNumstatZ } from '../git-parser';
+import { parseStatusPorcelainZ, parseDiff, parseNumstatZ } from '../git-parser';
 import { decodeContent } from '../text-decoding';
-import type { DiffData, ShortStat, LineStat } from '../types';
+import type { DiffData, LineStat } from '../types';
 
 /** Largest image {@link GitService.getImageBytes} loads. */
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
@@ -90,14 +90,6 @@ export const diffMethods = {
       .then(out => EMPTY_TREE[out.trim()] ?? EMPTY_TREE.sha1)
       .catch(err => { this.emptyTreeRef = null; throw err; });
     return this.emptyTreeRef;
-  },
-
-  /** Files changed and lines added/removed by a commit, against its first
-   *  parent (the empty tree for a root commit), as `git diff --shortstat`. */
-  async commitShortStat(this: GitService, commitHash: string): Promise<ShortStat> {
-    this.assertSafeRef(commitHash, 'commitShortStat');
-    const base = await this.resolveDiffBaseRef(commitHash);
-    return parseShortStat(await this.exec(['diff', '--shortstat', base, commitHash], { silent: true }));
   },
 
   /** Lines added/removed per file between two revisions, keyed by path (null

@@ -66,6 +66,7 @@ vi.mock('../panels/MainPanel', () => ({
     static setGlobalState = vi.fn();
     static createOrShow = vi.fn();
     static showModalWithPanel = vi.fn();
+    static showModalInSidebar = vi.fn();
     static revealInGraph = vi.fn();
     static revealInSidebar = vi.fn();
     static panelViewType = 'graphx';
@@ -299,6 +300,31 @@ describe('activate', () => {
       modal: 'addWorktree',
       defaultPath: nodePath.join('/repos/project-worktrees'),
     });
+  });
+
+  it('opens the branch dialogs in the Graph view on the active repo, not in the editor graph', async () => {
+    H.workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    activate(makeContext());
+    const { MainPanel } = await import('../panels/MainPanel');
+    vi.mocked(MainPanel.showModalWithPanel).mockClear();
+    vi.mocked(MainPanel.showModalInSidebar).mockClear();
+    const local = { branch: { name: 'topic' } };
+    const remote = { branch: { name: 'origin/feature/x', remote: 'origin' } };
+    H.commandHandlers['graphx.createBranch']();
+    H.commandHandlers['graphx.mergeBranch'](local);
+    H.commandHandlers['graphx.renameBranch'](local);
+    H.commandHandlers['graphx.deleteBranch'](local);
+    H.commandHandlers['graphx.checkoutRemoteBranch'](remote);
+    H.commandHandlers['graphx.deleteRemoteBranch'](remote);
+    expect(vi.mocked(MainPanel.showModalInSidebar).mock.calls).toEqual([
+      ['/repo', { modal: 'createBranch' }],
+      ['/repo', { modal: 'mergeBranch', branchName: 'topic' }],
+      ['/repo', { modal: 'renameBranch', branchName: 'topic' }],
+      ['/repo', { modal: 'deleteBranch', branchName: 'topic' }],
+      ['/repo', { modal: 'checkoutRemote', remoteName: 'origin/feature/x', localName: 'feature/x' }],
+      ['/repo', { modal: 'deleteRemoteBranch', remote: 'origin', name: 'feature/x' }],
+    ]);
+    expect(MainPanel.showModalWithPanel).not.toHaveBeenCalled();
   });
 
   it('removeWorktreeInGraphView asks in the Graph view when there is one, else in the editor graph', async () => {

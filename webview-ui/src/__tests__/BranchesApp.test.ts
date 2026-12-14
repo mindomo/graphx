@@ -541,4 +541,38 @@ describe('BranchesApp', () => {
     expect(container.querySelectorAll('.branch-row').length).toBeLessThan(100);
     expect(rowLabels(container).length).toBeGreaterThan(10);
   });
+
+  describe('who each branch is attributed to', () => {
+    it('shows the pushed creators as pictures on branch rows, none while avatars are off', async () => {
+      const { container } = await load();
+      postMsg('setAvatarMode', { mode: 'local' });
+      postMsg('branchCreators', { creators: {
+        'refs/heads/main': { name: 'Ann Lee', email: 'ann@x.com', date: 1700000000, source: 'tip' },
+        'refs/heads/feature/login': { name: 'Bob', email: 'bob@x.com', date: 1700000000, source: 'first' },
+      } });
+      await tick();
+      const author = (id: string) => row(container, id).querySelector('.branch-author');
+      expect(author('local/b:main')!.getAttribute('aria-label')).toMatch(/^Last commit by Ann Lee/);
+      expect(author('local/b:main')!.textContent).toBe('AL');
+      expect(author('local/b:feature/login')!.getAttribute('aria-label')).toMatch(/^Started by Bob/);
+      expect(author('local')).toBeNull();
+      // Last in the row, after the counts and the hover button, so the pictures line up on the right.
+      expect(row(container, 'local/b:feature/login').lastElementChild!.classList.contains('branch-author')).toBe(true);
+      expect(row(container, 'local/b:main').lastElementChild!.classList.contains('branch-author')).toBe(true);
+
+      postMsg('setAvatarMode', { mode: 'off' });
+      await tick();
+      expect(author('local/b:main')).toBeNull();
+      postMsg('setAvatarMode', { mode: 'online' });
+    });
+
+    it('asks the extension for the pictures it shows', async () => {
+      await load();
+      postMsg('setAvatarMode', { mode: 'online' });
+      postMsg('branchCreators', { creators: { 'refs/heads/main': { name: 'Zed', email: 'zed@x.com', date: 1, source: 'tip' } } });
+      await tick();
+      await Promise.resolve();
+      expect(posted().some(m => m.type === 'getAvatars' && (m.payload as { emails: string[] }).emails.includes('zed@x.com'))).toBe(true);
+    });
+  });
 });

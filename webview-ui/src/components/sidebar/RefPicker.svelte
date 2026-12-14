@@ -12,6 +12,8 @@
   import { tooltip } from '../../lib/actions/tooltip';
   import { showable, type PickerItem, type ShowableItem } from '../../lib/ref-picker';
   import ContextMenu, { type MenuItem } from '../common/ContextMenu.svelte';
+  import BranchAuthor from '../common/BranchAuthor.svelte';
+  import { branchCreatorStore } from '../../lib/stores/branch-creators.svelte';
 
   export interface RowButton { icon: string; label: string; action: () => void }
 
@@ -73,6 +75,17 @@
   let inputEl = $state<HTMLInputElement>();
   let pickerEl = $state<HTMLDivElement>();
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
+  // The hint line keeps the tallest height it has had while the picker is
+  // open: a row's hint can wrap to two lines where a group header's fits on
+  // one, and a footer that grew and shrank with the row under the pointer
+  // would move the list under it (hovering the last row, scrolled to the
+  // bottom, flipped between two rows for ever).
+  let hintHeight = $state(0);
+  let hintMinHeight = $state(0);
+  $effect(() => {
+    if (hintHeight > untrack(() => hintMinHeight)) hintMinHeight = hintHeight;
+  });
 
   const items = $derived(build(filter));
   const filtering = $derived(filter.trim() !== '');
@@ -295,6 +308,11 @@
               ondblclick={(e) => e.stopPropagation()}
             ><i class="codicon codicon-{button.icon}"></i></button>
           {/each}
+          <!-- Last, so the pictures line up at the right edge whatever comes before (counts, check, buttons). -->
+          {#if item.kind === 'ref' && item.branch}
+            {@const creator = branchCreatorStore.of(item.branch)}
+            {#if creator}<BranchAuthor {creator} />{/if}
+          {/if}
         </div>
       {/if}
     {/each}
@@ -302,7 +320,7 @@
       <div class="picker-empty">{emptyText(typed)}</div>
     {/if}
   </div>
-  <div class="picker-hint">{hint(items[active], filtering)}</div>
+  <div class="picker-hint" bind:offsetHeight={hintHeight} style:min-height={hintMinHeight ? `${hintMinHeight}px` : undefined}>{hint(items[active], filtering)}</div>
 </div>
 
 {#if menu}
@@ -412,6 +430,8 @@
   .picker-empty { padding: 8px 10px; color: var(--vscode-descriptionForeground); }
 
   .picker-hint {
+    flex-shrink: 0;
+    box-sizing: border-box;
     padding: 4px 10px 5px;
     font-size: 11px;
     color: var(--vscode-descriptionForeground);

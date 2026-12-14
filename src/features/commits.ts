@@ -144,13 +144,6 @@ export function commitsFeature(ctx: FeatureContext) {
       ctx.post({ type: 'commitSignatureData', payload: { hash: message.payload.hash, signature } });
     },
 
-    getCommitStats: async (message) => {
-      // The sidebar hover card's "N files changed, +A, -D" line.
-      const { hash } = message.payload;
-      const stats = await ctx.git.commitShortStat(hash).catch(() => null);
-      ctx.post({ type: 'commitStats', payload: { hash, stats } });
-    },
-
     getCommitFileStats: async (message) => {
       // The sidebar file list's "+A -D" per file, filled in after the list.
       const { hash } = message.payload;

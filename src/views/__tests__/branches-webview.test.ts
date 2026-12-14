@@ -17,7 +17,7 @@ vi.mock('vscode', () => {
     EventEmitter,
     Uri: { file: uri, joinPath: (base: { path: string }, ...parts: string[]) => uri([base.path, ...parts].join('/')) },
     workspace: {
-      getConfiguration: () => ({ get: (_k: string, d: unknown) => d }),
+      getConfiguration: () => ({ get: (_k: string, d: unknown) => d, inspect: () => undefined }),
       onDidChangeConfiguration: () => ({ dispose() {} }),
     },
     window: { activeColorTheme: { kind: 2 }, onDidChangeActiveColorTheme: () => ({ dispose() {} }) },
@@ -104,6 +104,29 @@ describe('BranchesWebview', () => {
     expect(v.ofType('compare')).toEqual([{ type: 'compare', payload: null }]);
     expect(git.branches).toHaveBeenCalledTimes(1); // the prefetched data is reused
     expect(H.executed).toContainEqual(['setContext', 'graphx.currentBranchHasUpstream', true]);
+  });
+
+  it('sends who each branch is attributed to after the branches, again only when it changed', async () => {
+    const git = fakeGit();
+    let creators = { 'refs/heads/main': { name: 'Ann', email: 'ann@x', date: 1, source: 'tip' } };
+    (git as unknown as Record<string, unknown>).branchCreators = vi.fn(async () => creators);
+    const p = new BranchesWebview(extUri, git);
+    const v = fakeView();
+    p.resolveWebviewView(v.view as never);
+    v.send({ type: 'ready' });
+    await flush();
+    await flush();
+    expect(v.ofType('setAvatarMode')).toEqual([{ type: 'setAvatarMode', payload: { mode: 'online' } }]);
+    expect(v.ofType('branchCreators').at(-1)).toEqual({ type: 'branchCreators', payload: { creators } });
+    const sent = v.ofType('branchCreators').length;
+
+    await p.refresh();
+    await flush();
+    expect(v.ofType('branchCreators')).toHaveLength(sent);
+    creators = { 'refs/heads/main': { name: 'Bob', email: 'bob@x', date: 2, source: 'first' } };
+    await p.refresh();
+    await flush();
+    expect(v.ofType('branchCreators').at(-1)).toEqual({ type: 'branchCreators', payload: { creators } });
   });
 
   it('sends the linked worktrees\' branches with the branches', async () => {

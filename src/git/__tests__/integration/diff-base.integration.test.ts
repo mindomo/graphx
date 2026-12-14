@@ -32,14 +32,6 @@ describe('GitService integration — resolveDiffBaseRef', () => {
     expect(base).toBe(emptyTree);
   });
 
-  it('commitShortStat counts files and lines against the first parent, or everything for a root commit', async () => {
-    const root = commit(repo.path, 'root', { 'a.txt': '1\n2\n3\n' });
-    const second = commit(repo.path, 'second', { 'a.txt': '1\nx\n3\n', 'b.txt': 'new\n' });
-
-    expect(await svc.commitShortStat(root)).toEqual({ files: 1, additions: 3, deletions: 0 });
-    expect(await svc.commitShortStat(second)).toEqual({ files: 2, additions: 2, deletions: 1 });
-  });
-
   it('commitNumstat and diffNumstat count lines per file, keyed by path', async () => {
     const root = commit(repo.path, 'root', { 'a.txt': '1\n2\n3\n' });
     const second = commit(repo.path, 'second', { 'a.txt': '1\nx\n3\n', 'b.txt': 'new\n' });

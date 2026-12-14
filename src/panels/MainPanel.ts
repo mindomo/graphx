@@ -19,8 +19,7 @@ import { triggerVSCodeGitAuth } from '../git/vscode-git-bridge';
 import { registry, type RepoHandle } from '../repo/repo-registry';
 import type { RepoChange } from '../repo/repo-state';
 import { ALL_DOMAINS } from '../repo/domains';
-import { AvatarCache } from '../services/avatar-cache';
-import { AvatarFolder } from '../services/avatar-folder';
+import { avatarFolder, resolveAvatars, setAvatarCacheDir } from '../services/avatar-resolver';
 import { resolveGitDirs } from '../services/file-watcher-helpers';
 import { RepoDiscoveryService, RepoInfo } from '../services/repo-discovery';
 import type { ExtensionMessage, WebviewMessage, ModalDefaults, ShowModalPayload } from '@shared/protocol/messages';
@@ -149,8 +148,6 @@ export class MainPanel {
   // Shared across panels in this extension host. The on-disk cache lives under
   // globalStorage so every VS Code window reuses the same avatars instead of
   // each one re-fetching from gravatar.com (issue #38).
-  private static avatarCacheDir: string | undefined = undefined;
-  private static avatarCache: AvatarCache | undefined = undefined;
 
   private readonly panel: GraphHost;
   private readonly extensionUri: vscode.Uri;
@@ -231,7 +228,7 @@ export class MainPanel {
 
   /** Directory for the persistent avatar cache (typically under globalStorage). */
   public static setAvatarCacheDir(dir: string): void {
-    this.avatarCacheDir = dir;
+    setAvatarCacheDir(dir);
   }
 
   private static globalState: vscode.Memento | undefined;
@@ -244,21 +241,6 @@ export class MainPanel {
     return { diffMode: stored.diffMode ?? 'inline', fileViewMode: stored.fileViewMode ?? 'tree', fileSortKey: stored.fileSortKey ?? 'path' };
   }
 
-  private static getAvatarCache(): AvatarCache {
-    if (!this.avatarCache) {
-      this.avatarCache = new AvatarCache(this.avatarCacheDir ?? null);
-    }
-    return this.avatarCache;
-  }
-
-  // Profile pictures in ~/.config/git/avatars (one file per email), shared by
-  // every graph host.
-  private static avatarFolder: AvatarFolder | undefined = undefined;
-  private static getAvatarFolder(): AvatarFolder {
-    if (!this.avatarFolder) this.avatarFolder = new AvatarFolder();
-    return this.avatarFolder;
-  }
-
   /** This webview's last view of the avatar folder; null until first checked. */
   private avatarFolderSignature: string | null = null;
 
@@ -266,7 +248,7 @@ export class MainPanel {
    *  was added, removed or replaced since the last check. */
   private async checkAvatarFolder(): Promise<void> {
     if (readAvatarMode() === 'off') return;
-    const signature = await MainPanel.getAvatarFolder().signature().catch(() => null);
+    const signature = await avatarFolder().signature().catch(() => null);
     if (signature === null) return;
     const previous = this.avatarFolderSignature;
     this.avatarFolderSignature = signature;
@@ -712,8 +694,9 @@ export class MainPanel {
     this.postShowModal({ modal: 'addWorktree', defaultPath, startPoint });
   }
 
+  /** Shows this graph, focused (the dialog takes the keyboard), and opens the dialog in it. */
   public postShowModal(payload: ShowModalPayload): void {
-    this.panel.reveal();
+    this.panel.reveal(false);
     this.post({ type: 'showModal', payload });
   }
 
@@ -782,6 +765,7 @@ export class MainPanel {
     commitBodies: ({ hashes }) => this.commitBodies(hashes),
     searchBodies: ({ query }) => this.searchBodies(query),
     workingLineStats: ({ untracked }) => this.gitService.uncommittedNumstat(untracked),
+    branchCreators: () => this.repo.state.branchCreators(),
   }, msg => this.post(msg), describeError);
 
   /**
@@ -879,6 +863,28 @@ export class MainPanel {
       return;
     }
     MainPanel.pendingSidebarReveal = hash;
+    void vscode.commands.executeCommand('graphx.graphView.focus');
+  }
+
+  private static pendingSidebarModal: ShowModalPayload | null = null;
+
+  /**
+   * Open a dialog in the Source Control panel's graph on `repoPath` (the branch
+   * operations of the Branches view and the sidebar picker), not in the editor
+   * graph. A graph view VS Code has not created yet is shown, and gets the
+   * dialog once its webview has loaded.
+   */
+  public static showModalInSidebar(repoPath: string, payload: ShowModalPayload): void {
+    const sidebar = MainPanel.sidebarView;
+    if (sidebar && !sidebar.disposed) {
+      if (samePath(sidebar.repoPath, repoPath)) {
+        sidebar.postShowModal(payload);
+      } else {
+        void sidebar.switchRepo(repoPath).then(() => sidebar.postShowModal(payload));
+      }
+      return;
+    }
+    MainPanel.pendingSidebarModal = payload;
     void vscode.commands.executeCommand('graphx.graphView.focus');
   }
 
@@ -1094,10 +1100,17 @@ export class MainPanel {
         if (this.panel.kind === 'panel') {
           this.processPendingModal();
           this.processPendingReveal();
-        } else if (MainPanel.pendingSidebarReveal) {
-          const hash = MainPanel.pendingSidebarReveal;
-          MainPanel.pendingSidebarReveal = null;
-          this.revealCommit(hash);
+        } else {
+          if (MainPanel.pendingSidebarReveal) {
+            const hash = MainPanel.pendingSidebarReveal;
+            MainPanel.pendingSidebarReveal = null;
+            this.revealCommit(hash);
+          }
+          if (MainPanel.pendingSidebarModal) {
+            const payload = MainPanel.pendingSidebarModal;
+            MainPanel.pendingSidebarModal = null;
+            this.postShowModal(payload);
+          }
         }
       },
       getRepoList: async () => {
@@ -1158,25 +1171,7 @@ export class MainPanel {
         // drop a slow Gravatar fetch that lands after a switch to local/off.
         const emails = Array.isArray(message.payload?.emails) ? message.payload.emails.filter(e => typeof e === 'string') : [];
         const mode = readAvatarMode();
-        // Answers go out as they resolve, those settling together in one
-        // message: the folder and the cache answer at once, a Gravatar fetch
-        // when it lands (without holding the others back).
-        const ready: Array<{ email: string; dataUri: string | null }> = [];
-        let flushQueued = false;
-        const flush = () => {
-          flushQueued = false;
-          if (ready.length > 0) this.post({ type: 'avatarData', payload: { mode, avatars: ready.splice(0) } });
-        };
-        await Promise.all(emails.map(async email => {
-          // A picture in ~/.config/git/avatars wins in both modes (no network).
-          // null = no picture: the webview draws the person's initials.
-          const fromFolder = mode === 'off' ? null : await MainPanel.getAvatarFolder().get(email).catch(() => null);
-          const dataUri = fromFolder
-            ?? (mode === 'online' ? await MainPanel.getAvatarCache().get(email).catch(() => null) : null);
-          ready.push({ email, dataUri });
-          if (!flushQueued) { flushQueued = true; setImmediate(flush); }
-        }));
-        flush();
+        await resolveAvatars(emails, mode, avatars => this.post({ type: 'avatarData', payload: { mode, avatars } }));
       },
       switchRepo: async (message) => {
         const newPath = message.payload.path;
@@ -1867,8 +1862,9 @@ export class MainPanel {
   }
 
   /**
-   * The sidebar view's header: "Graphx" and the checked-out branch after it (the
-   * commit's short hash when HEAD is detached, nothing on an unborn branch).
+   * The sidebar view's header: "Graphx" and "✓ <checked-out branch>" after it
+   * ("✓ <short hash> (detached)" when HEAD is detached, nothing on an unborn
+   * branch); the ✓ is the mark the graph and the ScopeBar put on it.
    * Read from RepoState's cached refs, so it costs no git process.
    */
   private async updateHeader(): Promise<void> {
@@ -1880,7 +1876,7 @@ export class MainPanel {
       const [branches, head] = await Promise.all([state.branches(), state.head()]);
       label = head.detached
         ? (head.hash ? t('graphHeaderDetached', head.hash.slice(0, 7)) : undefined)
-        : branches.find(b => b.current && !b.remote)?.name;
+        : (name => (name ? t('graphHeaderBranch', name) : undefined))(branches.find(b => b.current && !b.remote)?.name);
     } catch {
       label = undefined;
     }

@@ -74,6 +74,24 @@ describe('SidebarApp', () => {
     expect(laneColors()).toHaveLength(1);
   });
 
+  it('the scope bar fills the checked-out half with the branch’s lane colour, and keeps it while another branch shows', async () => {
+    const { container } = render(SidebarApp);
+    const a = { ...makeCommit('a'.repeat(40), 'tip'), refs: [{ type: 'head', name: 'main' }] } as Commit;
+    postMsg('branchData', {
+      branches: [{ name: 'main', current: true, ahead: 0, behind: 0, hash: a.hash }],
+      tags: [],
+      head: { detached: false, hash: a.hash, branch: 'main' },
+    });
+    postMsg('logData', logData([a], { focusBranch: '@current' }));
+    const color = () => (container.querySelector('.scope-control') as HTMLElement).style.getPropertyValue('--checked-out');
+    await waitFor(() => expect(color()).toMatch(/^#/));
+    const main = color();
+    // The graph now shows another branch, without main: same colour.
+    postMsg('logData', logData([makeCommit('d'.repeat(40), 'other')], { version: 2, focusBranch: 'refs/heads/feature/x' }));
+    await waitFor(() => expect(container.querySelector('.scope-control.elsewhere')).not.toBeNull());
+    expect(color()).toBe(main);
+  });
+
   it('logAppend adds the new rows below the shown ones', async () => {
     const { container } = render(SidebarApp);
     const a = makeCommit('a'.repeat(40), 'first row');
@@ -343,8 +361,11 @@ describe('SidebarApp', () => {
       tags: [{ name: 'v1.0', hash: 'c', isAnnotated: false }],
       head: { detached: false, hash: c.hash, branch: 'main' },
     });
-    // The button names the branch "This branch" stands for.
-    await waitFor(() => expect(container.querySelector('.scope-button')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('This branch: main'));
+    // One control, two halves: the checked-out branch, then what the graph shows (named, without its upstream).
+    const text = (sel: string) => container.querySelector(sel)!.textContent!.replace(/\s+/g, ' ').trim();
+    await waitFor(() => expect(text('.scope-button')).toBe('showing main'));
+    expect(text('.scope-cap')).toBe('✓main'); // the ✓ of the view's own header
+    expect(container.querySelector('.scope-control.elsewhere')).toBeNull();
     // The commits waiting to pull and to push.
     expect(container.querySelector('.count-chip.behind')!.textContent).toBe('↓1');
     expect(container.querySelector('.count-chip.ahead')!.textContent).toBe('↑2');
@@ -394,11 +415,23 @@ describe('SidebarApp', () => {
     await waitFor(() => expect(posted()).toContainEqual(expect.objectContaining({ type: 'getLog', payload: expect.objectContaining({ focusBranch: 'refs/heads/feature/x' }) })));
     expect(container.querySelector('.picker')).toBeNull();
 
+    // Showing another branch: the "showing" half names it, in blue; the checked-out half goes back.
+    commitStore.focusBranch = 'refs/heads/feature/x';
+    await waitFor(() => expect(text('.scope-button')).toBe('showing feature/x'));
+    expect(container.querySelector('.scope-control.elsewhere')).not.toBeNull();
+    expect(container.querySelector('.scope-cap')!.getAttribute('aria-label')).toBe('Checked out: main. Click to show it in the graph');
+    await fireEvent.click(container.querySelector('.scope-cap')!);
+    expect(posted().at(-1)).toEqual({ type: 'getLog', payload: expect.objectContaining({ focusBranch: '@current' }) });
+    expect(container.querySelector('.picker')).toBeNull();
+
     // All branches.
     commitStore.focusBranch = 'refs/heads/feature/x';
     await fireEvent.click(container.querySelector('.scope-button')!);
     await fireEvent.click(getByText('All branches'));
     expect(posted().at(-1)).toEqual({ type: 'getLog', payload: expect.objectContaining({ focusBranch: null }) });
+    commitStore.focusBranch = null;
+    await waitFor(() => expect(text('.scope-button')).toBe('showing all branches'));
+    commitStore.focusBranch = 'refs/heads/feature/x';
 
     // ⇄ compares with the checked-out branch: the files open above the graph.
     await fireEvent.click(container.querySelector('.scope-button')!);
@@ -607,5 +640,36 @@ describe('SidebarApp', () => {
     branchStore.branches = [{ name: 'main', current: true, ahead: 0, behind: 0, hash: 'h' }];
     postMsg('showModal', { modal: 'createBranch' });
     await waitFor(() => expect(modalStore.createBranch.show).toBe(true));
+  });
+});
+
+describe('SidebarApp: who each branch is attributed to, in the picker', () => {
+  it('asks for the branch creators when the picker opens and shows their pictures on branch rows', async () => {
+    const { container } = render(SidebarApp);
+    const c = makeCommit('c'.repeat(40), 'tip');
+    postMsg('logData', logData([c], { focusBranch: '@current' }));
+    postMsg('branchData', {
+      branches: [
+        { name: 'main', current: true, ahead: 0, behind: 0, hash: 'c' },
+        { name: 'feature/x', current: false, ahead: 0, behind: 0, hash: 'd' },
+      ],
+      tags: [],
+      head: { detached: false, hash: c.hash, branch: 'main' },
+    });
+    await waitFor(() => expect(container.querySelector('.scope-button')).not.toBeNull());
+    await fireEvent.click(container.querySelector('.scope-button')!);
+    answerRpc('branchCreators', {
+      'refs/heads/feature/x': { name: 'Bob Builder', email: 'bob@x.com', date: 1700000000, source: 'first' },
+      'refs/heads/main': { name: 'Ann', email: 'ann@x.com', date: 1700000000, source: 'tip' },
+    });
+    const rowOf = (label: string) => [...container.querySelectorAll('.picker-row')].find(r => r.querySelector('.row-label')?.textContent === label)!;
+    await waitFor(() => expect(rowOf('feature/x').querySelector('.branch-author')).not.toBeNull());
+    expect(rowOf('feature/x').querySelector('.branch-author')!.getAttribute('aria-label')).toMatch(/^Started by Bob Builder, .* \(first commit on this branch\)$/);
+    expect(rowOf('main').querySelector('.branch-author')!.getAttribute('aria-label')).toMatch(/^Last commit by Ann, .*no commits of its own/);
+    // Last in the row, after the counts, the check and the buttons.
+    expect(rowOf('feature/x').lastElementChild!.classList.contains('branch-author')).toBe(true);
+    expect(rowOf('main').lastElementChild!.classList.contains('branch-author')).toBe(true);
+    // The mode rows (This branch, All branches) have none.
+    expect(rowOf('All branches').querySelector('.branch-author')).toBeNull();
   });
 });

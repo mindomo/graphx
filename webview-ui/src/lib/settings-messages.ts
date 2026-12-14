@@ -67,9 +67,6 @@ export function applySettingsMessage(msg: { type: string; payload?: any }): bool
     case 'avatarsChanged':
       avatarStore.refreshAll();
       return true;
-    case 'commitStats':
-      commitStatsStore.receive(msg.payload.hash, msg.payload.stats);
-      return true;
     case 'commitFileStats':
       commitStatsStore.receiveFiles(msg.payload.hash, msg.payload.stats);
       return true;

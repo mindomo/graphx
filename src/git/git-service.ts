@@ -354,7 +354,7 @@ export class GitService {
   }
 
   /** `git <args>`'s stdout split on `separator`, as it arrives (not buffered whole). */
-  execRecords(args: string[], separator: string, options?: { priority?: GitPriority; signal?: AbortSignal }): AsyncGenerator<Buffer> {
+  execRecords(args: string[], separator: string, options?: { stdin?: string; priority?: GitPriority; signal?: AbortSignal }): AsyncGenerator<Buffer> {
     return this.runner.records(args, separator, options);
   }
 
