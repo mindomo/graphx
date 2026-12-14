@@ -123,6 +123,11 @@ shows them from the GitHub repository, so the repository must be public.
 ## 5. The clips
 
 Every clip below is in `scripts/record-demos.mjs` (`node scripts/record-demos.mjs <name>`).
+The Source Control clips are cropped to the activity bar and the side bar
+(about 520×730): the README shows them two to a row, where a whole window
+would be too small to read. So they stay inside the side bar: nothing in them
+opens the editor (a click on a file would open its diff there, out of the
+picture).
 Start each with `main` checked out and the Graphx view open in Source Control,
 unless the clip says otherwise; the editor-graph clips use a demo repository
 without Working Changes (`make-demo-repo.mjs --clean`).
@@ -133,7 +138,7 @@ without Working Changes (`make-demo-repo.mjs --clean`).
    blue (to pull), Sam's in orange (to push).
 2. Rest on Ann's picture: her card shows. Rest on a line: its branch lights up.
 3. Click "perf(search): cache the ingredient index": its files open under the
-   row. Click `src/search.ts`: the diff opens in the editor.
+   row.
 4. Press Escape, open the branch picker in the bar above the graph, pick
    **All branches**: every branch, tag and the stash appear.
 
@@ -151,7 +156,7 @@ a checkout).
 
 1. Click the **Working Changes** row: Staged Changes (`src/search.ts`) and
    Changes (`src/recipe.ts`, `notes.md`) open under it, with line counts.
-2. Click `src/recipe.ts`: its diff opens. Switch to the list view.
+2. Switch to the list view.
 3. Click the maximize button: the files fill the view; restore it.
 
 ### `worktrees.gif`: worktrees and the branch picker
@@ -165,7 +170,7 @@ a checkout).
 
 1. Open the branch picker, rest on `feature/shopping-list` and click its ⇄
    button (compare with the current branch).
-2. The changed files show above the graph; click `src/shopping-list.ts`.
+2. The changed files show above the graph.
 
 ### `author.gif`: one person's commits
 

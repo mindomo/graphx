@@ -12,7 +12,9 @@
 
 > Staging, committing, and inline blame use VS Code's built-in Source Control. Graphx focuses on everything else.
 
-![Graphx](resources/main.gif)
+<p align="center">
+  <img src="resources/main.gif" alt="The Graphx view in Source Control: hover cards, a commit's files under its row, all branches" />
+</p>
 
 ---
 
@@ -125,12 +127,13 @@ The full editor graph (`Graphx: Open Graph in Editor`) is still there, with ever
 
 ### Branch & Tag Management
 
-<p>
-  <img src="resources/interactively_rebase.gif" width="49%" />
-  <img src="resources/reset.png" width="49%" />
-</p>
+![Interactive Rebase](resources/interactively_rebase.gif)
 
 ![Drag to Rebase & Merge](resources/drag_merge.gif)
+
+<p>
+  <img src="resources/reset.png" width="49%" />
+</p>
 
 | Feature                  | Description                                                                                           |
 | ------------------------ | ----------------------------------------------------------------------------------------------------- |

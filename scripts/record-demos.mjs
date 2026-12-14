@@ -10,7 +10,8 @@
 // through the DevTools protocol (mouse moves, hovers, clicks, keys, also
 // inside Graphx's webviews), draws its own cursor (the synthetic input doesn't
 // move the real one), records the page with Page.startScreencast, and turns
-// the frames into <out>/<clip>.gif with ffmpeg (and an .mp4 of the take in
+// the frames into <out>/<clip>.gif with ffmpeg (the Source Control clips
+// cropped to the activity bar and side bar, where everything happens) (and an .mp4 of the take in
 // the temporary folder, kept with --keep). The README's screenshots are made
 // the same way (SHOTS below: set up, then <out>/<shot>.png at twice the
 // size, without the cursor). `gifs` names every clip, `shots` every
@@ -577,6 +578,7 @@ const menuItem = text => byText('.context-menu [role="menuitem"]', text);
 const CLIPS = {
   /** The graph in Source Control: incoming/outgoing, hover cards, files in place, All branches. */
   main: {
+    crop: 'sidebar',
     setup: async app => ({ graph: await sourceControlGraph(app) }),
     async run(app, { graph }) {
       await sleep(900);
@@ -594,10 +596,7 @@ const CLIPS = {
       await app.moveTo(row.x, row.y, 700);
       await sleep(450);
       await app.click();
-      await sleep(1200);
-      const file = await graph.point(`document.querySelector('.file-row[data-path="src/search.ts"] .row-main')`);
-      await app.click(file.x, file.y, { ms: 600 });
-      await sleep(2300);
+      await sleep(2600);
       const close = await graph.point(`document.querySelector('button[aria-label="Close (Esc)"]')`);
       await app.click(close.x, close.y, { ms: 700 });
       await sleep(600);
@@ -611,6 +610,7 @@ const CLIPS = {
 
   /** Bringing fetched commits in: the ↓ chip's menu, Rebase. */
   incoming: {
+    crop: 'sidebar',
     setup: async app => ({ graph: await sourceControlGraph(app) }),
     async run(app, { graph }) {
       await sleep(900);
@@ -625,22 +625,20 @@ const CLIPS = {
       await app.click();
       // Done when nothing is left to pull.
       await waitFor('the rebase', () => graph.eval(`!document.querySelector('.count-chip.behind')`), 30_000);
-      await app.moveTo(app.mouse.x + 160, app.mouse.y + 140, 700);
+      await app.moveTo(app.mouse.x - 160, app.mouse.y + 140, 700);
       await sleep(2800);
     },
   },
 
   /** Working Changes opened in place: staged and unstaged files, a diff, maximize. */
   working_changes: {
+    crop: 'sidebar',
     setup: async app => ({ graph: await sourceControlGraph(app) }),
     async run(app, { graph }) {
       await sleep(900);
       const row = await graph.point(`document.querySelector('.wip-label')`);
       await app.click(row.x, row.y, { ms: 900 });
-      await sleep(1800);
-      const file = await graph.point(`document.querySelector('.file-row[data-path="src/recipe.ts"] .row-main')`);
-      await app.click(file.x, file.y, { ms: 700 });
-      await sleep(2200);
+      await sleep(2400);
       const list = await graph.point(`document.querySelector('button[aria-label="View as List"], button[aria-label="View as list"]')`);
       await app.click(list.x, list.y, { ms: 700 });
       await sleep(1300);
@@ -655,6 +653,7 @@ const CLIPS = {
 
   /** Worktrees in the branch picker: another worktree's history, the filter, back. */
   worktrees: {
+    crop: 'sidebar',
     setup: async app => ({ graph: await sourceControlGraph(app) }),
     async run(app, { graph }) {
       await sleep(900);
@@ -680,6 +679,7 @@ const CLIPS = {
 
   /** A branch compared with the current one, from the picker's ⇄ button. */
   compare: {
+    crop: 'sidebar',
     setup: async app => ({ graph: await sourceControlGraph(app) }),
     async run(app, { graph }) {
       await sleep(900);
@@ -691,15 +691,13 @@ const CLIPS = {
       await app.moveTo(compare.x, compare.y, 500);
       await sleep(1200);
       await app.click();
-      await sleep(1800);
-      const file = await graph.point(`document.querySelector('.file-row[data-path="src/shopping-list.ts"] .row-main')`);
-      await app.click(file.x, file.y, { ms: 700 });
-      await sleep(2800);
+      await sleep(3200);
     },
   },
 
   /** Alt+click a picture: only that person's commits. */
   author: {
+    crop: 'sidebar',
     async setup(app) {
       const graph = await sourceControlGraph(app);
       await openPicker(app, graph);
@@ -723,6 +721,7 @@ const CLIPS = {
 
   /** Deleting a merged branch, with its remote copy. */
   delete_branch: {
+    crop: 'sidebar',
     setup: async app => ({ graph: await sourceControlGraph(app) }),
     async run(app, { graph }) {
       await sleep(900);
@@ -964,7 +963,7 @@ for (const [name, shot] of Object.entries(SHOTS)) {
 
 // ---------------------------------------------------------------- frames → GIF
 
-function encode(frames, end, name, mp4) {
+function encode(frames, end, name, mp4, crop) {
   const { list } = frames;
   if (list.length === 0) throw new Error('no frames recorded');
   const dir = dirname(list[0].file);
@@ -980,7 +979,8 @@ function encode(frames, end, name, mp4) {
   const gif = join(OUT, `${name}.gif`);
   const ff = a => execFileSync('ffmpeg', ['-loglevel', 'error', '-y', ...a], { stdio: 'inherit' });
   const even = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
-  ff(['-f', 'concat', '-safe', '0', '-i', concat, '-vf', `fps=30,${even},format=yuv420p`, '-c:v', 'libx264', '-crf', '18', '-movflags', '+faststart', mp4]);
+  const cut = crop ? `crop=${crop.w}:${crop.h}:${crop.x}:${crop.y},` : '';
+  ff(['-f', 'concat', '-safe', '0', '-i', concat, '-vf', `fps=30,${cut}${even},format=yuv420p`, '-c:v', 'libx264', '-crf', '18', '-movflags', '+faststart', mp4]);
   ff(['-i', mp4, '-vf', `fps=12,scale='min(${GIF_WIDTH},iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff:max_colors=256[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`, '-loop', '0', gif]);
   return { mp4, gif };
 }
@@ -1046,13 +1046,20 @@ for (const name of clips) {
       console.log(`[${name}] ${join(OUT, `${name}-setup.png`)}`);
       continue;
     }
-    await app.moveTo(WIDTH * 0.62, HEIGHT * 0.45, 1);
+    // Side bar clips: below the title bar, from the left edge to the side bar's.
+    const crop = clip.crop === 'sidebar' ? await app.wbEval(`(() => {
+      const bar = document.querySelector('.part.sidebar').getBoundingClientRect();
+      const top = Math.round(document.querySelector('.part.titlebar')?.getBoundingClientRect().bottom ?? 0);
+      const even = n => Math.floor(n / 2) * 2;
+      return { x: 0, y: even(top), w: even(bar.right), h: even(${HEIGHT} - top) };
+    })()`) : null;
+    await app.moveTo(crop ? crop.w * 0.7 : WIDTH * 0.62, HEIGHT * 0.45, 1);
     console.log(`[${name}] recording`);
     await app.startRecording(join(dir, 'frames'));
     await clip.run(app, state);
     const { list, end } = await app.stopRecording();
     console.log(`[${name}] ${list.length} frames, encoding`);
-    const { gif, mp4 } = encode({ list }, end, name, join(dir, `${name}.mp4`));
+    const { gif, mp4 } = encode({ list }, end, name, join(dir, `${name}.mp4`), crop);
     console.log(`[${name}] ${gif}${flag('keep') ? `\n[${name}] ${mp4}` : ''}`);
   } catch (err) {
     failed = true;
