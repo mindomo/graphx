@@ -49,6 +49,19 @@ Graphx is a fork of [Git Graph+](https://github.com/the0807/git-graph-plus). Git
 | **Hover Cards** | Resting on a commit shows its author, age, hash, files and lines changed and the whole message; labels, nodes, pictures and lines explain what they are and what a click does |
 | **Graphx Menu** | The Source Control **…** menu has a Graphx submenu: open the graph, compare, fetch/pull/push, create, manage, refresh, show any view, settings |
 
+<p>
+  <img src="resources/incoming.gif" width="49%" alt="Bringing fetched commits in: the ↓ count, then Rebase" />
+  <img src="resources/working_changes.gif" width="49%" alt="Working Changes opened under their row" />
+</p>
+<p>
+  <img src="resources/worktrees.gif" width="49%" alt="Another worktree's history from the branch picker" />
+  <img src="resources/compare.gif" width="49%" alt="A branch compared with the current one" />
+</p>
+<p>
+  <img src="resources/author.gif" width="49%" alt="Alt+click an author's picture to see only their commits" />
+  <img src="resources/delete_branch.gif" width="49%" alt="Deleting a merged branch and its remote copy" />
+</p>
+
 ### In the graph
 
 | Feature | Description |
@@ -84,7 +97,6 @@ The full editor graph (`Graphx: Open Graph in Editor`) is still there, with ever
 ### Commit Graph & History
 
 <p>
-  <img src="resources/simplify.gif" width="49%" />
   <img src="resources/stats.png" width="49%" />
 </p>
 
