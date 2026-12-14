@@ -2,6 +2,7 @@
 // GitService methods, installed on its prototype by git-service.ts; `this` is the service.
 import type { GitService } from '../git-service';
 import { GitError } from '../git-error';
+import type { RemoteBranchMergeState } from '../types';
 
 export const remotesMethods = {
   async fetch(this: GitService, remote?: string, options?: { prune?: boolean }): Promise<string> {
@@ -287,10 +288,62 @@ export const remotesMethods = {
     return this.execWithAuthRetry(['push', r, '--tags'], r);
   },
 
-  async deleteRemoteBranch(this: GitService, name: string, remote?: string): Promise<string> {
+  /**
+   * Deletes `name` on the remote. `expect`: the commit the branch must still
+   * be at there (`--force-with-lease`), so a check made against the
+   * remote-tracking ref can't delete commits pushed since the last fetch; git
+   * then refuses with "stale info".
+   */
+  async deleteRemoteBranch(this: GitService, name: string, remote?: string, options?: { expect?: string }): Promise<string> {
     this.assertSafeRef(name, 'push --delete');
     const r = await this.pushRemoteOr(remote, 'push --delete');
-    return this.execWithAuthRetry(['push', r, '--delete', name], r);
+    const args = ['push'];
+    if (options?.expect) {
+      if (!/^[0-9a-f]{40,64}$/i.test(options.expect)) throw new GitError(`Invalid commit: ${options.expect}`, null, []);
+      args.push(`--force-with-lease=refs/heads/${name}:${options.expect}`);
+    }
+    args.push(r, '--delete', name);
+    return this.execWithAuthRetry(args, r);
+  },
+
+  /**
+   * Whether `<remote>/<name>`'s work is already in `<remote>`'s default
+   * branch, from the remote-tracking refs (no network): its tip in that
+   * branch's history, else `git cherry` (commits merged as other commits with
+   * the same patch, as a rebase merge leaves them). The default branch is
+   * `<remote>/HEAD`, else the first of main / master / trunk / develop on that
+   * remote. Squash merges are not recognised (`unmerged`).
+   */
+  async remoteBranchMergeState(this: GitService, name: string, remote: string): Promise<RemoteBranchMergeState> {
+    this.assertSafeRef(name, 'cherry');
+    this.assertSafeRef(remote, 'cherry');
+    const prefix = `refs/remotes/${remote}/`;
+    const raw = await this.exec(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)', prefix], { priority: 'interactive' });
+    const refs = new Map<string, { hash: string; symref: string }>();
+    for (const line of raw.split('\n')) {
+      const [ref = '', hash = '', symref = ''] = line.split('\0');
+      if (ref.startsWith(prefix) && hash) refs.set(ref, { hash: hash.trim(), symref: symref.trim() });
+    }
+    const ref = prefix + name;
+    const tip = refs.get(ref)?.hash;
+    if (!tip) return { state: 'unknown', reason: 'missing' };
+
+    const headTarget = refs.get(`${prefix}HEAD`)?.symref;
+    const into = headTarget && refs.has(headTarget)
+      ? headTarget
+      : ['main', 'master', 'trunk', 'develop'].map(n => prefix + n).find(r => refs.has(r));
+    if (!into) return { state: 'unknown', reason: 'noDefault', tip };
+    const intoShort = `${remote}/${into.slice(prefix.length)}`;
+    if (into === ref) return { state: 'unknown', reason: 'isDefault', tip, into: intoShort };
+
+    // `git cherry <into> <tip>`: one line per non-merge commit of the branch
+    // that `into` doesn't have, `-` when `into` has one with the same patch.
+    // None at all: the tip is in its history (or what it adds is only merge
+    // commits, which bring nothing of its own).
+    const lines = (await this.exec(['cherry', into, tip], { priority: 'interactive' })).split('\n').map(l => l.trim()).filter(Boolean);
+    const unmerged = lines.filter(l => l.startsWith('+')).length;
+    if (unmerged > 0) return { state: 'unmerged', into: intoShort, tip, unmerged };
+    return { state: lines.length > 0 ? 'equivalent' : 'merged', into: intoShort, tip };
   },
 
   async deleteRemoteTag(this: GitService, name: string, remote?: string): Promise<string> {

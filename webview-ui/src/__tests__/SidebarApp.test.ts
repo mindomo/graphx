@@ -615,6 +615,44 @@ describe('SidebarApp', () => {
     expect(queryByText('4 new commits on origin/main')).toBeTruthy();
   });
 
+  it('showing another branch: its own ↓/↑, and ↓ fast-forwards it without checking it out', async () => {
+    const { container, getByText } = render(SidebarApp);
+    const tip: Commit = { ...makeCommit('f'.repeat(40), 'feature tip'), refs: [{ name: 'feature/x', type: 'branch' }] };
+    const up: Commit = { ...makeCommit('e'.repeat(40), 'incoming', [tip.hash]), refs: [{ name: 'feature/x', type: 'remote-branch', remote: 'origin' }] };
+    postMsg('logData', logData([up, tip], { focusBranch: 'refs/heads/feature/x' }));
+    const branchData = (ahead: number, behind: number) => postMsg('branchData', {
+      branches: [
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 5, behind: 4, hash: 'c' },
+        { name: 'feature/x', current: false, upstream: 'origin/feature/x', ahead, behind, hash: 'f' },
+        { name: 'origin/main', remote: 'origin', current: false, ahead: 0, behind: 0, hash: 'e' },
+        { name: 'origin/feature/x', remote: 'origin', current: false, ahead: 0, behind: 0, hash: 'e' },
+      ],
+      tags: [],
+      head: { detached: false, hash: 'c'.repeat(40), branch: 'main' },
+    });
+    const commands = () => posted().filter(m => m.type === 'runCommand').map(m => m.payload);
+
+    // Only behind: the chips are feature/x's, and a click fast-forwards it (no integrate of main).
+    branchData(0, 2);
+    await waitFor(() => expect(container.querySelector('.count-chip.behind')!.textContent).toBe('↓2'));
+    expect(container.querySelector('.count-chip.ahead')).toBeNull();
+    await fireEvent.click(container.querySelector('.count-chip.behind')!);
+    expect(commands()).toEqual([{ command: 'fastForwardBranch', branch: { name: 'feature/x' } }]);
+    expect(posted().some(m => m.type === 'integrate')).toBe(false);
+
+    // Diverged: no fast-forward; the click shows the incoming commits, the menu says why.
+    branchData(1, 2);
+    await waitFor(() => expect(container.querySelector('.count-chip.ahead')!.textContent).toBe('↑1'));
+    await fireEvent.click(container.querySelector('.count-chip.behind')!);
+    expect(uiStore.selectedCommitHash).toBe(up.hash);
+    await fireEvent.contextMenu(container.querySelector('.count-chip.behind')!);
+    expect(getByText("Can't Fast-Forward: Diverged from 'origin/feature/x'")).toBeTruthy();
+    // ↑ goes to the branch's own tip.
+    await fireEvent.click(container.querySelector('.count-chip.ahead')!);
+    expect(uiStore.selectedCommitHash).toBe(tip.hash);
+    expect(commands()).toHaveLength(1);
+  });
+
   it('revealCommit selects a loaded commit, and asks for a pinned slice otherwise', async () => {
     render(SidebarApp);
     const c = makeCommit('c'.repeat(40), 'here');

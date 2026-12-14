@@ -714,8 +714,8 @@
 
   .dd-sep {
     height: 1px;
-    background: var(--border-color);
-    margin: 3px 0;
+    background: var(--menu-separator);
+    margin: 2px 0;
   }
 
   .remote-name {

@@ -8,7 +8,7 @@
 // error); call it from the webview with `request()` in lib/host.ts.
 
 import type { GrammarRegistration } from '../model/theme';
-import type { BranchCreator, LineStat } from '../model/git';
+import type { BranchCreator, LineStat, RemoteBranchMergeState } from '../model/git';
 
 /** What merging/rebasing/cherry-picking would conflict on (`git merge-tree`). */
 export interface ConflictPrediction {
@@ -33,6 +33,8 @@ export interface RpcMethods {
   workingLineStats: { params: { untracked: string[] }; result: { staged: Record<string, LineStat | null>; unstaged: Record<string, LineStat | null> } };
   /** Who each branch is attributed to, by full ref (refs/heads/x, refs/remotes/origin/x); cached per set of branch tips. */
   branchCreators: { params: void; result: Record<string, BranchCreator> };
+  /** Whether `<remote>/<name>`'s work is in its remote's default branch (remote-tracking refs, no fetch). */
+  remoteBranchMergeState: { params: { remote: string; name: string }; result: RemoteBranchMergeState };
   /** The TextMate grammar an installed extension contributes for a language id (null: none). */
   getGrammar: { params: { languageId: string }; result: GrammarRegistration[] | null };
 }

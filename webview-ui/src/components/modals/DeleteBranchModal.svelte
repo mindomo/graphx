@@ -4,6 +4,9 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { branchStore } from '../../lib/stores/branches.svelte';
   import { defaultsStore } from '../../lib/stores/defaults.svelte';
+  import { isSafeToDelete, loadRemoteMergeState } from '../../lib/utils/remote-merge-state';
+  import RemoteMergeStatus from './RemoteMergeStatus.svelte';
+  import type { RemoteBranchMergeState } from '@shared/model/git';
 
   interface Props {
     branchName: string;
@@ -17,17 +20,38 @@
   let deleteBtn: HTMLButtonElement | undefined = $state();
 
   const linkedWorktree = $derived(branchStore.worktrees.find(w => !w.isMain && w.branch === branchName));
-  const hasRemote = $derived((() => {
+  /** The remote copy that "Also delete remote branch" deletes: its upstream,
+   *  else the same name on a remote (origin first). */
+  const remoteCopy = $derived.by((): { remote: string; branch: string } | undefined => {
+    const remoteBranches = new Set(branchStore.branches.filter(b => b.remote).map(b => b.name));
+    const byLength = [...branchStore.remotes].sort((a, b) => b.name.length - a.name.length);
     const localInfo = branchStore.branches.find(b => !b.remote && b.name === branchName);
     if (localInfo?.upstream) {
-      // Check if the upstream remote branch actually exists in the branch list
-      return branchStore.branches.some(b => b.remote && b.name === localInfo.upstream);
+      const upstream = localInfo.upstream;
+      if (!remoteBranches.has(upstream)) return undefined;
+      const r = byLength.find(r => upstream.startsWith(`${r.name}/`));
+      return r ? { remote: r.name, branch: upstream.slice(r.name.length + 1) } : undefined;
     }
-    // Fallback: check if any remote has a branch with this exact name
-    return branchStore.remotes.some(r =>
-      branchStore.branches.some(b => b.remote && b.name === `${r.name}/${branchName}`)
-    );
-  })());
+    const r = [...branchStore.remotes].sort((a, b) => Number(b.name === 'origin') - Number(a.name === 'origin'))
+      .find(r => remoteBranches.has(`${r.name}/${branchName}`));
+    return r ? { remote: r.name, branch: branchName } : undefined;
+  });
+  const hasRemote = $derived(!!remoteCopy);
+
+  // Whether the remote copy is merged: asked only while it is to be deleted.
+  let remoteMerge = $state<RemoteBranchMergeState | null>(null);
+  const remoteSafe = $derived(isSafeToDelete(remoteMerge));
+  const checkRemote = $derived(hasRemote && deleteRemote);
+  // Strings, so a branch list refresh that names the same copy asks nothing again.
+  const copyRemote = $derived(remoteCopy?.remote ?? '');
+  const copyBranch = $derived(remoteCopy?.branch ?? '');
+  $effect(() => {
+    if (!copyRemote || !deleteRemote) return;
+    remoteMerge = null;
+    return loadRemoteMergeState(copyRemote, copyBranch, s => { remoteMerge = s; });
+  });
+  /** Deleting the remote copy needs force (-D) unless it is merged. */
+  const blockedByRemote = $derived(checkRemote && !force && !remoteSafe);
 
   onMount(() => { deleteBtn?.focus(); });
 </script>
@@ -50,8 +74,12 @@
   {#if force}
     <p class="modal-warning" role="alert"><i class="codicon codicon-warning"></i><span>{@html t('deleteBranch.forceWarning')}</span></p>
   {/if}
-  {#if hasRemote && deleteRemote}
+  {#if checkRemote && remoteCopy}
     <p class="modal-warning" role="alert"><i class="codicon codicon-warning"></i><span>{@html t('deleteBranch.deleteRemoteWarning')}</span></p>
+    <RemoteMergeStatus name={`${remoteCopy.remote}/${remoteCopy.branch}`} remote={remoteCopy.remote} state={remoteMerge} />
+    {#if remoteMerge && !remoteSafe && !force}
+      <p class="remote-hint">{t('deleteBranch.remoteNeedsForce')}</p>
+    {/if}
   {/if}
   {#if linkedWorktree}
     <div class="modal-warning">
@@ -61,9 +89,14 @@
   {/if}
   <div class="form-actions">
     <button onclick={onClose}>{t('common.cancel')}</button>
-    <button class="danger-btn" bind:this={deleteBtn} onclick={() => onDelete(force, linkedWorktree?.path, hasRemote && deleteRemote)}>{t('sidebar.delete')}</button>
+    <button class="danger-btn" bind:this={deleteBtn} disabled={blockedByRemote} onclick={() => onDelete(force, linkedWorktree?.path, hasRemote && deleteRemote)}>{t('sidebar.delete')}</button>
   </div>
 </Modal>
 
 <style>
+  .remote-hint {
+    margin: 0 0 6px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
 </style>

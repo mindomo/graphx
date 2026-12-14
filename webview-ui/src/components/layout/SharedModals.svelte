@@ -323,7 +323,7 @@
       remote={modalStore.deleteRemoteBranch.remote}
       branchName={modalStore.deleteRemoteBranch.name}
       onClose={() => { modalStore.closeDeleteRemoteBranch(); }}
-      onDelete={() => { const { remote, name } = modalStore.deleteRemoteBranch; modalStore.closeDeleteRemoteBranch(); vscode.postMessage({ type: 'deleteRemoteBranch', payload: { remote, name } }); }}
+      onDelete={(force) => { const { remote, name } = modalStore.deleteRemoteBranch; modalStore.closeDeleteRemoteBranch(); vscode.postMessage({ type: 'deleteRemoteBranch', payload: { remote, name, force } }); }}
     />
   {/await}
 {/if}

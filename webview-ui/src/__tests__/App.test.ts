@@ -7,6 +7,7 @@ import { uiStore, BOTTOM_PANEL_DEFAULT_RATIO } from '../lib/stores/ui.svelte';
 import { modalStore } from '../lib/stores/modals.svelte';
 import { avatarStore } from '../lib/stores/avatars.svelte';
 import { dateFormatStore } from '../lib/stores/date-format.svelte';
+import { answerRpc } from './rpc';
 
 function postMsg(type: string, payload?: unknown) {
   window.dispatchEvent(new MessageEvent('message', { data: { type, payload } }));
@@ -1393,11 +1394,14 @@ describe('App — modal action callbacks (exhaustive)', () => {
     render(App);
     modalStore.openDeleteRemoteBranch('origin', 'feat');
     await waitFor(() => document.querySelector('.modal .danger-btn'));
+    answerRpc('remoteBranchMergeState', { state: 'merged', into: 'origin/main', tip: 'a'.repeat(40) });
+    await waitFor(() => expect(document.querySelector<HTMLButtonElement>('.modal .danger-btn')!.disabled).toBe(false));
     globalThis.__postedMessages = [];
     await fireEvent.click(document.querySelector<HTMLButtonElement>('.modal .danger-btn')!);
-    expect(globalThis.__postedMessages.some(
+    const req = globalThis.__postedMessages.find(
       (m) => (m.data as { type?: string }).type === 'deleteRemoteBranch'
-    )).toBe(true);
+    );
+    expect((req!.data as { payload: unknown }).payload).toEqual({ remote: 'origin', name: 'feat', force: false });
   });
 
   it('RemoveWorktreeModal — onRemove posts worktreeRemove', async () => {

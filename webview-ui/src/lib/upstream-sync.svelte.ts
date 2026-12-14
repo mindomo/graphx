@@ -41,6 +41,14 @@ export function upstreamTipHash(upstream: string | undefined): string | null {
   return null;
 }
 
+/** The commit local branch `name` points at, when it is in the loaded graph. */
+export function branchTipHash(name: string): string | null {
+  for (const c of commitStore.commits) {
+    if (c.refs.some(r => r.type === 'branch' && r.name === name)) return c.hash;
+  }
+  return null;
+}
+
 const plural = (n: number) => (n === 1 ? '' : 's');
 
 /** One integrate at a time: busy from the request until the extension answers. */

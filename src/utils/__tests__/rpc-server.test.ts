@@ -12,6 +12,7 @@ function handlers(over: Partial<RpcHandlers> = {}): RpcHandlers {
     searchBodies: () => [],
     workingLineStats: async () => ({ staged: {}, unstaged: {} }),
     branchCreators: async () => ({}),
+    remoteBranchMergeState: async () => ({ state: 'merged' }),
     ...over,
   };
 }

@@ -571,6 +571,7 @@ export const en: Record<string, string> = {
   'deleteBranch.force': 'Force delete even if not fully merged (-D)',
   'deleteBranch.deleteRemote': 'Also delete remote branch',
   'deleteBranch.worktreeWarning': 'Linked worktree "{name}" will also be removed.',
+  'deleteBranch.remoteNeedsForce': 'Tick Force delete to delete the remote branch anyway.',
 
   // Delete tag confirmation
   'deleteTag.title': 'Delete Tag',
@@ -583,7 +584,19 @@ export const en: Record<string, string> = {
 
   // Delete remote branch
   'deleteRemoteBranch.title': 'Delete Remote Branch',
+  'deleteRemoteBranch.force': 'Delete even if not merged',
   'deleteRemoteBranch.confirm': 'Are you sure you want to delete branch <span class="modal-pill modal-pill--danger" title="{name}"><i class="codicon codicon-git-branch"></i><span class="modal-pill-text">{name}</span></span> from the remote? This <span class="modal-emph modal-emph--danger">cannot be undone</span>.',
+
+  // Whether a remote branch is merged into its remote's default branch (delete dialogs)
+  'remoteMerge.checking': 'Checking whether {name} is merged',
+  'remoteMerge.merged': 'Merged into {into}',
+  'remoteMerge.equivalent': 'Its changes are in {into} (rebased or cherry-picked)',
+  'remoteMerge.unmerged': '{count} commit(s) are not in {into}.',
+  'remoteMerge.squashHint': 'A squash-merged branch also shows as not merged.',
+  'remoteMerge.isDefault': '{name} is the default branch of {remote}.',
+  'remoteMerge.noDefault': '{remote} has no default branch to check against.',
+  'remoteMerge.missing': "{name} has not been fetched, so it can't be checked for unmerged commits.",
+  'remoteMerge.failed': "Couldn't check whether it is merged.",
 
   // Stash drop confirmation
   'stashDrop.title': 'Drop Stash',
@@ -859,6 +872,9 @@ export const en: Record<string, string> = {
   'sync.barDismiss': 'Hide until more commits arrive',
   'sync.busy': 'Bringing them in…',
   'scope.aheadTooltip': '{count} commits to push. Click to show the newest.',
+  'scope.aheadShownTooltip': '{count} commits on {branch} to push. Click to show the newest.',
+  'scope.ffShownTooltip': '{count} commit{plural} to pull from {upstream}. Click to fast-forward {branch}: it moves up to {upstream}, with no merge commit, without checking it out (in its worktree when another one has it). Right-click for more.',
+  'scope.divergedShownTooltip': "{branch} and {upstream} have diverged: {behind} to pull, {ahead} to push, so it can't be fast-forwarded. Check it out to merge or rebase. Click to show the incoming commits.",
   'scope.compareTitle': 'Compare branches',
   'scope.compareBack': 'Back to the graph (Esc)',
   'scope.compareNone': 'No files differ between the two branches.',

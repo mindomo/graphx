@@ -343,8 +343,8 @@
 
   .separator {
     height: 1px;
-    margin: 4px 8px;
-    background: var(--border-color);
+    margin: 2px 8px;
+    background: var(--menu-separator);
   }
 
   :global(body.vscode-light) .context-menu {

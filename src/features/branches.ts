@@ -3,11 +3,38 @@
 
 import * as vscode from 'vscode';
 import { splitUpstreamRef } from '../git/git-parser';
+import { GitError } from '../git/git-error';
+import type { RemoteBranchMergeState } from '../git/types';
 import { t } from '../utils/l10n';
 import type { FeatureContext, HandlerTable } from './context';
 import { runBranchViewCommand } from './branch-commands';
 
+/**
+ * The commit to lease the remote delete on when `<remote>/<name>` can go
+ * without losing work (merged into its remote's default branch, or its changes
+ * there as other commits); otherwise throws, saying why, before anything is
+ * deleted.
+ */
+export function assertMerged(state: RemoteBranchMergeState, remote: string, name: string): string {
+  const ref = `${remote}/${name}`;
+  if ((state.state === 'merged' || state.state === 'equivalent') && state.tip) return state.tip;
+  if (state.state === 'unmerged') throw new Error(t('remoteBranchNotMerged', ref, state.unmerged ?? 0, state.into ?? ''));
+  if (state.reason === 'isDefault') throw new Error(t('remoteBranchIsDefault', ref, remote));
+  if (state.reason === 'noDefault') throw new Error(t('remoteBranchNoDefault', ref, remote));
+  throw new Error(t('remoteBranchNotFetched', ref));
+}
+
 export function branchesFeature(ctx: FeatureContext) {
+  /** `git push --delete`, leased on `expect` when given; a remote that moved since the last fetch is reported plainly. */
+  const deleteRemote = async (name: string, remote: string, expect?: string) => {
+    try {
+      await ctx.git.deleteRemoteBranch(name, remote, { expect });
+    } catch (err) {
+      if (expect && err instanceof GitError && /stale info/i.test(err.stderr)) throw new Error(t('remoteBranchMoved', `${remote}/${name}`), { cause: err });
+      throw err;
+    }
+  };
+
   const handlers = {
     runCommand: async (message) => {
       runBranchViewCommand(message.payload);
@@ -77,22 +104,39 @@ export function branchesFeature(ctx: FeatureContext) {
     },
 
     deleteBranch: async (message) => {
+      const { name, force } = message.payload;
+      // The remote copy: its upstream, else the same name on the default push
+      // remote. Checked before anything is deleted; force (-D) covers it too.
+      let remoteCopy: { remote: string; branch: string; upstream: boolean; expect?: string } | undefined;
+      if (message.payload.deleteRemote) {
+        const localInfo = (await ctx.git.branches()).find(b => !b.remote && b.name === name);
+        if (localInfo?.upstream) {
+          const remoteNames = (await ctx.git.remotes()).map(r => r.name);
+          remoteCopy = { ...splitUpstreamRef(localInfo.upstream, remoteNames), upstream: true };
+        } else {
+          remoteCopy = { remote: await ctx.git.pushRemoteOr(undefined, 'push --delete'), branch: name, upstream: false };
+        }
+        if (!force) {
+          const state = await ctx.git.remoteBranchMergeState(remoteCopy.branch, remoteCopy.remote);
+          // Without an upstream the remote copy is only a guess: one that was
+          // never fetched is left alone rather than deleted unchecked.
+          if (!remoteCopy.upstream && state.reason === 'missing') remoteCopy = undefined;
+          else remoteCopy.expect = assertMerged(state, remoteCopy.remote, remoteCopy.branch);
+        }
+      }
       // Remove linked worktree first (branch can't be deleted while in use by a worktree)
       if (message.payload.worktreePath) {
         await ctx.git.worktreeRemove(message.payload.worktreePath, true);
       }
-      await ctx.git.deleteBranch(message.payload.name, message.payload.force);
-      // Delete remote branch if requested
-      if (message.payload.deleteRemote) {
-        const branches = await ctx.git.branches();
-        const localInfo = branches.find(b => !b.remote && b.name === message.payload.name);
-        if (localInfo?.upstream) {
-          const remoteNames = (await ctx.git.remotes()).map(r => r.name);
-          const { remote, branch } = splitUpstreamRef(localInfo.upstream, remoteNames);
-          await ctx.git.deleteRemoteBranch(branch, remote);
-        } else {
-          // Fallback: try origin
-          try { await ctx.git.deleteRemoteBranch(message.payload.name); } catch { /* ignore */ }
+      await ctx.git.deleteBranch(name, force);
+      if (remoteCopy?.upstream) {
+        await deleteRemote(remoteCopy.branch, remoteCopy.remote, remoteCopy.expect);
+      } else if (remoteCopy) {
+        // The guessed copy may not exist there: nothing to report.
+        try {
+          await deleteRemote(remoteCopy.branch, remoteCopy.remote, remoteCopy.expect);
+        } catch (err) {
+          if (!(err instanceof GitError && /remote ref does not exist/i.test(err.stderr))) throw err;
         }
       }
       ctx.post({
@@ -104,7 +148,9 @@ export function branchesFeature(ctx: FeatureContext) {
     },
 
     deleteRemoteBranch: async (message) => {
-      await ctx.git.deleteRemoteBranch(message.payload.name, message.payload.remote);
+      const { name, remote, force } = message.payload;
+      const expect = force ? undefined : assertMerged(await ctx.git.remoteBranchMergeState(name, remote), remote, name);
+      await deleteRemote(name, remote, expect);
       ctx.post({
         type: 'operationComplete',
         payload: { operation: 'deleteRemoteBranch', success: true },

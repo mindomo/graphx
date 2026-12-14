@@ -1882,6 +1882,16 @@ describe('MainPanel in the sidebar (webview view)', () => {
       await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/heads/dev', keepFilters: true } });
       expect(H.git.logPage.mock.calls.at(-1)![0].branches).toEqual(['refs/heads/dev']);
       expect(store.get('graphx.sidebarScope')).toBeUndefined();
+      // A local branch with an upstream brings it along (its commits to fast-forward to show).
+      H.git.branches.mockResolvedValue([
+        { name: 'main', current: true, upstream: 'origin/main', ahead: 0, behind: 0, hash: 'a1' },
+        { name: 'feature', current: false, upstream: 'origin/feature', ahead: 0, behind: 2, hash: 'b1' },
+        { name: 'origin/main', remote: 'origin', current: false, ahead: 0, behind: 0, hash: 'a1' },
+        { name: 'origin/feature', remote: 'origin', current: false, ahead: 0, behind: 0, hash: 'b2' },
+      ]);
+      await (MainPanel.sidebarView as unknown as { repo: { state: { refresh(d: string[]): Promise<void> } } }).repo.state.refresh(['refs']);
+      await dispatch({ type: 'getLog', payload: { focusBranch: 'refs/heads/feature', keepFilters: true } });
+      expect(H.git.logPage.mock.calls.at(-1)![0].branches).toEqual(['refs/heads/feature', 'refs/remotes/origin/feature']);
 
       // All branches: no start points, and the next sidebar starts there.
       await dispatch({ type: 'getLog', payload: { focusBranch: null, keepFilters: true } });

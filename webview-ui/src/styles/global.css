@@ -14,6 +14,9 @@
 
   /* Borders */
   --border-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.5));
+  /* The line between menu groups: VS Code's own menu separator colour (the
+     panel border is often the menu background's shade, so the line vanished). */
+  --menu-separator: var(--vscode-menu-separatorBackground, rgba(128, 128, 128, 0.35));
 
   /* Inputs */
   --input-bg: var(--vscode-input-background);

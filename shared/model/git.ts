@@ -83,6 +83,28 @@ export interface BranchCreator {
   source: 'first' | 'tip';
 }
 
+/**
+ * Whether a remote branch's work is already in its remote's default branch
+ * (`GitService.remoteBranchMergeState`), as of the last fetch: a branch is
+ * deleted from the remote only when it is `merged` or `equivalent`, unless the
+ * user forces it.
+ * - `merged`: its tip is in `into`'s history (merge commit, fast-forward).
+ * - `equivalent`: its commits are in `into` as other commits with the same
+ *   changes (`git cherry`: a rebase merge, cherry-picks).
+ * - `unmerged`: `unmerged` of its commits have no equivalent in `into`.
+ * - `unknown`: no answer, `reason` says why (`missing`: not fetched;
+ *   `noDefault`: the remote has no default branch; `isDefault`: it is it).
+ */
+export interface RemoteBranchMergeState {
+  state: 'merged' | 'equivalent' | 'unmerged' | 'unknown';
+  /** The branch it was checked against, short (origin/main). */
+  into?: string;
+  /** The remote-tracking ref's commit: the delete is refused if the remote moved since. */
+  tip?: string;
+  unmerged?: number;
+  reason?: 'missing' | 'noDefault' | 'isDefault';
+}
+
 export interface RemoteInfo {
   name: string;
   fetchUrl: string;

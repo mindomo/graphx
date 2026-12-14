@@ -766,6 +766,7 @@ export class MainPanel {
     searchBodies: ({ query }) => this.searchBodies(query),
     workingLineStats: ({ untracked }) => this.gitService.uncommittedNumstat(untracked),
     branchCreators: () => this.repo.state.branchCreators(),
+    remoteBranchMergeState: ({ remote, name }) => this.gitService.remoteBranchMergeState(name, remote),
   }, msg => this.post(msg), describeError);
 
   /**
@@ -1505,17 +1506,24 @@ export class MainPanel {
     }
   }
 
-  /** The start points of a focus: CURRENT_BRANCH_FOCUS is HEAD and its upstream. */
+  /**
+   * The start points of a focus: CURRENT_BRANCH_FOCUS is HEAD and its
+   * upstream. In the sidebar a local branch also brings its upstream, so the
+   * commits waiting to be fast-forwarded show (the scope bar's ↓ chip).
+   */
   private async focusRefs(focus: string): Promise<string[]> {
-    if (focus !== CURRENT_BRANCH_FOCUS) return [focus];
+    const isCurrent = focus === CURRENT_BRANCH_FOCUS;
+    const local = !isCurrent && this.panel.kind === 'sidebar' && focus.startsWith('refs/heads/') ? focus.slice('refs/heads/'.length) : undefined;
+    if (!isCurrent && !local) return [focus];
+    const start = isCurrent ? 'HEAD' : focus;
     const branches = await this.repo.state.branches();
-    const current = branches.find(b => b.current && !b.remote);
-    const upstream = current?.upstream;
-    if (!upstream || current.upstreamGone) return ['HEAD'];
+    const branch = branches.find(b => !b.remote && (isCurrent ? b.current : b.name === local));
+    const upstream = branch?.upstream;
+    if (!upstream || branch.upstreamGone) return [start];
     // Remote branches are listed as `origin/x` (name) or `x` with remote `origin`.
     const remote = branches.some(b => b.remote && (b.name === upstream || `${b.remote}/${b.name}` === upstream));
-    if (remote) return ['HEAD', `refs/remotes/${upstream}`];
-    return branches.some(b => !b.remote && b.name === upstream) ? ['HEAD', `refs/heads/${upstream}`] : ['HEAD'];
+    if (remote) return [start, `refs/remotes/${upstream}`];
+    return branches.some(b => !b.remote && b.name === upstream) ? [start, `refs/heads/${upstream}`] : [start];
   }
 
   /**

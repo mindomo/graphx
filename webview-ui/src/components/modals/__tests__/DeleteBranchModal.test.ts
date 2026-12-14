@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
+import { render, fireEvent, waitFor, cleanup } from '@testing-library/svelte';
+import { answerRpc, lastRpc, rpcCalls } from '../../../__tests__/rpc';
 import DeleteBranchModal from '../DeleteBranchModal.svelte';
 import { t } from '../../../lib/i18n/index.svelte';
 import { branchStore } from '../../../lib/stores/branches.svelte';
@@ -23,7 +24,7 @@ const baseProps = {
 beforeEach(() => {
   resetStore();
 });
-afterEach(() => { defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS); });
+afterEach(() => { cleanup(); defaultsStore.current = structuredClone(DEFAULT_MODAL_DEFAULTS); });
 
 describe('DeleteBranchModal — payload', () => {
   it('default delete passes force=false, no worktree path, deleteRemote=false', async () => {
@@ -155,7 +156,55 @@ describe('DeleteBranchModal — remote-delete option', () => {
     const { container } = render(DeleteBranchModal, { ...baseProps, onDelete });
     const boxes = container.querySelectorAll<HTMLInputElement>('label.modal-checkbox input[type="checkbox"]');
     await fireEvent.click(boxes[1]); // deleteRemote
+    answerRpc('remoteBranchMergeState', { state: 'merged', into: 'origin/main', tip: 'a'.repeat(40) });
+    await waitFor(() => expect(container.querySelector<HTMLButtonElement>('button.danger-btn')!.disabled).toBe(false));
     await fireEvent.click(container.querySelector<HTMLButtonElement>('button.danger-btn')!);
     expect(onDelete.mock.calls[0][2]).toBe(true);
+  });
+});
+
+describe('DeleteBranchModal — remote copy merge check', () => {
+  const tracked = () => {
+    branchStore.branches = [
+      { name: 'feature/x', current: false, ahead: 0, behind: 0, hash: 'h', upstream: 'up/feature/x' },
+      { name: 'up/feature/x', current: false, remote: 'up', ahead: 0, behind: 0, hash: 'h' },
+    ];
+    branchStore.remotes = [{ name: 'origin', fetchUrl: '', pushUrl: '' }, { name: 'up', fetchUrl: '', pushUrl: '' }];
+  };
+  const btn = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('button.danger-btn')!;
+  const boxes = (c: HTMLElement) => c.querySelectorAll<HTMLInputElement>('label.modal-checkbox input[type="checkbox"]');
+
+  it('asks nothing until "Also delete remote branch" is ticked, then checks the upstream', async () => {
+    tracked();
+    const { container } = render(DeleteBranchModal, baseProps);
+    expect(rpcCalls('remoteBranchMergeState')).toHaveLength(0);
+    await fireEvent.click(boxes(container)[1]);
+    expect(lastRpc('remoteBranchMergeState').params).toEqual({ remote: 'up', name: 'feature/x' });
+    expect(btn(container).disabled).toBe(true);
+  });
+
+  it('blocks an unmerged remote copy until Force delete is ticked', async () => {
+    tracked();
+    const onDelete = vi.fn();
+    const { container } = render(DeleteBranchModal, { ...baseProps, onDelete });
+    await fireEvent.click(boxes(container)[1]);
+    answerRpc('remoteBranchMergeState', { state: 'unmerged', into: 'up/main', unmerged: 2, tip: 'a'.repeat(40) });
+    await waitFor(() => expect(container.textContent).toContain('2 commit(s) are not in up/main'));
+    expect(container.textContent).toContain(t('deleteBranch.remoteNeedsForce'));
+    expect(btn(container).disabled).toBe(true);
+    await fireEvent.click(boxes(container)[0]); // -D
+    expect(btn(container).disabled).toBe(false);
+    await fireEvent.click(btn(container));
+    expect(onDelete).toHaveBeenCalledWith(true, undefined, true);
+  });
+
+  it('the remote check does not block deleting only the local branch', async () => {
+    tracked();
+    const { container } = render(DeleteBranchModal, baseProps);
+    await fireEvent.click(boxes(container)[1]);
+    answerRpc('remoteBranchMergeState', { state: 'unmerged', into: 'up/main', unmerged: 2, tip: 'a'.repeat(40) });
+    await waitFor(() => expect(btn(container).disabled).toBe(true));
+    await fireEvent.click(boxes(container)[1]); // untick
+    expect(btn(container).disabled).toBe(false);
   });
 });

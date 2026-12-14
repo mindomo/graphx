@@ -6,7 +6,9 @@
    * for what the graph shows (This branch: the checked-out branch and its
    * upstream, the default, named by the branch alone; All branches; or any one
    * branch or tag; blue when it is not the checked-out branch), then the
-   * commits waiting to pull (↓) and push (↑). The picker lists the branches by group, filterable, with
+   * commits waiting to pull (↓) and push (↑): the shown branch's when it is
+   * another local branch (↓ fast-forwards it where it is, checked out or
+   * not), else the checked-out branch's. The picker lists the branches by group, filterable, with
    * their lane colour and ahead/behind counts: click shows one, double-click
    * checks it out, ⇄ compares it with the current branch, right-click opens
    * the branch menu (the Branches view's). Above them, when there are linked
@@ -28,12 +30,13 @@
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { t } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
-  import { branchMenuItems, type BranchCommandTarget } from '../../lib/branch-menu';
+  import { branchMenuItems, MENU_SEPARATOR, type BranchCommandTarget } from '../../lib/branch-menu';
+  import type { BranchInfo } from '../../lib/types';
   import { worktreeMenuItems, worktreeName } from '../../lib/worktree-menu';
   import ContextMenu, { type MenuItem } from '../common/ContextMenu.svelte';
   import RefPicker, { type RowButton } from './RefPicker.svelte';
   import { pickerItems, refSections, showable, type PickerItem, type RefSource, type ShowableItem } from '../../lib/ref-picker';
-  import { bringIn, bringInItems, bringInTooltip, integrator, upstreamSync, upstreamTipHash } from '../../lib/upstream-sync.svelte';
+  import { bringIn, bringInItems, bringInTooltip, branchTipHash, integrator, upstreamSync, upstreamTipHash } from '../../lib/upstream-sync.svelte';
   import { uiPrefs } from '../../lib/stores/uiPrefs.svelte';
   import { modalStore } from '../../lib/stores/modals.svelte';
   import { branchCreatorStore } from '../../lib/stores/branch-creators.svelte';
@@ -82,6 +85,19 @@
   /** The upstream's tip, when it is in the loaded graph. */
   const upstreamTip = $derived(upstreamTipHash(current?.upstream));
 
+  /** The local branch the graph shows when it is not the checked-out one: the chips are its own. */
+  const shown = $derived.by(() => {
+    if (!focus?.startsWith('refs/heads/')) return undefined;
+    const name = focus.slice('refs/heads/'.length);
+    if (current?.name === name) return undefined;
+    return branchStore.branches.find(b => !b.remote && b.name === name);
+  });
+  /** Whose ↓/↑ the chips show. */
+  const chips = $derived(shown ?? current);
+  /** The shown branch has an upstream to fast-forward to (not gone). */
+  const shownTracks = $derived(!!shown?.upstream && !shown.upstreamGone);
+  const shownUpstreamTip = $derived(shownTracks ? upstreamTipHash(shown!.upstream) : null);
+
   // ---- The ↓ chip brings the upstream's commits in ----
   const sync = $derived(upstreamSync());
   let behindEl = $state<HTMLButtonElement>();
@@ -101,8 +117,36 @@
 
   function onBehindMenu(e: MouseEvent) {
     e.preventDefault();
+    if (shown) { if (shownTracks) menu = { x: e.clientX, y: e.clientY, items: shownBehindItems(shown) }; return; }
     if (sync) menu = { x: e.clientX, y: e.clientY, items: bringInItems(sync, upstreamTip ? showIncoming : undefined) };
   }
+
+  // The shown (not checked-out) branch: the extension fast-forwards it where it
+  // is (only the ref, or in the worktree that has it). A diverged one can only
+  // be merged or rebased once checked out, so its click shows the incoming commits.
+  const fastForwardShown = (b: BranchInfo) => run('fastForwardBranch', { branch: { name: b.name } });
+  const showShownIncoming = () => { if (shownUpstreamTip) onJump(shownUpstreamTip); };
+
+  function shownBehindItems(b: BranchInfo): MenuItem[] {
+    const items: MenuItem[] = b.ahead === 0
+      ? [{ label: t('sync.ff', { branch: b.name, upstream: b.upstream! }), icon: 'arrow-down', action: () => fastForwardShown(b) }]
+      : [{ label: t('branches.fastForwardDiverged', { upstream: b.upstream! }), icon: 'arrow-down', disabled: true, action: () => {} }];
+    if (shownUpstreamTip) items.push(MENU_SEPARATOR, { label: t('sync.showIncoming'), icon: 'eye', action: showShownIncoming });
+    return items;
+  }
+
+  function onShownBehindClick(b: BranchInfo) {
+    if (b.ahead === 0) fastForwardShown(b);
+    else showShownIncoming();
+  }
+
+  function shownBehindTooltip(b: BranchInfo): string {
+    const vars = { branch: b.name, upstream: b.upstream!, behind: b.behind, ahead: b.ahead, count: b.behind, plural: b.behind === 1 ? '' : 's' };
+    return b.ahead === 0 ? t('scope.ffShownTooltip', vars) : t('scope.divergedShownTooltip', vars);
+  }
+
+  /** The newest commit the ↑ chip counts: the shown branch's tip, else HEAD. */
+  const aheadTip = $derived(shown ? branchTipHash(shown.name) : commitStore.headHash);
 
   // ---- Picker ----
   /** Under the bar, across the view. */
@@ -294,7 +338,18 @@
     </button>
   </div>
   <span class="spacer"></span>
-  {#if current && current.behind > 0}
+  {#if shown}
+    {#if shown.behind > 0}
+      <button
+        class="count-chip behind"
+        disabled={!shownTracks || (shown.ahead > 0 && !shownUpstreamTip)}
+        onclick={() => onShownBehindClick(shown!)}
+        oncontextmenu={onBehindMenu}
+        use:tooltip={() => shownBehindTooltip(shown!)}
+        aria-label={t('toolbar.behindCount', { count: shown.behind })}
+      >↓{shown.behind}</button>
+    {/if}
+  {:else if current && current.behind > 0}
     <button
       bind:this={behindEl}
       class="count-chip behind"
@@ -307,14 +362,14 @@
       aria-label={t('toolbar.behindCount', { count: current.behind })}
     >{#if integrator.busy}<i class="codicon codicon-loading codicon-modifier-spin chip-spin"></i>{:else}↓{/if}{current.behind}</button>
   {/if}
-  {#if current && current.ahead > 0}
+  {#if chips && chips.ahead > 0}
     <button
       class="count-chip ahead"
-      disabled={!commitStore.headHash}
-      onclick={() => { if (commitStore.headHash) onJump(commitStore.headHash); }}
-      use:tooltip={t('scope.aheadTooltip', { count: current.ahead })}
-      aria-label={t('toolbar.aheadCount', { count: current.ahead })}
-    >↑{current.ahead}</button>
+      disabled={!aheadTip}
+      onclick={() => { if (aheadTip) onJump(aheadTip); }}
+      use:tooltip={shown ? t('scope.aheadShownTooltip', { count: chips.ahead, branch: chips.name }) : t('scope.aheadTooltip', { count: chips.ahead })}
+      aria-label={t('toolbar.aheadCount', { count: chips.ahead })}
+    >↑{chips.ahead}</button>
   {/if}
 
   {#if open}
