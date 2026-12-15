@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { normalizeInteractiveRebaseMode, type InteractiveRebaseMode } from '../git/classic-rebase';
+import { resolveGraphColors } from '../git/graph-colors';
+import { DEFAULT_GRAPH_COLORS, DEFAULT_GRAPH_COLORS_LIGHT } from '@shared/graph/colors';
 
 /**
  * Reads the `graphx.timeout` setting (in seconds) and returns the
@@ -131,6 +133,26 @@ export function readDiffEncoding(repoPath: string): string {
   return vscode.workspace.getConfiguration('files', scope).get<string>('encoding', 'utf8') ?? 'utf8';
 }
 
+/** Whether the user set a key at any level (not its default). */
+function isSet(cfg: vscode.WorkspaceConfiguration, key: string): boolean {
+  const scope = cfg.inspect(key);
+  return scope?.globalValue !== undefined
+    || scope?.workspaceValue !== undefined
+    || scope?.workspaceFolderValue !== undefined;
+}
+
+/**
+ * The lane colours for the active kind of theme: `graphx.graphColors`, or
+ * `graphx.graphColorsLight` on a light one. Someone who set only the first
+ * (it was once the only list) keeps those colours on every theme.
+ */
+export function readGraphColors(light: boolean): string[] {
+  const cfg = vscode.workspace.getConfiguration('graphx');
+  if (!light) return resolveGraphColors(cfg.get('graphColors'), DEFAULT_GRAPH_COLORS);
+  const key = !isSet(cfg, 'graphColorsLight') && isSet(cfg, 'graphColors') ? 'graphColors' : 'graphColorsLight';
+  return resolveGraphColors(cfg.get(key), DEFAULT_GRAPH_COLORS_LIGHT);
+}
+
 /** Where author/committer avatars come from: fetched from Gravatar/GitHub,
  *  generated locally with no network access, or not shown at all. */
 export type AvatarMode = 'online' | 'local' | 'off';
@@ -144,11 +166,7 @@ const AVATAR_MODES: readonly AvatarMode[] = ['online', 'local', 'off'];
  */
 export function readAvatarMode(): AvatarMode {
   const cfg = vscode.workspace.getConfiguration('graphx');
-  const scope = cfg.inspect<string>('avatars');
-  const explicit = scope?.globalValue !== undefined
-    || scope?.workspaceValue !== undefined
-    || scope?.workspaceFolderValue !== undefined;
-  if (!explicit && cfg.get<boolean>('showAvatars', true) === false) return 'off';
+  if (!isSet(cfg, 'avatars') && cfg.get<boolean>('showAvatars', true) === false) return 'off';
   const raw = cfg.get<string>('avatars', 'online');
   return AVATAR_MODES.includes(raw as AvatarMode) ? (raw as AvatarMode) : 'online';
 }

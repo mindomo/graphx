@@ -320,7 +320,8 @@ A picture in this folder is used before the Gravatar/GitHub avatar or the initia
 | `graphx.autoDetectRepoLinks`           | `true`        | Auto-link `#123` issues (github.com, or hosts containing `gitlab`) and `!123` GitLab MRs from the `origin` remote |
 | `graphx.branchBadgeBarThickness`       | `thin`        | Branch badge bar thickness (`thin`, `medium`, `thick`)   |
 | `graphx.branchColors`                  | `[]`          | Fixed branch colors by name pattern (regex → hex)        |
-| `graphx.graphColors`                   | 12 colors     | Color palette auto-assigned to graph rails (hex strings) |
+| `graphx.graphColors`                   | 8 colors      | Color palette auto-assigned to graph rails on dark themes (hex strings); the built-in colors stay apart with red-blind and green-blind vision |
+| `graphx.graphColorsLight`              | 8 colors      | The same for light themes; if only `graphColors` is set, light themes use it too |
 
 ### Operation Defaults
 

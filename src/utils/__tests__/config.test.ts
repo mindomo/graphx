@@ -18,7 +18,8 @@ vi.mock('vscode', () => ({
   },
 }));
 
-import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readCommitDetailsDefaultTab, readGraphStyle, readAvatarMode, readDateFormat } from '../config';
+import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readCommitDetailsDefaultTab, readGraphStyle, readAvatarMode, readDateFormat, readGraphColors } from '../config';
+import { DEFAULT_GRAPH_COLORS, DEFAULT_GRAPH_COLORS_LIGHT } from '@shared/graph/colors';
 
 describe('readTimeoutMs', () => {
   // Back-compat alias so the existing timeout cases below read naturally.
@@ -240,5 +241,42 @@ describe('readDateFormat', () => {
     h.values.dateFormatPattern = 42;
     h.values.dateLocale = null;
     expect(readDateFormat()).toMatchObject({ pattern: '', locale: '' });
+  });
+});
+
+describe('readGraphColors', () => {
+  beforeEach(() => {
+    // What VS Code returns for keys nobody set: their package.json defaults.
+    h.values = { graphColors: DEFAULT_GRAPH_COLORS, graphColorsLight: DEFAULT_GRAPH_COLORS_LIGHT };
+    h.scopes = {};
+  });
+  const set = (key: string, value: unknown) => { h.values[key] = value; h.scopes[key] = { globalValue: value }; };
+
+  it('has a built-in list for each kind of theme', () => {
+    expect(readGraphColors(false)).toEqual(DEFAULT_GRAPH_COLORS);
+    expect(readGraphColors(true)).toEqual(DEFAULT_GRAPH_COLORS_LIGHT);
+  });
+
+  it('uses each list on its own kind of theme', () => {
+    set('graphColors', ['#111111']);
+    set('graphColorsLight', ['#eeeeee']);
+    expect(readGraphColors(false)).toEqual(['#111111']);
+    expect(readGraphColors(true)).toEqual(['#eeeeee']);
+  });
+
+  it('keeps a lone graphColors on light themes too', () => {
+    set('graphColors', ['#111111']);
+    expect(readGraphColors(true)).toEqual(['#111111']);
+  });
+
+  it('leaves dark themes alone when only the light list is set', () => {
+    set('graphColorsLight', ['#eeeeee']);
+    expect(readGraphColors(false)).toEqual(DEFAULT_GRAPH_COLORS);
+  });
+
+  it('falls back to the list of the theme when nothing in a setting is valid', () => {
+    set('graphColors', ['nope']);
+    expect(readGraphColors(false)).toEqual(DEFAULT_GRAPH_COLORS);
+    expect(readGraphColors(true)).toEqual(DEFAULT_GRAPH_COLORS_LIGHT);
   });
 });

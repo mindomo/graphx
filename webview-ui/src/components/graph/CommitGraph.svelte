@@ -2511,7 +2511,7 @@
   }
   .commit-graph.compact .ref-badge::before { content: none; }
   .commit-graph.compact .ref-badge .ref-icon { color: var(--badge-color); }
-  .commit-graph.compact .ref-badge.badge-head { background: color-mix(in srgb, var(--badge-color) 55%, transparent); }
+  .commit-graph.compact .ref-badge.badge-head { background: color-mix(in srgb, var(--badge-color) 45%, transparent); }
   .commit-graph.compact .ref-badge.badge-head .ref-icon { color: inherit; }
   .commit-graph.compact .badge-cloud-only { padding-left: 4px; }
   :global(body.vscode-light) .commit-graph.compact .ref-badge { background: rgba(0, 0, 0, 0.06); border-color: transparent; }
@@ -3153,9 +3153,11 @@
     background: color-mix(in srgb, var(--badge-color) var(--fixed-tint, 20%), transparent);
   }
 
-  /* Current branch: strongest tint + bold — the most prominent badge. */
+  /* Current branch: strongest tint + bold — the most prominent badge. The tint
+     leaves the name at least about 4.5:1 on the palest (darkest, on light
+     themes) default lane colour. */
   .ref-badge.badge-head {
-    background: color-mix(in srgb, var(--badge-color) 55%, transparent);
+    background: color-mix(in srgb, var(--badge-color) 45%, transparent);
     font-weight: 600;
   }
 
@@ -3186,7 +3188,7 @@
   }
 
   :global(body.vscode-light) .ref-badge.badge-head {
-    background: color-mix(in srgb, var(--badge-color) 70%, #fff);
+    background: color-mix(in srgb, var(--badge-color) 55%, #fff);
     color: #000;
   }
 

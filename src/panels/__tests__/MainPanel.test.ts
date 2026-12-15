@@ -81,6 +81,9 @@ const H = vi.hoisted(() => {
     // The active editor tab's input, and tab-change listeners (sidebar file selection).
     activeTabInput: undefined as unknown,
     tabListeners: [] as Array<() => void>,
+    // The active colour theme's kind (1 light, 2 dark, 3/4 high contrast), and theme-change listeners.
+    themeKind: 2,
+    themeListeners: [] as Array<() => void>,
   };
 });
 
@@ -113,6 +116,8 @@ vi.mock('vscode', () => {
         onDidChangeTabs: (cb: () => void) => { H.tabListeners.push(cb); return { dispose() {} }; },
       },
       createWebviewPanel: vi.fn(makePanel),
+      get activeColorTheme() { return { kind: H.themeKind }; },
+      onDidChangeActiveColorTheme: (cb: () => void) => { H.themeListeners.push(cb); return { dispose() {} }; },
       activeTextEditor: undefined,
       showInformationMessage: vi.fn(),
       setStatusBarMessage: vi.fn(),
@@ -180,6 +185,7 @@ vi.mock('../../services/file-icon-theme', () => ({
 import { MainPanel } from '../MainPanel';
 import { initL10n } from '../../utils/l10n';
 import { GraphLayout } from '../../git/git-graph-builder';
+import { DEFAULT_GRAPH_COLORS, DEFAULT_GRAPH_COLORS_LIGHT } from '@shared/graph/colors';
 import { GitError } from '../../git/git-service';
 import { RepoDiscoveryService } from '../../services/repo-discovery';
 import { AvatarCache } from '../../services/avatar-cache';
@@ -242,6 +248,8 @@ beforeEach(() => {
   (MainPanel as unknown as { savedCollapsedMerges: string[] }).savedCollapsedMerges = [];
   H.config = {};
   H.configScopes = {};
+  H.themeKind = 2;
+  H.themeListeners = [];
   H.gitApiRepos = [];
   (MainPanel as unknown as { currentPanel: unknown }).currentPanel = undefined;
   MainPanel.createOrShow(extUri, '/repo');
@@ -1638,6 +1646,34 @@ describe('MainPanel compare mode loads diffs per file', () => {
     await dispatch({ type: 'getCompareFileDiff', payload: { ref1: 'h', ref2: null, file: 'a.ts' } });
     expect(H.git.diffCommitToWorking).toHaveBeenCalledWith('h', ['a.ts']);
     expect(postedOfType('fileDiffData').at(-1)!.payload!.diff).toBeNull();
+  });
+});
+
+describe('MainPanel lane colours', () => {
+  const colors = () => postedOfType('setGraphColors').at(-1)!.payload!.colors;
+  const switchTheme = (kind: number) => { H.themeKind = kind; H.themeListeners.forEach(f => f()); };
+
+  it('sends the list of the active theme, and the other one when the theme changes', () => {
+    expect(colors()).toEqual(DEFAULT_GRAPH_COLORS);
+    switchTheme(1);
+    expect(colors()).toEqual(DEFAULT_GRAPH_COLORS_LIGHT);
+    switchTheme(3);
+    expect(colors()).toEqual(DEFAULT_GRAPH_COLORS);
+    switchTheme(4);
+    expect(colors()).toEqual(DEFAULT_GRAPH_COLORS_LIGHT);
+  });
+
+  it('lays the log out again only when the new list has another number of colours', async () => {
+    H.git.log.mockResolvedValue([commit('a'), commit('b')]);
+    await dispatch({ type: 'getLog', payload: { limit: 2 } });
+    const logs = postedOfType('logData').length;
+    switchTheme(1);
+    expect(postedOfType('logData')).toHaveLength(logs);
+
+    H.config = { graphColors: ['#111111', '#222222'] };
+    switchTheme(2);
+    expect(colors()).toEqual(['#111111', '#222222']);
+    expect(postedOfType('logData')).toHaveLength(logs + 1);
   });
 });
 

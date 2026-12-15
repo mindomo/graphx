@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { graphColorsStore } from '../graph-colors.svelte';
-import { DEFAULT_GRAPH_COLORS, resolveGraphColor } from '../../utils/graph-color';
+import { DEFAULT_GRAPH_COLORS } from '@shared/graph/colors';
+import { resolveGraphColor } from '../../utils/graph-color';
 
 describe('graphColorsStore', () => {
   beforeEach(() => {

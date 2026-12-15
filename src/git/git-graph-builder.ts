@@ -5,12 +5,10 @@
 import type { BranchInfo, Commit } from './types';
 import type { FoldKind, FoldState } from './types';
 import { bundleIdleLanes } from './lane-bundling';
+import { DEFAULT_GRAPH_COLORS } from '@shared/graph/colors';
 
-const COLOR_PALETTE = [
-  '#63b0f4', '#73d13d', '#ff7a45', '#b37feb',
-  '#f759ab', '#36cfc9', '#ffc53d', '#ff4d4f',
-  '#597ef7', '#9254de', '#43e8d8', '#faad14',
-];
+/** pickColor tracks the colours in use in a 32-bit mask. */
+const MAX_COLORS = 32;
 
 // ── SourceGit-faithful data structures ──
 
@@ -23,6 +21,8 @@ export interface BuildGraphOptions {
   foldKind?: ReadonlyMap<string, FoldKind>;
   /** Squeeze parallel lines that only pass through (lane-bundling.ts). */
   bundleIdleLanes?: boolean;
+  /** buildFullGraph: see GraphLayout's `colorCount`. */
+  colorCount?: number;
 }
 
 export interface FullGraphData {
@@ -298,8 +298,8 @@ function buildPushedSet(commits: readonly Commit[], hashIndex: Map<string, numbe
   return pushed;
 }
 
-function pickColor(unsolved: PathHelper[], overflow: { n: number }): number {
-  // Track used colors in a bitmask (palette is < 32 colors) instead of allocating an
+function pickColor(unsolved: PathHelper[], overflow: { n: number }, colorCount: number): number {
+  // Track used colors in a bitmask (at most MAX_COLORS) instead of allocating an
   // array + Set on every call. O(lanes), allocation-free. This runs once per new
   // branch head and per merge parent, so it adds up on graphs with many lanes.
   let mask = 0;
@@ -307,13 +307,13 @@ function pickColor(unsolved: PathHelper[], overflow: { n: number }): number {
     const c = unsolved[j].path.color;
     if (c >= 0 && c < 32) mask |= 1 << c;
   }
-  for (let i = 0; i < COLOR_PALETTE.length; i++) {
+  for (let i = 0; i < colorCount; i++) {
     if ((mask & (1 << i)) === 0) return i;
   }
   // All palette colors are in use by simultaneously-active lanes (more lanes
   // than colors). Keep cycling through the palette instead of always returning
   // 0, so overflow lanes stay visually distinct rather than all turning blue.
-  return overflow.n++ % COLOR_PALETTE.length;
+  return overflow.n++ % colorCount;
 }
 
 // ── Main parse function (SourceGit CommitGraph.Parse port) ──
@@ -361,7 +361,15 @@ export class GraphLayout {
   private readonly dots: DotBase[] = [];
   private readonly margins: number[] = [];
 
-  constructor(private readonly resolveBranchColor?: (refName: string) => string | undefined) {}
+  /** How many colours the palette has: a lane gets the first one no open lane uses. */
+  private readonly colorCount: number;
+
+  constructor(
+    private readonly resolveBranchColor?: (refName: string) => string | undefined,
+    colorCount: number = DEFAULT_GRAPH_COLORS.length,
+  ) {
+    this.colorCount = Math.min(MAX_COLORS, Math.max(1, colorCount));
+  }
 
   /** Rows laid out so far. */
   get rows(): number {
@@ -444,7 +452,7 @@ export class GraphLayout {
       if (major === null) {
         offsetX += UNIT_W;
         if (commit.parents.length > 0) {
-          major = new PathHelper(commit.parents[0], pickColor(unsolved, this.colorOverflow), { x: offsetX, y: offsetY });
+          major = new PathHelper(commit.parents[0], pickColor(unsolved, this.colorOverflow, this.colorCount), { x: offsetX, y: offsetY });
           if (commit.unreachable) major.path.unreachable = true;
           unsolved.push(major);
           this.trackNext(major);
@@ -501,7 +509,7 @@ export class GraphLayout {
         } else {
           // New path for merge parent
           offsetX += UNIT_W;
-          const l = new PathHelper(parentHash, pickColor(unsolved, this.colorOverflow), position, { x: offsetX, y: position.y + HALF_H });
+          const l = new PathHelper(parentHash, pickColor(unsolved, this.colorOverflow, this.colorCount), position, { x: offsetX, y: position.y + HALF_H });
           if (commit.unreachable) l.path.unreachable = true;
           unsolved.push(l);
           this.trackNext(l);
@@ -576,7 +584,7 @@ export function buildFullGraph(
   resolveBranchColor?: (refName: string) => string | undefined,
   options: BuildGraphOptions = {},
 ): FullGraphData {
-  const layout = new GraphLayout(resolveBranchColor);
+  const layout = new GraphLayout(resolveBranchColor, options.colorCount);
   layout.push(commits);
   return layout.result(commits, branches, options);
 }

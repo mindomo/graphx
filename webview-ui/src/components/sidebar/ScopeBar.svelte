@@ -473,7 +473,7 @@
     gap: 3px;
     padding: 0 7px 0 5px;
     /* Its lane colour in the graph (set on .scope-control), like its label there. */
-    background: color-mix(in srgb, var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)) 55%, transparent);
+    background: color-mix(in srgb, var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)) 45%, transparent);
     color: #fff;
     font-weight: 600;
   }
@@ -499,7 +499,7 @@
   .scope-kind { flex-shrink: 0; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .scope-name { font-weight: 600; }
 
-  :global(body.vscode-light) .scope-cap { background: color-mix(in srgb, var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)) 70%, #fff); color: #000; }
+  :global(body.vscode-light) .scope-cap { background: color-mix(in srgb, var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)) 55%, #fff); color: #000; }
   :global(body.vscode-high-contrast) .scope-cap { background: transparent; color: inherit; border-right: 1px solid var(--checked-out, var(--vscode-gitDecoration-addedResourceForeground, #4ec9b0)); }
   .spacer { flex: 1; }
 

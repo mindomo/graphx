@@ -4,7 +4,7 @@ import { readFile, access } from 'fs/promises';
 import { GitService, GitError } from '../git/git-service';
 import { formatGitError, isAuthFailure, transportFromRemoteUrl } from '../git/git-error-formatter';
 import { samePath } from '../utils/path';
-import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readInteractiveRebaseMode, readShowReflogCommits, readShowSignatureStatus, readAvatarMode, readDateFormat, readCommitDetailsDefaultTab, readDiffEncoding, readGraphStyle, readAutoWriteCommitGraph, readBundleParallelLines } from '../utils/config';
+import { readTimeoutMs, readInitialCommitCount, readLoadMoreCommitCount, readAutoLoadHistory, readInteractiveRebaseMode, readShowReflogCommits, readShowSignatureStatus, readAvatarMode, readDateFormat, readCommitDetailsDefaultTab, readDiffEncoding, readGraphStyle, readAutoWriteCommitGraph, readBundleParallelLines, readGraphColors } from '../utils/config';
 import { buildFullGraph, GraphLayout, type BuildGraphOptions, type FullGraphData } from '../git/git-graph-builder';
 import { uncommittedRowFromCounts } from '../git/service/history';
 import type { LogCursor } from '../git/log-cursor';
@@ -14,7 +14,6 @@ type LogPage = { commits: Commit[]; hasMore: boolean; cursor: LogCursor | null }
 import { applyGraphFilters, expandableMerges, SIMPLIFIED } from '../git/commit-filter';
 import type { AuthorFilter, BranchInfo, Commit, CommitGraphData, LogOptions } from '../git/types';
 import { compileBranchColorRules, makeBranchColorResolver } from '../git/branch-color-resolver';
-import { resolveGraphColors } from '../git/graph-colors';
 import { triggerVSCodeGitAuth } from '../git/vscode-git-bridge';
 import { registry, type RepoHandle } from '../repo/repo-registry';
 import type { RepoChange } from '../repo/repo-state';
@@ -176,7 +175,7 @@ export class MainPanel {
   /** Layout of the unfiltered rawLog, reused when every view filter is off. */
   private fullGraphCache: { raw: Commit[]; data: FullGraphData } | null = null;
   /** The lane assignment of the last laid-out rows, continued by layoutRows. */
-  private graphLayout: { layout: GraphLayout; rows: Commit[]; colorKey: string } | null = null;
+  private graphLayout: { layout: GraphLayout; rows: Commit[]; colorKey: string; colorCount: number } | null = null;
   /** The last log payload posted (its `version`): getLog replies may be a delta against it. */
   private posted: CommitGraphData | null = null;
   private logVersion = 0;
@@ -346,10 +345,20 @@ export class MainPanel {
     return makeBranchColorResolver(compileBranchColorRules(raw));
   }
 
-  // Validated graph rail palette from the user setting (falls back to default).
-  private readGraphColors(): string[] {
-    const raw = vscode.workspace.getConfiguration('graphx').get('graphColors');
-    return resolveGraphColors(raw);
+  /** The lane colours for the active theme (light themes have their own list). */
+  private graphColors(): string[] {
+    const kind = MainPanel.colorThemeKind();
+    return readGraphColors(kind === 'light' || kind === 'highContrastLight');
+  }
+
+  /** The colour settings or the theme changed: send the colours, and lay the
+   *  log out again when there are more or fewer of them to hand out. */
+  private updateGraphColors(): void {
+    const colors = this.graphColors();
+    this.post({ type: 'setGraphColors', payload: { colors } });
+    if (!this.graphLayout || this.graphLayout.colorCount === colors.length) return;
+    this.fullGraphCache = null;
+    this.postFilteredLog();
   }
 
   // Resolve commit-message link rules from settings + the origin remote URL.
@@ -441,8 +450,8 @@ export class MainPanel {
         if (e.affectsConfiguration('graphx.branchColors')) {
           this.refreshAll();
         }
-        if (e.affectsConfiguration('graphx.graphColors')) {
-          this.post({ type: 'setGraphColors', payload: { colors: this.readGraphColors() } });
+        if (e.affectsConfiguration('graphx.graphColors') || e.affectsConfiguration('graphx.graphColorsLight')) {
+          this.updateGraphColors();
         }
         if (
           e.affectsConfiguration('graphx.commitMessageLinks') ||
@@ -466,8 +475,10 @@ export class MainPanel {
       })
     );
 
-    // Light/high-contrast themes pick different icon variants; resend the kind.
+    // Light/high-contrast themes pick different icon variants (resend the
+    // kind), and light ones have their own lane colours.
     const colorThemeSub = vscode.window.onDidChangeActiveColorTheme?.(() => {
+      this.updateGraphColors();
       this.post({ type: 'setFileIconTheme', payload: { theme: this.fileIconTheme, kind: MainPanel.colorThemeKind() } });
       if (this.panel.kind === 'sidebar') return;
       void this.postSyntaxTheme().catch(() => {});
@@ -938,7 +949,7 @@ export class MainPanel {
     if (this.panel.kind === 'sidebar') this.postActiveDiff(true);
     this.post({ type: 'setDefaults', payload: this.readModalDefaults() });
     this.post({ type: 'setBadgeBarThickness', payload: { width: this.readBadgeBarWidth() } });
-    this.post({ type: 'setGraphColors', payload: { colors: this.readGraphColors() } });
+    this.post({ type: 'setGraphColors', payload: { colors: this.graphColors() } });
     this.post({ type: 'setLoadMoreCount', payload: { count: readLoadMoreCommitCount() } });
     this.post({ type: 'setGraphStyle', payload: { style: readGraphStyle() } });
     this.post({ type: 'setAutoLoadHistory', payload: { enabled: readAutoLoadHistory() } });
@@ -1069,7 +1080,10 @@ export class MainPanel {
         this.authorFilter = undefined;
         const pinnedColorResolver = this.makeBranchColorResolver();
         const pinnedGraph = pinnedCommits.length > 0
-          ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver, { bundleIdleLanes: readBundleParallelLines() })
+          ? buildFullGraph(pinnedCommits, pinnedBranches, pinnedColorResolver, {
+            bundleIdleLanes: readBundleParallelLines(),
+            colorCount: this.graphColors().length,
+          })
           : { paths: [], links: [], dots: [], commitLeftMargin: [] };
         this.postedRaw = pinnedCommits;
         this.post({
@@ -1472,16 +1486,17 @@ export class MainPanel {
    */
   private layoutRows(rows: Commit[], branches: BranchInfo[], options: BuildGraphOptions): FullGraphData {
     const colorKey = JSON.stringify(vscode.workspace.getConfiguration('graphx').get('branchColors') ?? null);
+    const colorCount = this.graphColors().length;
     const kept = this.graphLayout;
     let layout: GraphLayout;
-    if (kept && kept.colorKey === colorKey && rows.length >= kept.layout.rows && startsWith(rows, kept.rows)) {
+    if (kept && kept.colorKey === colorKey && kept.colorCount === colorCount && rows.length >= kept.layout.rows && startsWith(rows, kept.rows)) {
       layout = kept.layout;
       layout.push(rows.slice(layout.rows));
     } else {
-      layout = new GraphLayout(this.makeBranchColorResolver());
+      layout = new GraphLayout(this.makeBranchColorResolver(), colorCount);
       layout.push(rows);
     }
-    this.graphLayout = { layout, rows, colorKey };
+    this.graphLayout = { layout, rows, colorKey, colorCount };
     return layout.result(rows, branches, options);
   }
 

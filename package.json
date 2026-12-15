@@ -975,20 +975,34 @@
               "type": "string"
             },
             "default": [
-              "#63b0f4",
-              "#73d13d",
-              "#ff7a45",
-              "#b37feb",
-              "#f759ab",
-              "#36cfc9",
-              "#ffc53d",
-              "#ff4d4f",
-              "#597ef7",
-              "#9254de",
-              "#43e8d8",
-              "#faad14"
+              "#589bf5",
+              "#ffae72",
+              "#018a76",
+              "#ffa3c6",
+              "#fbe97a",
+              "#e62d28",
+              "#d1ebfe",
+              "#7a68e2"
             ],
-            "markdownDescription": "Color palette auto-assigned to graph rails. Each entry is a hex color (`#rgb` or `#rrggbb`). When there are more branches than colors, the palette cycles. Invalid entries are ignored; an empty list falls back to the built-in palette. `branchColors` pattern rules, when present, take precedence over this palette.",
+            "markdownDescription": "Color palette auto-assigned to graph rails on dark themes; light themes use `#graphx.graphColorsLight#`. The built-in colors stay apart with red-blind and green-blind vision. Each entry is a hex color (`#rgb` or `#rrggbb`). When there are more branches than colors, the palette cycles. Invalid entries are ignored; an empty list falls back to the built-in palette. `branchColors` pattern rules, when present, take precedence over this palette.",
+            "order": 2
+          },
+          "graphx.graphColorsLight": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "#014fa4",
+              "#ce7a34",
+              "#025145",
+              "#cc628e",
+              "#746700",
+              "#8e0106",
+              "#4896c6",
+              "#35008a"
+            ],
+            "markdownDescription": "Color palette auto-assigned to graph rails on light themes, in the same format as `#graphx.graphColors#`. If you set only `graphColors`, light themes use it too.",
             "order": 2
           },
           "graphx.branchColors": {

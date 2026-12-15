@@ -258,7 +258,7 @@ describe('buildFullGraph merge-parent path reuse', () => {
 
 describe('buildFullGraph color palette exhaustion', () => {
   it('recycles colors deterministically when palette is exhausted', () => {
-    // The palette has 12 colors. An octopus merge with 14 parents forces
+    // The default palette has 8 colors. An octopus merge with 14 parents forces
     // pickColor to fall through its loop and return 0. The test just needs
     // to confirm: (a) all assigned colors stay within palette bounds, and
     // (b) at least one color repeats once the palette is exhausted.
@@ -270,7 +270,7 @@ describe('buildFullGraph color palette exhaustion', () => {
     const graph = buildFullGraph(commits);
     for (const path of graph.paths) {
       expect(path.color).toBeGreaterThanOrEqual(0);
-      expect(path.color).toBeLessThan(12);
+      expect(path.color).toBeLessThan(8);
     }
     const colors = graph.paths.map(p => p.color);
     expect(new Set(colors).size).toBeLessThan(colors.length);
@@ -279,8 +279,8 @@ describe('buildFullGraph color palette exhaustion', () => {
   it('cycles overflow colors instead of collapsing them all to color 0', () => {
     // Regression for #59: with more simultaneously-active lanes than palette
     // colors, pickColor used to return 0 for every overflow lane, so all lanes
-    // past the 12th rendered the same (blue) color. An octopus merge with 14
-    // parents creates 14 lanes over a 12-color palette; each color should be
+    // past the last color rendered the same (blue) color. An octopus merge with 14
+    // parents creates 14 lanes over an 8-color palette; each color should be
     // reused at most twice instead of color 0 absorbing every overflow lane.
     const parents = Array.from({ length: 14 }, (_, i) => `p${i + 1}`);
     const commits = [
@@ -294,6 +294,14 @@ describe('buildFullGraph color palette exhaustion', () => {
     }
     const maxReuse = Math.max(...counts.values());
     expect(maxReuse).toBeLessThanOrEqual(2);
+  });
+
+  it('hands out as many colors as the palette in use has', () => {
+    const parents = Array.from({ length: 14 }, (_, i) => `p${i + 1}`);
+    const commits = [makeCommit('M', parents), ...parents.map(p => makeCommit(p, []))];
+    const used = (colorCount: number) => new Set(buildFullGraph(commits, [], undefined, { colorCount }).paths.map(p => p.color)).size;
+    expect(used(3)).toBe(3);
+    expect(used(12)).toBe(12);
   });
 });
 
