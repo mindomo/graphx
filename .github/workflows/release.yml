@@ -30,6 +30,9 @@ jobs:
     needs: check-branch
     if: needs.check-branch.outputs.on-main == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release
+      id-token: write # Marketplace Trusted Publishing (OIDC)
 
     steps:
       - uses: actions/checkout@v7
@@ -80,10 +83,10 @@ jobs:
           name: graphx-${{ github.ref_name }}
           path: '*.vsix'
 
+      # No token: the publisher's Trusted Publishing policy on the Marketplace
+      # names this repository and this file (release.yml), so don't rename it.
       - name: Publish to VS Code Marketplace
-        run: npx @vscode/vsce publish
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx @vscode/vsce publish --oidc
 
       - name: Publish to Open VSX
         run: npx ovsx publish *.vsix -p ${{ secrets.OVSX_PAT }}
