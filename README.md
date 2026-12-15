@@ -102,7 +102,7 @@ Right-click a branch in the picker and choose **Delete Branch**; tick **Also del
 
 Measured on 100,000- and 500,000-commit repositories on Windows:
 
-| | Before the rewrite (Git Graph+ 0.8.0) | Graphx 0.1.1 |
+| | Before the rewrite (Git Graph+ 0.8.0) | Graphx 1.0.0 |
 | --- | --- | --- |
 | First 200 commits of a 500,000-commit history | ~670 ms | ~120 ms |
 | Load 50 more after 5,000 rows | ~0.5 s, 10 MB sent | ~13 ms, 30 KB sent |

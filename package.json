@@ -2,7 +2,7 @@
   "name": "graphx",
   "displayName": "Graphx",
   "description": "A full Git panel in the Source Control sidebar: commit graph, branches, worktrees, compare and one-click operations, with diffs in VS Code's full-size diff editor",
-  "version": "0.1.1",
+  "version": "1.0.0",
   "publisher": "mindomo",
   "repository": {
     "type": "git",

@@ -4,7 +4,7 @@ All notable changes to Graphx are listed here. Graphx is a fork of
 [Git Graph+](https://github.com/the0807/git-graph-plus) 0.8.0; for the history
 before the fork, see the Git Graph+ changelog.
 
-## 0.1.1 (2026-12-12)
+## 1.0.0 (2026-12-15)
 
 The first release of Graphx. Its aim is a complete Git panel on the left, in
 VS Code's Source Control view: the history, branches and worktrees at a glance
