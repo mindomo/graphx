@@ -4,7 +4,7 @@ All notable changes to Graphx are listed here. Graphx is a fork of
 [Git Graph+](https://github.com/the0807/git-graph-plus) 0.8.0; for the history
 before the fork, see the Git Graph+ changelog.
 
-## Unreleased
+## 1.0.1 (2026-12-15)
 
 - **Smaller Download** - The package no longer carries its own set of file
   icons. File lists show your VS Code file icon theme as before; with file icons
