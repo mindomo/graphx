@@ -2,9 +2,6 @@ import { describe, it, expect } from 'vitest';
 import * as path from 'path';
 import { loadFileIconTheme, type IconThemeExtension } from '../file-icon-theme';
 
-const BUNDLED_ROOT = '/ext/node_modules/material-icon-theme';
-const BUNDLED_MANIFEST = path.join(BUNDLED_ROOT, 'dist', 'material-icons.json');
-
 const svgDoc = (name: string) => JSON.stringify({ iconDefinitions: { file: { iconPath: `./${name}.svg` } }, file: 'file' });
 const fontDoc = JSON.stringify({ fonts: [{ id: 'seti' }], iconDefinitions: { file: { fontCharacter: '\\E001' } }, file: 'file' });
 
@@ -17,7 +14,6 @@ function ext(
 
 function deps(over: Partial<Parameters<typeof loadFileIconTheme>[0]> = {}) {
   const files: Record<string, string> = {
-    [BUNDLED_MANIFEST]: svgDoc('bundled'),
     [path.join('/u/vsicons', './dist/theme.json')]: svgDoc('user'),
     [path.join('/u/seti', './seti.json')]: fontDoc,
   };
@@ -27,8 +23,6 @@ function deps(over: Partial<Parameters<typeof loadFileIconTheme>[0]> = {}) {
       ext('vscode-icons', '/u/vsicons', './dist/theme.json', [{ id: 'markdown', extensions: ['.md'] }]),
       ext('vs-seti', '/u/seti', './seti.json'),
     ],
-    bundledRoot: BUNDLED_ROOT,
-    bundledManifest: BUNDLED_MANIFEST,
     readFile: async (p: string) => {
       if (!(p in files)) throw new Error(`ENOENT ${p}`);
       return files[p];
@@ -46,10 +40,8 @@ describe('loadFileIconTheme', () => {
     expect(r.theme.languageByExtension.md).toBe('markdown');
   });
 
-  it('falls back to the bundled theme for a font theme that ships no font file', async () => {
-    const r = (await loadFileIconTheme(deps({ iconThemeId: 'vs-seti' })))!;
-    expect(r.resourceRoot).toBe(BUNDLED_ROOT);
-    expect(r.theme.iconUris.file).toContain('bundled.svg');
+  it('returns null for a font theme that ships no font file', async () => {
+    expect(await loadFileIconTheme(deps({ iconThemeId: 'vs-seti' }))).toBeNull();
   });
 
   it('uses a font theme (Seti) that ships its font: glyphs plus the font as a webview URI', async () => {
@@ -72,22 +64,13 @@ describe('loadFileIconTheme', () => {
     expect(r.theme.fonts?.[0].src[0].uri).toBe(`uri:${path.resolve(path.dirname(manifest), './seti.woff')}`);
   });
 
-  it('falls back to the bundled theme when icons are turned off or the theme is unknown', async () => {
-    expect((await loadFileIconTheme(deps({ iconThemeId: null })))!.resourceRoot).toBe(BUNDLED_ROOT);
-    expect((await loadFileIconTheme(deps({ iconThemeId: 'missing' })))!.resourceRoot).toBe(BUNDLED_ROOT);
+  it('returns null when icons are turned off or the theme is unknown', async () => {
+    expect(await loadFileIconTheme(deps({ iconThemeId: null }))).toBeNull();
+    expect(await loadFileIconTheme(deps({ iconThemeId: 'missing' }))).toBeNull();
   });
 
-  it('falls back to the bundled theme when the user theme file cannot be read or parsed', async () => {
-    const base = deps();
-    const r = (await loadFileIconTheme({
-      ...base,
-      readFile: async (p: string) => (p === path.join('/u/vsicons', './dist/theme.json') ? '{not json' : base.readFile(p)),
-    }))!;
-    expect(r.resourceRoot).toBe(BUNDLED_ROOT);
-  });
-
-  it('returns null when even the bundled theme is unavailable', async () => {
-    const r = await loadFileIconTheme(deps({ iconThemeId: null, readFile: async () => { throw new Error('ENOENT'); } }));
-    expect(r).toBeNull();
+  it('returns null when the theme file cannot be read or parsed', async () => {
+    expect(await loadFileIconTheme(deps({ readFile: async () => '{not json' }))).toBeNull();
+    expect(await loadFileIconTheme(deps({ readFile: async () => { throw new Error('ENOENT'); } }))).toBeNull();
   });
 });

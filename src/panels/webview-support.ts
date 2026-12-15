@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import * as path from 'path';
 import { readFile } from 'fs/promises';
 import { loadFileIconTheme } from '../services/file-icon-theme';
 import type { FileIconTheme } from '../utils/icon-theme';
@@ -12,10 +11,7 @@ import { webviewCsp } from '../utils/webview-csp';
 export type WebviewBundle = 'main' | 'sidebar' | 'branches';
 
 export function baseResourceRoots(extensionUri: vscode.Uri): vscode.Uri[] {
-  return [
-    vscode.Uri.joinPath(extensionUri, 'webview-ui', 'dist'),
-    vscode.Uri.joinPath(extensionUri, 'node_modules', '@vscode', 'codicons', 'dist'),
-  ];
+  return [vscode.Uri.joinPath(extensionUri, 'webview-ui', 'dist')];
 }
 
 export function getNonce(): string {
@@ -37,9 +33,8 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, b
   const distUri = vscode.Uri.joinPath(extensionUri, 'webview-ui', 'dist');
   const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, `${bundle}.js`));
   const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, `${bundle}.css`));
-  const codiconUri = webview.asWebviewUri(
-    vscode.Uri.joinPath(extensionUri, 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.css'),
-  );
+  // Copied there by the webview build (webview-ui/vite.base.ts).
+  const codiconUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, 'codicon.css'));
   const nonce = getNonce();
 
   return `<!DOCTYPE html>
@@ -82,17 +77,14 @@ export function colorThemeKind(): 'light' | 'dark' | 'highContrast' | 'highContr
 
 /**
  * The file icon theme for a webview's file lists (issue #60): the user's theme
- * when the webview can draw it (images, or a font theme such as Seti), else the
- * bundled Material Icon Theme. The theme's folder is added to the webview's
+ * when the webview can draw it (images, or a font theme such as Seti), else null
+ * (plain file and folder icons). The theme's folder is added to the webview's
  * localResourceRoots so it can load the images or font.
  */
 export async function loadWebviewIconTheme(webview: vscode.Webview, extensionUri: vscode.Uri): Promise<FileIconTheme | null> {
-  const bundledRoot = path.join(extensionUri.fsPath, 'node_modules', 'material-icon-theme');
   const loaded = await loadFileIconTheme({
     iconThemeId: vscode.workspace.getConfiguration('workbench').get<string | null>('iconTheme'),
     extensions: (vscode.extensions?.all ?? []) as never,
-    bundledRoot,
-    bundledManifest: path.join(bundledRoot, 'dist', 'material-icons.json'),
     readFile: p => readFile(p, 'utf8'),
     toUri: p => webview.asWebviewUri(vscode.Uri.file(p)).toString(),
   });

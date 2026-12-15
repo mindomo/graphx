@@ -1,11 +1,11 @@
 import * as path from 'path';
 import { buildFileIconTheme, buildLanguageMaps, isSupportedIconTheme, type FileIconTheme } from '../utils/icon-theme';
 
-// Locate the file icon theme for the commit details file list (issue #60): the
+// Locate the file icon theme for the webviews' file lists (issue #60): the
 // user's active theme when the webview can draw it (images, or a font theme
-// such as Seti), otherwise the bundled Material Icon Theme. Inputs are injected
-// (MainPanel passes vscode values) so this has no vscode import and is
-// unit-testable.
+// such as Seti, VS Code's default). Otherwise there is none, and the webview
+// draws its plain file and folder icons. Inputs are injected (webview-support
+// passes vscode values) so this has no vscode import and is unit-testable.
 
 export interface IconThemeExtension {
   extensionPath: string;
@@ -21,9 +21,6 @@ export interface FileIconThemeDeps {
   /** `workbench.iconTheme`; null when the user turned file icons off. */
   iconThemeId: string | null | undefined;
   extensions: readonly IconThemeExtension[];
-  /** Root folder of the bundled material-icon-theme package. */
-  bundledRoot: string;
-  bundledManifest: string;
   readFile: (absPath: string) => Promise<string>;
   /** Absolute icon file path -> webview URI string. */
   toUri: (absPath: string) => string;
@@ -54,21 +51,17 @@ function userThemeLocation(deps: FileIconThemeDeps): { manifest: string; root: s
 }
 
 export async function loadFileIconTheme(deps: FileIconThemeDeps): Promise<LoadedFileIconTheme | null> {
-  const candidates = [
-    userThemeLocation(deps),
-    { manifest: deps.bundledManifest, root: deps.bundledRoot },
-  ].filter((c): c is { manifest: string; root: string } => c !== null);
+  const location = userThemeLocation(deps);
+  if (!location) return null;
+  const { manifest, root } = location;
+  const doc = await readTheme(deps, manifest);
+  if (!doc) return null;
 
   const languages = buildLanguageMaps(
     deps.extensions.flatMap(e => e.packageJSON?.contributes?.languages ?? []),
   );
 
-  for (const { manifest, root } of candidates) {
-    const doc = await readTheme(deps, manifest);
-    if (!doc) continue;
-    const dir = path.dirname(manifest);
-    const theme = buildFileIconTheme(doc, p => deps.toUri(path.resolve(dir, p)), languages);
-    return { theme, resourceRoot: root };
-  }
-  return null;
+  const dir = path.dirname(manifest);
+  const theme = buildFileIconTheme(doc, p => deps.toUri(path.resolve(dir, p)), languages);
+  return { theme, resourceRoot: root };
 }

@@ -358,7 +358,7 @@ Preset the default options for each operation dialog under `graphx.defaults.*` (
 - Graphx is a fork of [Git Graph+](https://github.com/the0807/git-graph-plus) by the0807, bkk21 and the Git Graph+ contributors, released under the Apache License 2.0. Thank you for the foundation.
 - The commit graph lane layout is ported from [SourceGit](https://github.com/sourcegit-scm/sourcegit) (MIT).
 - UI/UX ideas from [Git Graph](https://github.com/mhutchie/vscode-git-graph), [Fork](https://git-fork.com/), and [SourceGit](https://github.com/sourcegit-scm/sourcegit). Neither Graphx nor Git Graph+ uses any code from Git Graph.
-- Extension icon from [VS Code Codicons](https://github.com/microsoft/vscode-codicons), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); fallback file icons from [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT).
+- Interface icons from [VS Code Codicons](https://github.com/microsoft/vscode-codicons), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Changelog
 
@@ -370,6 +370,6 @@ Graphx is licensed under the [Apache License 2.0](LICENSE).
 
 - **Copyright** - Copyright 2026 Expert Software Applications SRL for Graphx, and Copyright 2026 the0807, bkk21 and the Git Graph+ contributors for the code that comes from Git Graph+. Both are under Apache-2.0.
 - **Modified work** - Graphx is a modified version of Git Graph+ 0.8.0. [NOTICE](NOTICE) states the origin and the modifications; [CHANGELOG.md](CHANGELOG.md) describes them.
-- **Third-party software** - The bundled libraries, the ported SourceGit layout, Codicons and Material Icon Theme keep their own licences (MIT, ISC, CC BY 4.0), listed with their full texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Third-party software** - The bundled libraries, the ported SourceGit layout and Codicons keep their own licences (MIT, ISC, CC BY 4.0), listed with their full texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Redistributing** - If you redistribute Graphx or a modified version, include `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and state your own changes.
 - **No endorsement** - Graphx is not affiliated with or endorsed by the authors of Git Graph+, Git Graph, Fork or SourceGit.

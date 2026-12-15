@@ -1,6 +1,24 @@
-import { defineConfig, type UserConfig } from 'vite';
+import { defineConfig, type Plugin, type UserConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+/**
+ * VS Code's icon font, copied next to the bundles: webviews can't use the
+ * editor's own copy, and this way the package needs no node_modules. One copy,
+ * linked by the HTML shell of every webview.
+ */
+function codicons(): Plugin {
+  return {
+    name: 'graphx:codicons',
+    buildStart() {
+      for (const fileName of ['codicon.css', 'codicon.ttf']) {
+        const source = readFileSync(new URL(`../node_modules/@vscode/codicons/dist/${fileName}`, import.meta.url));
+        this.emitFile({ type: 'asset', fileName, source });
+      }
+    },
+  };
+}
 
 /**
  * One webview bundle: `dist/<name>.js` + `dist/<name>.css`, its lazy chunks in
@@ -14,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 export function bundleConfig(name: 'main' | 'sidebar' | 'branches'): UserConfig {
   const first = name === 'main';
   return defineConfig({
-    plugins: [svelte()],
+    plugins: [svelte(), ...(first ? [codicons()] : [])],
     resolve: { alias: { '@shared': fileURLToPath(new URL('../shared', import.meta.url)) } },
     build: {
       outDir: 'dist',

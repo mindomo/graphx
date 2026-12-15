@@ -28,6 +28,5 @@ Third-party software
 --------------------
 Graphx includes software written by others under their own licences: the
 commit graph lane layout ported from SourceGit (MIT), the bundled npm
-packages (MIT, ISC), VS Code Codicons (CC BY 4.0) and the Material Icon
-Theme icons (MIT). THIRD_PARTY_NOTICES.md lists each of them with its
-licence text.
+packages (MIT, ISC) and VS Code Codicons (CC BY 4.0).
+THIRD_PARTY_NOTICES.md lists each of them with its licence text.

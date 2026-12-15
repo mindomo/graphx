@@ -1459,6 +1459,7 @@
     "@types/node": "^22.20.7",
     "@types/vscode": "~1.101.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "@vscode/codicons": "^0.0.45",
     "@vscode/vsce": "^4.1.1",
     "concurrently": "^9.0.0",
     "esbuild": "^0.28.2",
@@ -1472,9 +1473,5 @@
     "typescript-eslint": "^8.75.0",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
-  },
-  "dependencies": {
-    "@vscode/codicons": "^0.0.45",
-    "material-icon-theme": "5.41.0"
   }
 }

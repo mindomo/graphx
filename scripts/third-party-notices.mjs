@@ -20,7 +20,7 @@ const BUNDLED = [
   // Svelte's `dependencies` are mostly its compiler's; the client runtime that
   // ends up in the bundle imports only these two.
   { project: 'webview-ui', why: 'bundled into the webview', entries: ['svelte', 'esm-env', 'clsx'], noDeps: true },
-  { project: '.', why: 'shipped as assets', entries: ['@vscode/codicons', 'material-icon-theme'], noDeps: true },
+  { project: '.', why: 'shipped as assets', entries: ['@vscode/codicons'], noDeps: true },
 ];
 
 /** Code ported into our own sources (not an npm dependency). */
