@@ -4,17 +4,6 @@ All notable changes to Graphx are listed here. Graphx is a fork of
 [Git Graph+](https://github.com/the0807/git-graph-plus) 0.8.0; for the history
 before the fork, see the Git Graph+ changelog.
 
-## Unreleased
-
-- **Colour-Blind Friendly Branch Colors** - The graph has new default lane
-  colors: eight that stay apart with red-blind and green-blind vision too,
-  instead of twelve with near-duplicates.
-- **Separate Colors for Light Themes** - Light themes have their own, darker
-  list (`graphx.graphColorsLight`), so no line fades into the background; a
-  branch keeps its hue when the theme changes. If you set only
-  `graphx.graphColors`, it still applies to every theme. The graph now hands out
-  as many colors as your list has (it always counted on twelve).
-
 ## 1.0.0 (2026-12-15)
 
 The first release of Graphx. Its aim is a complete Git panel on the left, in
@@ -105,6 +94,14 @@ code and every diff opens in VS Code's own full-size diff editor.
   without commits, they are squeezed together, so the messages start further
   left; the lines narrow and widen in smooth S-curves. Turn it off with
   `graphx.bundleParallelLines`.
+- **Color-Blind Friendly Branch Colors** - The graph has new default lane
+  colors: eight that stay apart with red-blind and green-blind vision too,
+  instead of twelve with near-duplicates.
+- **Separate Colors for Light Themes** - Light themes have their own, darker
+  list (`graphx.graphColorsLight`), so no line fades into the background; a
+  branch keeps its hue when the theme changes. If you set only
+  `graphx.graphColors`, it still applies to every theme. The graph now hands out
+  as many colors as your list has (it always counted on twelve).
 - **Branch Folding** - Fold chevrons sit in a column in front of the graph: a
   merge folds the commits it brought in, a branch tip folds its own commits
   (shown as `+N`).
