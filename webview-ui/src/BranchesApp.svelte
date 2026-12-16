@@ -51,6 +51,7 @@
   import { branchCreatorStore } from './lib/stores/branch-creators.svelte';
   import { avatarStore } from './lib/stores/avatars.svelte';
   import BranchAuthor from './components/common/BranchAuthor.svelte';
+  import UpstreamGone from './components/common/UpstreamGone.svelte';
 
   interface CompareState {
     id: number;
@@ -373,6 +374,7 @@
     if (node.kind === 'worktree') return node.worktree.path;
     if (node.kind === 'branch') {
       const b = node.branch;
+      if (b.upstreamGone) return `${b.name}: ${t('branches.upstreamGone', { upstream: b.upstream ?? '' })}`;
       return b.remote ? b.name : `${b.name}${b.upstream ? ` → ${b.upstream}` : ''}`;
     }
     if (node.kind === 'group' && node.remote && (node.remote.fetchUrl || node.remote.pushUrl)) {
@@ -544,6 +546,7 @@
           {#if node.kind === 'branch' && !node.branch.remote}
             {#if node.branch.ahead > 0}<span class="count ahead">↑{node.branch.ahead}</span>{/if}
             {#if node.branch.behind > 0}<span class="count behind">↓{node.branch.behind}</span>{/if}
+            {#if node.branch.upstreamGone}<UpstreamGone upstream={node.branch.upstream} />{/if}
           {/if}
           {#if node.kind === 'branch' && currentBranch && !isCurrentLocal(node.branch)}
             {@const b = node.branch}

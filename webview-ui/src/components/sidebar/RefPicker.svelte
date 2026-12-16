@@ -13,6 +13,7 @@
   import { showable, type PickerItem, type ShowableItem } from '../../lib/ref-picker';
   import ContextMenu, { type MenuItem } from '../common/ContextMenu.svelte';
   import BranchAuthor from '../common/BranchAuthor.svelte';
+  import UpstreamGone from '../common/UpstreamGone.svelte';
   import { branchCreatorStore } from '../../lib/stores/branch-creators.svelte';
 
   export interface RowButton { icon: string; label: string; action: () => void }
@@ -297,6 +298,7 @@
           <span class="row-sub">{item.sub}</span>
           {#if item.kind === 'ref' && item.ahead > 0}<span class="row-count ahead">↑{item.ahead}</span>{/if}
           {#if item.kind === 'ref' && item.behind > 0}<span class="row-count behind">↓{item.behind}</span>{/if}
+          {#if item.kind === 'ref' && item.branch?.upstreamGone}<UpstreamGone upstream={item.branch.upstream} />{/if}
           {#if selected}<i class="codicon codicon-check row-check"></i>{/if}
           {#each rowButtons(item) as button (button.label)}
             <button

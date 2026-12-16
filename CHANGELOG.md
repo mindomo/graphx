@@ -4,6 +4,13 @@ All notable changes to Graphx are listed here. Graphx is a fork of
 [Git Graph+](https://github.com/the0807/git-graph-plus) 0.8.0; for the history
 before the fork, see the Git Graph+ changelog.
 
+## 1.1.0 (2026-12-16)
+
+- **Deleted Upstreams Marked** - In the branch picker and the Branches view, a
+  local branch whose upstream was deleted on the remote has a crossed-out cloud
+  where its ahead/behind counts would be. It shows once a fetch that prunes
+  (Graphx's own do) has noticed the deletion.
+
 ## 1.0.1 (2026-12-15)
 
 - **Smaller Download** - The package no longer carries its own set of file

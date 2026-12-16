@@ -102,6 +102,18 @@ describe('BranchesApp', () => {
       expect(row(container, 'remote:origin/b:origin/main').querySelector('.description')?.textContent).toBe('upstream');
     });
 
+    it('marks a local branch whose upstream was deleted on the remote', async () => {
+      const { container } = await load([
+        br('main', { current: true, upstream: 'origin/main', upstreamGone: false }),
+        br('old', { upstream: 'origin/old', upstreamGone: true }),
+        br('never-pushed'),
+      ]);
+      const mark = (name: string) => row(container, `local/b:${name}`).querySelector('.upstream-gone');
+      expect(mark('old')?.getAttribute('aria-label')).toBe('Upstream origin/old was deleted on the remote');
+      expect(mark('main')).toBeNull();
+      expect(mark('never-pushed')).toBeNull();
+    });
+
     it('a ⇄ button compares a branch with the current one (none on the current branch)', async () => {
       const { container } = await load();
       expect(row(container, 'local/b:feature/login').querySelector('.row-action')).toBeNull();

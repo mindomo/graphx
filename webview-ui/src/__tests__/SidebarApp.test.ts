@@ -487,7 +487,7 @@ describe('SidebarApp', () => {
       branches: [
         { name: 'main', current: true, ahead: 0, behind: 0, hash: 'c' },
         { name: 'hotfix', current: false, ahead: 0, behind: 0, hash: 'd' },
-        { name: 'old', current: false, ahead: 0, behind: 0, hash: 'e' },
+        { name: 'old', current: false, ahead: 0, behind: 0, hash: 'e', upstream: 'origin/old', upstreamGone: true },
       ],
       tags: [],
       worktrees,
@@ -515,6 +515,9 @@ describe('SidebarApp', () => {
     ]);
     // In Local, a branch checked out in another worktree says where.
     expect(rows()).toContain('hotfix | /src/app-hotfix');
+    // Only the branch whose upstream was deleted on the remote is marked.
+    expect([...container.querySelectorAll('.picker-row .upstream-gone')].map(e => [e.closest('.picker-row')!.querySelector('.row-label')!.textContent, e.getAttribute('aria-label')]))
+      .toEqual([['old', 'Upstream origin/old was deleted on the remote']]);
 
     // A click shows its history; a detached one starts at its commit.
     await fireEvent.click(getByText('app-hotfix'));

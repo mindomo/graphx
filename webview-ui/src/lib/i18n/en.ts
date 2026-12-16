@@ -324,6 +324,7 @@ export const en: Record<string, string> = {
   // Branches view (webview)
   'branches.label': 'Branches',
   'branches.current': 'current',
+  'branches.upstreamGone': 'Upstream {upstream} was deleted on the remote',
   'branches.loading': 'Loading branches…',
   'branches.empty': 'No branches',
   'branches.openInBrowser': 'Open in Browser',
