@@ -1,12 +1,37 @@
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { basename, dirname, join } from 'node:path';
+import type { Plugin } from 'vite';
 
 const shared = fileURLToPath(new URL('./shared', import.meta.url));
 
+/**
+ * On Windows, started from a folder spelled with a lowercase drive letter
+ * (`d:\…`, as VS Code's terminal and tools often have it), Vitest runs from
+ * `file:///d:/…` while its root, and so the path test files' `import 'vitest'`
+ * is resolved to, is `D:/…`. Node keys modules by URL, so the test files got a
+ * second copy of Vitest, one with no runner: "Vitest failed to find the
+ * runner" (Vitest 5.1.2 keeps the drive letter it was loaded with for absolute
+ * paths, but not for the root-relative `/node_modules/vitest/dist/index.js`).
+ * Point `vitest` at the copy that is running.
+ */
+function sameVitestCopy(): Plugin | false {
+  const bin = process.argv[1] ?? '';
+  if (process.platform !== 'win32' || basename(bin) !== 'vitest.mjs') return false;
+  if (!/^[a-z]:/.test(bin)) return false;
+  const index = pathToFileURL(join(dirname(bin), 'dist', 'index.js')).href;
+  return {
+    name: 'graphx:same-vitest-copy',
+    enforce: 'pre',
+    resolveId: (id) => (id === 'vitest' ? { id: index, external: true } : undefined),
+  };
+}
+
 export default defineConfig({
-  // Projects `extends: true` inherit this.
+  // Projects `extends: true` inherit these.
   resolve: { alias: { '@shared': shared } },
+  plugins: [sameVitestCopy()],
   test: {
     // JUnit output drives Codecov Test Analytics (flaky detection, slow-test
     // ranking, failure history). `default` keeps the local console output.
