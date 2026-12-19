@@ -44,6 +44,10 @@
   interface Props {
     searchMatchedHashes?: Set<string> | null;
     searchNavigateHash?: string | null;
+    /** The words searched for: marked in the subjects of the matching rows. */
+    searchQuery?: string;
+    /** Show only the search's matches, as a plain list (the rows don't connect); else the rest fades. */
+    searchFilter?: boolean;
     /** Scroll a row into view without the search highlight (Show in Graph). */
     revealRequest?: { hash: string; nonce: number } | null;
     bisectActive?: boolean;
@@ -66,7 +70,7 @@
     onCommitClose?: () => void;
   }
 
-  let { searchMatchedHashes = null, searchNavigateHash = null, revealRequest = null, bisectActive = false, bisectCulpritHash = null, remoteFilter = [], headJumpNonce = 0, onHeadOffscreenChange = () => {}, compact = false, onCommitOpen, expandedHash = null, expandedHeight = 0, expandedPanel, onCommitClose }: Props = $props();
+  let { searchMatchedHashes = null, searchNavigateHash = null, searchQuery = '', searchFilter = false, revealRequest = null, bisectActive = false, bisectCulpritHash = null, remoteFilter = [], headJumpNonce = 0, onHeadOffscreenChange = () => {}, compact = false, onCommitOpen, expandedHash = null, expandedHeight = 0, expandedPanel, onCommitClose }: Props = $props();
 
   const vscode = getVsCodeApi();
 
@@ -354,14 +358,16 @@
   }
 
   let isSearchActive = $derived(searchMatchedHashes !== null);
+  /** Only the search's matches show (searchFilter): no lanes, they don't connect. */
+  const filtering = $derived(searchFilter && searchMatchedHashes !== null);
 
-  let displayCommits = $derived(commitStore.commits);
-  let displayPaths = $derived(commitStore.paths);
-  let displayLinks = $derived(commitStore.links);
-  let displayDots = $derived(commitStore.dots);
-  let displayLeftMargin = $derived(commitStore.commitLeftMargin);
-  /** One author's commits (commitStore.authorFilter): a plain list, no lane layer. */
-  const flat = $derived(commitStore.authorFilter !== null);
+  let displayCommits = $derived(filtering ? commitStore.commits.filter(c => searchMatchedHashes!.has(c.hash)) : commitStore.commits);
+  let displayPaths = $derived(filtering ? [] : commitStore.paths);
+  let displayLinks = $derived(filtering ? [] : commitStore.links);
+  let displayDots = $derived(filtering ? [] : commitStore.dots);
+  let displayLeftMargin = $derived(filtering ? [] : commitStore.commitLeftMargin);
+  /** One author's commits (commitStore.authorFilter), or a search's matches: a plain list, no lane layer. */
+  const flat = $derived(commitStore.authorFilter !== null || filtering);
   /** The message's left padding in that list. */
   const FLAT_PAD = 10;
 
@@ -1086,12 +1092,12 @@
   // Issue #61: with the opt-in setting on, fetch the next chunk as soon as the
   // user scrolls near the bottom. The check is O(1) per scroll event and always
   // a no-op when the setting is off, so the default stays button-only. Skipped
-  // for search results (a fixed, non-paginated set) and while the graph is
-  // still loading its first page.
+  // for search results shown in place (a fixed set; filtered ones search the
+  // next page too) and while the graph is still loading its first page.
   function maybeAutoLoadMore() {
     if (!container || !uiStore.autoLoadHistory) return;
     if (!commitStore.hasMore || commitStore.loadingMore || commitStore.loading) return;
-    if (isSearchActive) return;
+    if (isSearchActive && !filtering) return;
     if (isNearBottom(container.scrollTop, container.clientHeight, container.scrollHeight)) loadMore();
   }
 
@@ -1621,8 +1627,8 @@
   });
 
   // ←/→ fold and unfold the selected merge (#95), like a tree view.
-  /** Focus is in a panel inside the graph (a commit's files, the branch picker), which has its own keys. */
-  const inGraphPanel = (el: Element | null) => !!el?.closest('.inline-files, .scope-bar');
+  /** Focus is in a panel inside the graph (a commit's files, the branch picker, the sidebar's search), which has its own keys. */
+  const inGraphPanel = (el: Element | null) => !!el?.closest('.inline-files, .scope-bar, .sidebar-search');
 
   function handleFoldKey(e: KeyboardEvent) {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -1658,7 +1664,8 @@
                el.tagName === 'SELECT' || el.isContentEditable)) return;
     if (inGraphPanel(el)) return;
 
-    const navCommits = commitStore.graphCommits.filter(c => c.hash !== 'UNCOMMITTED');
+    // A filtered search steps through the rows it shows.
+    const navCommits = (filtering ? displayCommits : commitStore.graphCommits).filter(c => c.hash !== 'UNCOMMITTED');
     const dir = e.key === 'ArrowDown' ? 'down' : 'up';
     e.preventDefault();
 
@@ -1705,6 +1712,7 @@
     <div class="empty">{t('graph.notGitRepo')}</div>
   {:else if displayCommits.length === 0}
     <div class="empty">{isSearchActive ? t('graph.noResults') : t('graph.noCommits')}</div>
+    {#if filtering && commitStore.hasMore}{@render loadMoreRow()}{/if}
   {:else}
     {#if false}{/if}
 
@@ -2074,7 +2082,7 @@
                   {/if}
                 {:else}
                   <!-- The sidebar shows commit details only in the commit's own panel (on click), never on hover. -->
-                  <span class="commit-subject truncate" use:tooltip={compact ? '' : commit.subject}><LinkifiedText text={commit.subject} /></span>
+                  <span class="commit-subject truncate" use:tooltip={compact ? '' : commit.subject}><LinkifiedText text={commit.subject} mark={searchQuery && searchMatchedHashes?.has(commit.hash) ? searchQuery : ''} /></span>
                   {#if hiddenTotal(commit.hash) > 0}
                     {@const foldLabel = hiddenLabel(commit.hash)}
                     <span class="fold-count" aria-label={foldLabel} use:tooltip={foldLabel}>+{hiddenTotal(commit.hash)}</span>
@@ -2153,24 +2161,27 @@
 
     </div>
 
-    {#if commitStore.hasMore && !isSearchActive}
-      <div class="load-more-row">
-        <button
-          class="load-more-btn"
-          disabled={commitStore.loadingMore}
-          onclick={loadMore}
-        >
-          {#if commitStore.loadingMore}
-            <span class="spinner"></span>
-          {:else}
-            <i class="codicon codicon-chevron-down"></i>
-          {/if}
-          {t('graph.loadMore')}
-        </button>
-      </div>
-    {/if}
+    {#if commitStore.hasMore && (!isSearchActive || filtering)}{@render loadMoreRow()}{/if}
   {/if}
 </div>
+
+<!-- A filtered search shows it too: the next page is searched as it arrives. -->
+{#snippet loadMoreRow()}
+  <div class="load-more-row">
+    <button
+      class="load-more-btn"
+      disabled={commitStore.loadingMore}
+      onclick={loadMore}
+    >
+      {#if commitStore.loadingMore}
+        <span class="spinner"></span>
+      {:else}
+        <i class="codicon codicon-chevron-down"></i>
+      {/if}
+      {t('graph.loadMore')}
+    </button>
+  </div>
+{/snippet}
 
 {#if bisectBadCommit}
   <div class="bisect-indicator">

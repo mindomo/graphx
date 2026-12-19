@@ -714,3 +714,120 @@ describe('SidebarApp: who each branch is attributed to, in the picker', () => {
     expect(rowOf('All branches').querySelector('.branch-author')).toBeNull();
   });
 });
+
+describe('SidebarApp: search', () => {
+  const rowOf = (c: HTMLElement, subject: string) =>
+    [...c.querySelectorAll<HTMLElement>('.commit-row')].find(r => r.textContent?.includes(subject));
+  const subjects = (c: HTMLElement) =>
+    [...c.querySelectorAll<HTMLElement>('.commit-row')]
+      .sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top))
+      .map(r => r.querySelector('.commit-subject')?.textContent ?? '');
+  const count = (c: HTMLElement) => c.querySelector('.sidebar-search .count')?.textContent?.trim();
+
+  it('the search button puts the field in the scope bar’s place; the graph shows only the matches; Escape brings everything back', async () => {
+    const { container } = render(SidebarApp);
+    const font = makeCommit('a'.repeat(40), 'Font list test: every map font');
+    const other = makeCommit('b'.repeat(40), 'Topic toolbar in Safari');
+    const fonts = makeCommit('c'.repeat(40), "Desktop: a map's fonts load");
+    postMsg('logData', logData([font, other, fonts]));
+    await waitFor(() => expect(container.querySelectorAll('.commit-row')).toHaveLength(3));
+
+    await fireEvent.click(container.querySelector<HTMLElement>('.scope-bar .search-btn')!);
+    const input = container.querySelector<HTMLInputElement>('.sidebar-search input')!;
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(container.querySelector('.scope-slot')!.hasAttribute('hidden')).toBe(true);
+
+    await fireEvent.input(input, { target: { value: 'font' } });
+    await waitFor(() => expect(count(container)).toBe('1/2'));
+    expect(lastRpc('searchBodies').params).toEqual({ query: 'font' });
+    expect(subjects(container)).toEqual(['Font list test: every map font', "Desktop: a map's fonts load"]);
+    // A plain list: no lanes, nothing faded.
+    expect(container.querySelector('canvas')).toBeNull();
+    expect(container.querySelector('.commit-row.search-dim')).toBeNull();
+    expect(rowOf(container, 'Font list')!.classList.contains('search-current')).toBe(true);
+    // The searched words are marked.
+    expect([...rowOf(container, 'Font list')!.querySelectorAll('mark.search-hit')].map(m => m.textContent)).toEqual(['Font', 'font']);
+
+    // A body match comes in later and joins them, in graph order; the current one stays.
+    answerRpc('searchBodies', ['b'.repeat(40)]);
+    await waitFor(() => expect(count(container)).toBe('1/3'));
+    expect(subjects(container)).toEqual(['Font list test: every map font', 'Topic toolbar in Safari', "Desktop: a map's fonts load"]);
+    expect(rowOf(container, 'Font list')!.classList.contains('search-current')).toBe(true);
+
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    expect(count(container)).toBe('2/3');
+    await tick();
+    expect(rowOf(container, 'Topic toolbar')!.classList.contains('search-current')).toBe(true);
+    await fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(count(container)).toBe('1/3');
+
+    await fireEvent.input(input, { target: { value: 'safari' } });
+    await waitFor(() => expect(subjects(container)).toEqual(['Topic toolbar in Safari']));
+
+    await fireEvent.keyDown(input, { key: 'Escape' });
+    expect(container.querySelector('.sidebar-search')).toBeNull();
+    expect(container.querySelector('.scope-slot')!.hasAttribute('hidden')).toBe(false);
+    await waitFor(() => expect(container.querySelectorAll('.commit-row')).toHaveLength(3));
+    expect(container.querySelector('.commit-row.search-current, mark.search-hit')).toBeNull();
+  });
+
+  it('says so when nothing matches, and offers the next page; × ends the search', async () => {
+    const { container } = render(SidebarApp);
+    postMsg('logData', logData([makeCommit('a'.repeat(40), 'only commit')], { hasMore: true }));
+    await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
+    await fireEvent.click(container.querySelector<HTMLElement>('.scope-bar .search-btn')!);
+    const input = container.querySelector<HTMLInputElement>('.sidebar-search input')!;
+    await fireEvent.input(input, { target: { value: 'nothing here' } });
+    await waitFor(() => expect(count(container)).toBe('No results'));
+    expect(container.querySelector('.sidebar-search .field')!.classList.contains('no-results')).toBe(true);
+    expect(container.querySelector('.commit-row')).toBeNull();
+    expect(container.querySelector('.commit-graph .empty')!.textContent).toBe('No matching commits');
+    expect(container.querySelector('.load-more-btn')).not.toBeNull();
+
+    await fireEvent.click(container.querySelector<HTMLElement>('.sidebar-search [aria-label="Close search (Escape)"]')!);
+    expect(container.querySelector('.sidebar-search')).toBeNull();
+    await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
+  });
+
+  it('searches the commits Load more brings in, keeping the current match', async () => {
+    const { container } = render(SidebarApp);
+    const a = makeCommit('a'.repeat(40), 'Login: first match');
+    const b = makeCommit('b'.repeat(40), 'unrelated');
+    postMsg('logData', logData([a, b], { version: 1, hasMore: true }));
+    await waitFor(() => expect(container.querySelectorAll('.commit-row')).toHaveLength(2));
+    await fireEvent.click(container.querySelector<HTMLElement>('.scope-bar .search-btn')!);
+    await fireEvent.input(container.querySelector<HTMLInputElement>('.sidebar-search input')!, { target: { value: 'login' } });
+    await waitFor(() => expect(count(container)).toBe('1/1'));
+
+    await fireEvent.click(container.querySelector<HTMLElement>('.load-more-btn')!);
+    expect(posted().filter(m => m.type === 'getLog').at(-1)!.payload).toMatchObject({ keepFilters: true, have: 1 });
+    const c = makeCommit('c'.repeat(40), 'Login page: second match');
+    postMsg('logData', logData([a, b, c], { version: 2, hasMore: false }));
+    await waitFor(() => expect(count(container)).toBe('1/2'));
+    expect(subjects(container)).toEqual(['Login: first match', 'Login page: second match']);
+    expect(rowOf(container, 'first match')!.classList.contains('search-current')).toBe(true);
+    expect(container.querySelector('.load-more-btn')).toBeNull();
+  });
+
+  it('Ctrl+F opens the search; Escape in it leaves an open commit’s files alone; a repository switch ends it', async () => {
+    const { container } = render(SidebarApp);
+    postMsg('logData', logData([makeCommit('a'.repeat(40), 'only commit')]));
+    await waitFor(() => expect(container.querySelector('.commit-row')).not.toBeNull());
+    await fireEvent.click(container.querySelector<HTMLElement>('.commit-row')!);
+    expect(container.querySelector('.inline-files')).not.toBeNull();
+
+    await fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    const input = container.querySelector<HTMLInputElement>('.sidebar-search input')!;
+    expect(input).not.toBeNull();
+    await fireEvent.keyDown(input, { key: 'Escape' });
+    expect(container.querySelector('.sidebar-search')).toBeNull();
+    expect(container.querySelector('.inline-files')).not.toBeNull();
+
+    await fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    expect(container.querySelector('.sidebar-search')).not.toBeNull();
+    postMsg('repoChanged', { what: 'repo' });
+    await tick();
+    expect(container.querySelector('.sidebar-search')).toBeNull();
+  });
+});

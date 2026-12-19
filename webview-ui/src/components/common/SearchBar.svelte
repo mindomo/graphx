@@ -6,7 +6,7 @@
   import { uiStore } from '../../lib/stores/ui.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
-  import { request } from '../../lib/host';
+  import { CommitSearch } from '../../lib/commit-search.svelte';
   import type { BranchInfo } from '../../lib/types';
 
   interface Props {
@@ -43,9 +43,12 @@
     onToggleSimplifyGraph = () => {},
   }: Props = $props();
 
-  let query = $state('');
-  let matchedHashes = $state<string[]>([]);
-  let currentIndex = $state(-1);
+  const search = new CommitSearch({
+    onResults: (hashes) => onResults(hashes),
+    onNavigate: (hash) => onNavigate(hash),
+  });
+  onDestroy(() => search.dispose());
+
   let inputEl: HTMLInputElement | undefined = $state();
   let filterOpen = $state(false);
   let branchFilterOpen = $state(false);
@@ -106,135 +109,19 @@
     onBranchFilterChange([]);
   }
 
-  // Precompute one lowercased haystack per commit so typing only scans the
-  // cached strings instead of rebuilding (join + toLowerCase over subject,
-  // refs, …) for every commit on every keystroke. Rebuilds only when the
-  // commit list changes. The graph's commits come without their body: the
-  // extension matches those (searchBodies), and doSearch merges them in.
-  const haystacks = $derived.by(() => {
-    const list: Array<{ hash: string; text: string }> = [];
-    for (const commit of commitStore.commits) {
-      const text = [
-        commit.subject,
-        commit.body ?? '',
-        commit.author.name,
-        commit.author.email,
-        commit.hash,
-        commit.abbreviatedHash,
-        ...commit.refs
-          .filter(r => r.type === 'branch' || r.type === 'remote-branch' || r.type === 'tag')
-          .flatMap(r => r.type === 'remote-branch' && r.remote ? [r.name, `${r.remote}/${r.name}`] : [r.name]),
-        ...(commit.refs.some(r => r.type === 'head') ? ['HEAD'] : []),
-      ].join(' ').toLowerCase();
-      list.push({ hash: commit.hash, text });
-    }
-    return list;
-  });
-
-  /** Bumped by every search and clear: a late body-match answer for an older query is dropped. */
-  let searchSeq = 0;
-
-  function doSearch() {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      clear();
-      return;
-    }
-
-    const found = new Set<string>();
-    for (const { hash, text } of haystacks) {
-      if (text.includes(q)) found.add(hash);
-    }
-    // A new query starts at its first match.
-    currentIndex = -1;
-    showMatches(found);
-
-    const seq = ++searchSeq;
-    request('searchBodies', { query: q }).then(hashes => {
-      if (seq !== searchSeq) return;
-      const before = found.size;
-      for (const h of hashes) found.add(h);
-      if (found.size !== before) showMatches(found);
-    }, () => { /* body matches are extra; the rest stands */ });
-  }
-
-  /** Shows these matches in graph order; stays on the current match when it is still one. */
-  function showMatches(found: Set<string>) {
-    const current = currentIndex >= 0 ? matchedHashes[currentIndex] : undefined;
-    const matched = haystacks.filter(h => found.has(h.hash)).map(h => h.hash);
-    matchedHashes = matched;
-    onResults(new Set(matched));
-    const keep = current !== undefined && found.has(current) ? matched.indexOf(current) : -1;
-    if (keep >= 0) {
-      currentIndex = keep;
-      return;
-    }
-    currentIndex = matched.length > 0 ? 0 : -1;
-    if (matched.length > 0) onNavigate(matched[0]);
-  }
-
-  function navigatePrev() {
-    if (matchedHashes.length === 0) return;
-    currentIndex = (currentIndex - 1 + matchedHashes.length) % matchedHashes.length;
-    onNavigate(matchedHashes[currentIndex]);
-  }
-
-  function navigateNext() {
-    if (matchedHashes.length === 0) return;
-    currentIndex = (currentIndex + 1) % matchedHashes.length;
-    onNavigate(matchedHashes[currentIndex]);
-  }
-
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
-      if (e.shiftKey) {
-        navigatePrev();
-      } else if (matchedHashes.length > 0 && query.trim()) {
-        navigateNext();
-      } else {
-        doSearch();
-      }
-    }
+    if (e.key === 'Enter') search.enter(e.shiftKey);
     if (e.key === 'Escape') {
       if (branchFilterOpen) {
         branchFilterOpen = false;
       } else if (filterOpen) {
         filterOpen = false;
       } else {
-        clear();
+        search.clear();
         inputEl?.blur();
       }
     }
   }
-
-  function clear() {
-    searchSeq++;
-    query = '';
-    matchedHashes = [];
-    currentIndex = -1;
-    onResults(null);
-  }
-
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function onInput() {
-    if (!query.trim()) {
-      clear();
-      return;
-    }
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => { debounceTimer = null; doSearch(); }, 150);
-  }
-
-  // Clear the pending debounce on unmount so a delayed callback can't run
-  // after the component is destroyed (would call onResults on a stale
-  // parent closure and could leak the matchedHashes Set across remounts).
-  onDestroy(() => {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-  });
 
   function toggleFilter(value: string) {
     const next = remoteFilter.includes(value)
@@ -251,32 +138,32 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="search-bar" role="group" onkeydown={handleKeydown}>
-  <div class="search-row" class:has-results={query && matchedHashes.length > 0} class:no-results={query && matchedHashes.length === 0}>
+  <div class="search-row" class:has-results={search.query && search.hasMatches} class:no-results={search.query && !search.hasMatches}>
     <i class="codicon codicon-search search-icon"></i>
     <input
       class="search-input"
       type="text"
       bind:this={inputEl}
-      bind:value={query}
-      oninput={onInput}
+      bind:value={search.query}
+      oninput={() => search.input()}
       placeholder={t('search.placeholder')}
     />
-    {#if query}
-      <span class="search-count" class:empty={matchedHashes.length === 0}>
-        {#if matchedHashes.length > 0}
-          <span class="count-current">{currentIndex + 1}</span><span class="count-sep">/</span><span class="count-total">{matchedHashes.length}</span>
+    {#if search.query}
+      <span class="search-count" class:empty={!search.hasMatches}>
+        {#if search.hasMatches}
+          <span class="count-current">{search.currentIndex + 1}</span><span class="count-sep">/</span><span class="count-total">{search.matchedHashes.length}</span>
         {:else}
           {t('search.noResults')}
         {/if}
       </span>
       <span class="nav-divider"></span>
-      <button class="nav-btn" onclick={navigatePrev} disabled={matchedHashes.length === 0} aria-label={t('search.prev')} use:tooltip={t('search.prev')}>
+      <button class="nav-btn" onclick={() => search.prev()} disabled={!search.hasMatches} aria-label={t('search.prev')} use:tooltip={t('search.prev')}>
         <i class="codicon codicon-chevron-up"></i>
       </button>
-      <button class="nav-btn" onclick={navigateNext} disabled={matchedHashes.length === 0} aria-label={t('search.next')} use:tooltip={t('search.next')}>
+      <button class="nav-btn" onclick={() => search.next()} disabled={!search.hasMatches} aria-label={t('search.next')} use:tooltip={t('search.next')}>
         <i class="codicon codicon-chevron-down"></i>
       </button>
-      <button class="nav-btn close-btn" onclick={clear} aria-label={t('search.clear')} use:tooltip={t('search.clear')}>
+      <button class="nav-btn close-btn" onclick={() => search.clear()} aria-label={t('search.clear')} use:tooltip={t('search.clear')}>
         <i class="codicon codicon-close"></i>
       </button>
     {/if}

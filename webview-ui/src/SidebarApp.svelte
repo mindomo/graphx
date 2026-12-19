@@ -5,7 +5,9 @@
    * upstream by default, every branch, or one branch or tag) and compares a
    * branch with the current one (the files at the top of the graph). Clicking a
    * commit opens its changed files under its row (× or Escape closes them), and
-   * the commit menu offers the full editor graph for details. Deliberately free
+   * the commit menu offers the full editor graph for details. The scope bar's
+   * search button (or Ctrl+F) puts the search field in its place until the
+   * search ends; the graph then shows only the matching commits. Deliberately free
    * of the details panel, so this bundle carries no Shiki/diff viewer and opens quickly.
    */
   import { onMount, tick } from 'svelte';
@@ -22,6 +24,7 @@
   import { fileIconStore } from './lib/stores/fileIcons.svelte';
   import CommitGraph from './components/graph/CommitGraph.svelte';
   import ScopeBar from './components/sidebar/ScopeBar.svelte';
+  import SidebarSearch from './components/sidebar/SidebarSearch.svelte';
   import IncomingBar from './components/sidebar/IncomingBar.svelte';
   import AuthorFilterBar from './components/graph/AuthorFilterBar.svelte';
   import InlineFiles from './components/sidebar/InlineFiles.svelte';
@@ -178,6 +181,43 @@
     vscode.postMessage({ type: 'openDiff', payload: { file: file.path, ref1: compare.base, ref2: compare.ref, ...(file.oldPath ? { oldPath: file.oldPath } : {}) } });
   }
 
+  // ---- Search (in the scope bar's place while open) ----
+  let searching = $state(false);
+  let searchFocusNonce = $state(0);
+  let searchMatchedHashes = $state<Set<string> | null>(null);
+  let searchNavigateHash = $state<string | null>(null);
+  let searchQuery = $state('');
+
+  function openSearch() {
+    if (searching) searchFocusNonce++;
+    else searching = true;
+  }
+
+  function closeSearch(refocus = true) {
+    if (!searching) return;
+    searching = false;
+    searchMatchedHashes = null;
+    searchNavigateHash = null;
+    searchQuery = '';
+    // Back on the button that opened it.
+    if (refocus) void tick().then(() => document.querySelector<HTMLElement>('.scope-bar .search-btn')?.focus({ preventScroll: true }));
+  }
+
+  function onSearchResults(hashes: Set<string> | null, query: string) {
+    searchMatchedHashes = hashes;
+    searchQuery = query;
+    // More matches (body matches, Load more) keep the current one.
+    if (!hashes || (searchNavigateHash && !hashes.has(searchNavigateHash))) searchNavigateHash = null;
+  }
+
+  /** Ctrl+F (Cmd+F) anywhere in the view: the search, or back to its field. */
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return;
+    if (modalStore.anyOpen) return;
+    e.preventDefault();
+    openSearch();
+  }
+
   let remoteFilter = $state<string[]>([]);
   let revealRequest = $state<{ hash: string; nonce: number } | null>(null);
   // A reveal that arrived before the first graph load; replayed after it.
@@ -278,6 +318,8 @@
             uiStore.selectCommit(null);
             filesView = null;
             compare = null;
+            // Its matches are another repository's commits.
+            closeSearch(false);
           }
           break;
         case 'activeDiff':
@@ -349,6 +391,8 @@
   });
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 <div class="sidebar-app">
   {#if uiStore.errorMessage}
     <div class="error-bar">
@@ -366,7 +410,18 @@
       <button class="pinned-clear" onclick={clearPinned}>{t('graph.clearPinned')}</button>
     </div>
   {/if}
-  <ScopeBar onJump={showInGraph} onCompare={startCompare} />
+  {#if searching}
+    <SidebarSearch
+      onResults={onSearchResults}
+      onNavigate={(hash) => { searchNavigateHash = hash; }}
+      onClose={closeSearch}
+      focusNonce={searchFocusNonce}
+    />
+  {/if}
+  <!-- Kept while the search is open, so the picker's state and colours stay. -->
+  <div class="scope-slot" hidden={searching}>
+    <ScopeBar onJump={showInGraph} onCompare={startCompare} onSearch={openSearch} />
+  </div>
   <IncomingBar onShow={showInGraph} />
   <AuthorFilterBar compact />
   {#if compare}
@@ -397,6 +452,10 @@
   <div class="graph-area">
     <CommitGraph
       compact
+      {searchMatchedHashes}
+      {searchNavigateHash}
+      {searchQuery}
+      searchFilter
       {revealRequest}
       {remoteFilter}
       onCommitOpen={toggleFiles}
@@ -481,6 +540,9 @@
     width: 100%;
     overflow: hidden;
   }
+
+  .scope-slot { display: contents; }
+  .scope-slot[hidden] { display: none; }
 
   .graph-area {
     position: relative;

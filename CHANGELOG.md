@@ -4,6 +4,14 @@ All notable changes to Graphx are listed here. Graphx is a fork of
 [Git Graph+](https://github.com/the0807/git-graph-plus) 0.8.0; for the history
 before the fork, see the Git Graph+ changelog.
 
+## 1.2.0 (2026-12-19)
+
+- **Search in the Graphx View** - A search button beside the branch picker
+  (or Ctrl/Cmd+F in the view) finds commits by message, author, hash, branch or
+  tag. The view then lists only the matching commits, with the words found
+  highlighted; Enter and Shift+Enter move between them, **Load more** searches
+  further back in the history, and Escape brings the graph back.
+
 ## 1.1.0 (2026-12-16)
 
 - **Deleted Upstreams Marked** - In the branch picker and the Branches view, a

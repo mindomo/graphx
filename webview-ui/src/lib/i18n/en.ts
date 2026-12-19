@@ -357,6 +357,8 @@ export const en: Record<string, string> = {
   'search.placeholder': 'Search commits (message, author, hash, branch, tag)',
   'search.search': 'Search',
   'search.clear': 'Clear',
+  'search.close': 'Close search (Escape)',
+  'search.sidebarPlaceholder': 'Search commits',
   'search.noResults': 'No results',
   'search.prev': 'Previous match (Shift+Enter)',
   'search.next': 'Next match (Enter)',
@@ -850,6 +852,7 @@ export const en: Record<string, string> = {
   'scope.groupExpanded': '{group}, expanded',
   'scope.hintGroup': 'Click or ←/→: collapse or expand the group',
   'scope.compare': 'Compare {ref} with {current}',
+  'scope.searchTooltip': 'Search commits (Ctrl+F)',
   'scope.upstream': 'upstream',
   'scope.behindTooltip': '{count} commits to pull. Click to show the newest.',
   // Bringing the upstream's commits in (the ↓ chip, the incoming bar, the upstream label, an incoming commit's menu)

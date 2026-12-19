@@ -1,11 +1,13 @@
 <script lang="ts">
   import { linkify } from '../../lib/linkify';
+  import { markParts } from '../../lib/search-mark';
   import { commitLinkRulesStore } from '../../lib/stores/commit-link-rules.svelte';
   import { getVsCodeApi } from '../../lib/vscode-api';
   import { t } from '../../lib/i18n/index.svelte';
   import { tooltip } from '../../lib/actions/tooltip';
 
-  const { text }: { text: string } = $props();
+  /** `mark`: searched words to mark wherever they occur (case ignored), links included. */
+  const { text, mark = '' }: { text: string; mark?: string } = $props();
   const vscode = getVsCodeApi();
 
   const segments = $derived(linkify(text, commitLinkRulesStore.rules));
@@ -15,6 +17,7 @@
     e.stopPropagation();
     vscode.postMessage({ type: 'openExternalUrl', payload: { url } });
   }
+  // The markup has no whitespace between pieces: it would show inside the text.
 </script>
 
 {#each segments as seg}{#if 'url' in seg}<a
@@ -22,7 +25,9 @@
       href={seg.url}
       use:tooltip={t('graph.openLink')}
       onclick={(e) => open(e, seg.url)}
-    >{seg.text}</a>{:else}{seg.text}{/if}{/each}
+    >{@render marked(seg.text)}</a>{:else}{@render marked(seg.text)}{/if}{/each}
+
+{#snippet marked(piece: string)}{#if mark}{#each markParts(piece, mark) as part}{#if part.hit}<mark class="search-hit">{part.text}</mark>{:else}{part.text}{/if}{/each}{:else}{piece}{/if}{/snippet}
 
 <style>
   .commit-link {
@@ -41,6 +46,12 @@
   .commit-link:focus-visible {
     outline: 1px solid var(--vscode-focusBorder);
     outline-offset: 1px;
+    border-radius: 2px;
+  }
+  /* The searched words, in the editor's find-match colour. */
+  .search-hit {
+    background: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 92, 0, 0.33));
+    color: inherit;
     border-radius: 2px;
   }
 </style>

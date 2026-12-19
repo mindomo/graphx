@@ -43,6 +43,7 @@ Graphx is a fork of [Git Graph+](https://github.com/the0807/git-graph-plus). Git
 | **Files in Place** | Click a commit to see the files it changed right under its row (tree or list, your file icon theme, lines added and removed). A click opens VS Code's diff editor; the file of the open diff stays selected. Maximize spreads the list over the view |
 | **Working Changes** | The top row shows the number of changed files; click it for the uncommitted files under **Staged Changes** and **Changes**, following your saves |
 | **To Pull and To Push** | Commits on the upstream you have not pulled have a hollow blue ↓ node and a dashed line; commits you have not pushed an orange ↑ node |
+| **Search** | The search button beside the branch picker (or Ctrl/Cmd+F) finds commits by message, author, hash, branch or tag and shows only the matches, with the words found highlighted; Enter / Shift+Enter move between them, **Load more** searches further back, Escape brings the graph back |
 | **Bring Fetched Commits In** | A bar says how many commits the upstream has that you don't, with Fast-forward, or Merge and Rebase once you have commits of your own; the ↓ count does it in one click. Uncommitted changes are stashed and put back |
 | **One-Click Fetch** | Fetch from every remote (with prune) from the view's title bar, with a progress bar |
 | **Fast-Forward Any Branch** | Right-click a branch that is behind its upstream and fast-forward it without checking it out, also in another worktree |

@@ -19,7 +19,8 @@
    * filter shows every match whatever is folded. A branch menu's Compare
    * with... opens the same picker (RefPicker) to pick what to compare it with
    * (Local, remotes, Tags; a typed commit too); the files show in the
-   * Branches view.
+   * Branches view. The search button at the right end hands the row to the
+   * search field (SidebarSearch) until the search ends.
    */
   import { CURRENT_BRANCH_FOCUS } from '@shared/graph/focus';
   import type { BranchViewCommand } from '@shared/protocol/messages';
@@ -41,11 +42,13 @@
   import { modalStore } from '../../lib/stores/modals.svelte';
   import { branchCreatorStore } from '../../lib/stores/branch-creators.svelte';
 
-  let { onJump, onCompare }: {
+  let { onJump, onCompare, onSearch }: {
     /** Select and scroll to a commit (a count chip: the newest commit it counts). */
     onJump: (hash: string) => void;
     /** Compare `ref` (a full ref) with the checked-out branch. */
     onCompare: (ref: string, label: string) => void;
+    /** The search button: the search field takes the bar's place. */
+    onSearch?: () => void;
   } = $props();
 
   const vscode = getVsCodeApi();
@@ -371,6 +374,14 @@
       aria-label={t('toolbar.aheadCount', { count: chips.ahead })}
     >↑{chips.ahead}</button>
   {/if}
+  {#if onSearch}
+    <button
+      class="search-btn"
+      onclick={() => { close(false); onSearch(); }}
+      use:tooltip={t('scope.searchTooltip')}
+      aria-label={t('scope.searchTooltip')}
+    ><i class="codicon codicon-search"></i></button>
+  {/if}
 
   {#if open}
     <!-- A new pick (scope, or compare with another base) starts afresh. -->
@@ -504,6 +515,27 @@
   .spacer { flex: 1; }
 
   .chip-spin { font-size: 11px; margin-right: 2px; }
+
+  /* The size of the view's own toolbar buttons. */
+  .search-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    margin-right: -3px;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 4px;
+    color: var(--vscode-icon-foreground, var(--vscode-foreground));
+    font-size: 16px;
+    cursor: pointer;
+  }
+
+  .search-btn:hover { background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31)); }
+  .search-btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   .count-chip {
     height: 20px;
     padding: 0 6px;
